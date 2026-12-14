@@ -20,6 +20,8 @@ export interface ConversationOwnerRow {
   progress: { provisional: true; phase: "interpretation" | "work" | "decision"; active: boolean };
   evidence: ConversationEvidence[];
   result: { status: "done"; text: string } | null;
+  github?: NonNullable<ReturnType<import("../github/service").GithubService["chatProgress"]>>;
+  githubReport?: boolean;
   needsYou: ConversationNeedsYou | null;
   slips: ActionSlip[];
   memory: ConversationRequest["memory"] | null;
@@ -84,6 +86,8 @@ function ownerRow<Actor, Work>(app: ConversationApplication<Actor, Work>, actor:
     const request = app.view(actor, id);
     // Settled actions do not certify the interrupted model's entire completion rule.
     const disposition = request.state === "held" && request.slips.length > 0 && request.slips.every(slip => slip.state === "succeeded") ? "partial" : state(request);
+    const progress = request.result && request.authority && request.githubTarget?.mode === "pr" ?
+      app.options.coding?.progress(request.authority.id) : null;
     const pendingSlip = request.slips.find(slip => slip.state === "pending" || slip.state === "unknown");
     const needsYou: ConversationNeedsYou | null = pendingSlip ? { id: `action_${pendingSlip.action.id}_${pendingSlip.action.revision}`, requestId: id, code: pendingSlip.reasonCode ?? "approval_required", kind: pendingSlip.state === "unknown" ? "reconciliation" : "action", slip: pendingSlip } : request.slips.length === 0 && ["question", "needs_you", "budget_hold", "unknown"].includes(disposition) ? { id: `hold_${id}_${request.revision}`, requestId: id, code: request.code ?? "policy_match_required", kind: disposition === "question" ? "question" : disposition === "unknown" ? "reconciliation" : "action", slip: null } : null;
     const question = request.state === "held" && request.code === "material_ambiguity" && request.phase === "interpretation"
@@ -91,6 +95,8 @@ function ownerRow<Actor, Work>(app: ConversationApplication<Actor, Work>, actor:
     return { requestId: id, receipt: request.receipt, ownerMessage: request.command.text, revision: request.revision, subject: request.intent.subject, state: disposition,
       intentLine: request.phase === "decision" ? null : request.state === "accepted" ? "obligation_only" : request.phase === "interpretation" ? request.state === "held" ? "question" : null : request.intent.kind === "inspect" ? "report_only" : request.intent.kind === "execute" ? "started_work" : null,
       scopeLine: request.authority && request.intent.scope ? { ...(request.computerContinuation ? { modelStepId: conversationModelStepId(request) } : {}), authorityId: request.authority.id, purposeId: request.authority.purposeId, policyRevision: request.authority.policyRevision, resources: request.authority.resources, access: request.intent.scope.access } : null,
+      ...(progress ? { github: request.code === "github_follow_unavailable" ? { ...progress, state: "stalled" as const } : progress } : {}),
+      ...(request.result && request.githubTarget?.mode === "inspect" ? { githubReport: true } : {}),
       progress: { provisional: true, phase: request.phase, active: request.state === "running" }, evidence: request.evidence,
       result: request.result === null ? null : { status: "done", text: request.result }, needsYou, slips: request.slips, memory: request.memory ?? null, question, ...(request.skillUses?.length ? { skills: request.skillUses } : {}),
       ...(request.fileInputs ? { files: { inputs: request.fileInputs, artifacts: request.result === null ? [] : request.artifacts ?? [] } } : {}),

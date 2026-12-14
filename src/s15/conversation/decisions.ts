@@ -8,6 +8,15 @@ interface Presentation { action: ActionRef; sourceRequestId: string; expiresAt: 
 /** One exact owner decision. S16-D08: it comes only from the one-press decision command, never from typed text. */
 export interface OwnerDecisionInput { decision: "approve" | "deny"; actionId: string | null }
 
+/** Project the active repair from the durable GitHub wait at both presentation and decision time.
+ * The completed source keeps its original actions. A stale card cannot revive a previous wait. */
+export function currentActions<Owner, Work>(app: ConversationApplication<Owner, Work>, source: ConversationRequest): ActionRef[] {
+  if (source.phase !== "work" || source.state !== "completed" || !source.authority ||
+      source.githubTarget?.mode !== "pr" || !source.githubTarget.follow) return source.actions;
+  const repair = app.options.coding?.repairAction(source.authority.id);
+  return repair ? [...source.actions, repair] : source.actions;
+}
+
 /** Retains only exact owner-presented refs, never payload/approval authority. Used at the synchronous owner read boundary. */
 export function rememberActionPresentation<Owner, Work>(app: ConversationApplication<Owner, Work>, request: ConversationRequest, slips: readonly ActionSlip[]): void {
   app.store.transaction(() => {
@@ -37,7 +46,7 @@ export function applyOwnerDecision<Owner, Work>(app: ConversationApplication<Own
   const origin = (seen: Presentation): ConversationRequest => {
     const source = app.store.request(seen.sourceRequestId);
     if (source.receipt.conversationId !== request.receipt.conversationId || source.owner.id !== principal.id || source.owner.generation !== principal.generation) throw new AppError("authentication_required", 401);
-    if (source.phase !== "work" || !source.authority || !source.actions.some(action => sameAction(action, seen.action))) throw new AppError("approval_reference_required", 409);
+    if (source.phase !== "work" || !source.authority || !currentActions(app, source).some(action => sameAction(action, seen.action))) throw new AppError("approval_reference_required", 409);
     return source;
   };
   let seen: Presentation | null, original: ConversationRequest;
@@ -54,7 +63,7 @@ export function applyOwnerDecision<Owner, Work>(app: ConversationApplication<Own
     for (const row of origins) {
       const source = app.store.request(row.id);
       if (source.owner.id !== principal.id || source.owner.generation !== principal.generation) continue;
-      for (const action of source.actions) {
+      for (const action of currentActions(app, source)) {
         let slips: ActionSlip[];
         try { slips = policy.actionSlips?.(actor, [action]) ?? []; }
         catch (error) {

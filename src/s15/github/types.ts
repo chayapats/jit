@@ -78,7 +78,11 @@ export interface GithubWorkspace {
 }
 /** Durable PR responsibility is independent of transient VM/native sessions. */
 export interface GithubBabysitting {
-  id: string; responsibilityId: string; selectionId: string; pull: number; state: "active" | "waiting_ci" | "waiting_review" | "waiting_owner" | "remediating" | "stalled" | "reconcile_only" | "merged" | "stopped";
+  /** PR-only work ends at verified readiness, even under a standing merge rule. */
+  reviewOnly?: true;
+  pendingChecks?: string[];
+  needsReview?: boolean;
+  id: string; responsibilityId: string; selectionId: string; pull: number; state: "active" | "waiting_ci" | "waiting_review" | "waiting_owner" | "remediating" | "stalled" | "reconcile_only" | "merged" | "reviewed" | "stopped";
   cursor: string | null; nextAt: number; lastProgressAt: number; attempts: number; noProgress: number;
   lastEvidenceHash: string | null; action: ActionRef | null; reasons: string[];
   report: null | { attempts: number; evidenceRefs: string[]; recommendation: string };

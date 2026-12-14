@@ -1,3 +1,5 @@
+import { withGithubEditor } from './github/workspace';
+import { githubChat } from '../s16/harness/github';
 import { openCodexChat, type CodexChatHost } from "../s16/harness/chat";
 import { createOwnerExport } from '../s16/export/owners';
 import { createSearchDirectory } from '../s16/search/owners';
@@ -368,7 +370,11 @@ export async function composeS15(options: S15CompositionOptions) {
         return teamRow ?? connected ?? options.catalogs.current(kind, id);
       },
       allows: (work, action) => options.catalogs.allows(work, action) && !!team && team.allowsWork(work) && (!bots || bots.allows(work, action?.resources ?? work.request.resources)) };
-    const baseGithubAdapter = gh && githubStore ? createGithubActionAdapter({ store: githubStore, gateway: gh.gateway, limits: gh.limits, now: options.clock?.now ?? Date.now, policy: () => policy }) : undefined;
+    const baseGithubAdapter = gh && githubStore ? createGithubActionAdapter({
+      ...(options.codexChat ? { codingGuard: (selection: import('./github').GithubSelection, latest: import('./github').GithubSnapshot) => {
+        if (!github) throw new AppError('github_selection_changed');
+        github.guardPublication(selection, latest);
+      } } : {}), store: githubStore, gateway: gh.gateway, limits: gh.limits, now: options.clock?.now ?? Date.now, policy: () => policy }) : undefined;
     const githubAdapter = baseGithubAdapter && disclosure && options.disclosure?.githubRoute ? disclosure.protectAdapter(baseGithubAdapter, options.disclosure.githubRoute) : baseGithubAdapter;
     policy = openPolicyService({ runtime: 's15', path: join(root, 'policy.sqlite'), create: options.create, installationId: options.installationId,
       ...(options.adoption ? { activityGuard: () => options.adoption!.service.guardActivity() } : {}), ownerGeneration: options.owner.generation, verifyOwner, catalogs: vmIntegration.catalogs(disclosure ? disclosure.catalogs(currentCatalogs) : currentCatalogs),
@@ -578,8 +584,25 @@ export async function composeS15(options: S15CompositionOptions) {
     const modelDisclosure = disclosure && options.disclosure ? disclosure.model(options.disclosure.modelRoute) : undefined;
     const models = openModelService({ runtime: 's15', path: join(root, 'model.sqlite'), create: options.create, installationId: options.installationId, nativeDirectory: join(root, 'native-model'), policy, ...options.model, routeAuth, ...(modelDisclosure ? { disclosure: modelDisclosure } : {}),
       guardWork: workId => { activeGuards.get(workId)?.(); policy.work.guard(policy.control.bindWork(workId)); if (closing) throw new AppError('aborted'); }, ...(options.clock ? { clock: options.clock } : {}) }); cleanup.push(() => models.close());
+    const harness = options.codexChat ? openCodexChat({
+      path: join(root, 'harness-budget.sqlite'), create: options.create, installationId: options.installationId,
+      host: options.codexChat, account: options.codexAccount, now: clockNow, policy: policy.work,
+      disclose(current, route, text) {
+        if (!disclosure || !options.disclosure || !modelDisclosure) throw new AppError('disclosure_changed');
+        // An answer has no work resources but may contain private conversation history. Use the same
+        // conservative disclosure projection as interpretation without widening the admitted work.
+        const standing = policy.control.policyForWork(current.authority.id);
+        if (!standing.recipients.some(recipient => equal(recipient, route.recipient))) throw new AppError('recipient_unapproved');
+        const privacy = { ...current.authority, request: { ...current.authority.request, resources: standing.resources } };
+        privacy.request.fences = [...(privacy.request.fences ?? []), ...options.disclosure.workSources(privacy).map(ref => ({ kind: 'lineage' as const, ref }))];
+        modelDisclosure.guard(privacy, route, text);
+      },
+    }) : undefined;
+    if (harness) cleanup.push(() => harness.close());
     const githubDisclosure = disclosure && options.disclosure?.githubRoute ? { beforeRead: (work: import('./policy').WorkAuthority, payload: import('./policy').JsonValue) => disclosure.guardRead(work, options.disclosure!.githubRoute!, payload), recordRead: (actor: import('./policy').WorkActor) => { const current = policy.work.guard(actor); for (const source of options.disclosure!.workSources(current)) disclosure.read(actor, source); } } : undefined;
-    const github = gh && githubStore ? new GithubService({ runtime: 's15', store: githubStore, policy, ...gh, ...(githubConnections ? { currentRepositories: () => githubConnections!.repositories() } : {}), ...(options.disclosure?.githubRecipients ? { publicationRecipients: options.disclosure.githubRecipients } : {}), workspace: gh.workspace({ policy, vm: workingVm, routeAuth, ...(disclosure ? { disclosure, ...githubDisclosure, guardModel(current, request) { const candidate = options.model.registry.current(current.request.selection); if (!candidate || !modelDisclosure) throw new AppError('route_unavailable'); modelDisclosure.guard(current, candidate, request); } } : {}) }), ...(githubDisclosure ? { disclosure: githubDisclosure } : {}), responsibilities: work, ...(options.clock ? { now: options.clock.now } : {}) }) : undefined;
+    const githubWorkspace = gh?.workspace({ policy, vm: workingVm, routeAuth, ...(disclosure ? { disclosure, ...githubDisclosure, guardModel(current, request) { const candidate = chatRegistry.current(current.request.selection); if (!candidate || !modelDisclosure) throw new AppError('route_unavailable'); modelDisclosure.guard(current, candidate, request); } } : {}) });
+    const github = gh && githubStore ? new GithubService({ runtime: 's15', store: githubStore, policy, ...gh, ...(githubConnections ? { currentRepositories: () => githubConnections!.repositories() } : {}), ...(options.disclosure?.githubRecipients ? { publicationRecipients: options.disclosure.githubRecipients } : {}), workspace: harness ? withGithubEditor(githubWorkspace!, harness.editor) : githubWorkspace!,
+      ...(harness ? { codingGuard: harness.guardCoding } : {}), ...(githubDisclosure ? { disclosure: githubDisclosure } : {}), responsibilities: work, ...(options.clock ? { now: options.clock.now } : {}) }) : undefined;
     const vmPort = { resourceId: options.vm.resource.id, port: createConversationVmTools(workingVm, { vmId: options.vm.id, resourceId: options.vm.resource.id,
       ...(computerBrowser ? { async browser(session, guard, signal, actor, request) {
         // Placement is protected VM state, never a model-selected endpoint/member.
@@ -605,22 +628,8 @@ export async function composeS15(options: S15CompositionOptions) {
         return { tools: [...fixed, ...sourced.slice(0, Math.max(0, 64 - fixed.length))], completionHold: () => opened.map(port => port.completionHold?.()).find(Boolean) ?? null, async cancel() { await Promise.all(opened.map(port => port.cancel())); }, async close() { await Promise.all(opened.map(port => port.close())); } };
       } catch (error) { await Promise.allSettled(opened.map(port => port.cancel())); await Promise.allSettled(opened.map(port => port.close())); throw error; }
     } } : fileWorkflow?.port;
-    const harness = options.codexChat ? openCodexChat({
-      path: join(root, 'harness-budget.sqlite'), create: options.create, installationId: options.installationId,
-      host: options.codexChat, account: options.codexAccount, now: clockNow, policy: policy.work,
-      disclose(current, route, text) {
-        if (!disclosure || !options.disclosure || !modelDisclosure) throw new AppError('disclosure_changed');
-        // An answer has no work resources but may contain private conversation history. Use the same
-        // conservative disclosure projection as interpretation without widening the admitted work.
-        const standing = policy.control.policyForWork(current.authority.id);
-        if (!standing.recipients.some(recipient => equal(recipient, route.recipient))) throw new AppError('recipient_unapproved');
-        const privacy = { ...current.authority, request: { ...current.authority.request, resources: standing.resources } };
-        privacy.request.fences = [...(privacy.request.fences ?? []), ...options.disclosure.workSources(privacy).map(ref => ({ kind: 'lineage' as const, ref }))];
-        modelDisclosure.guard(privacy, route, text);
-      },
-    }) : undefined;
-    if (harness) cleanup.push(() => harness.close());
-    conversation = new ConversationApplication(store, { policy: conversationPolicy, ...(harness ? { harness } : {}), ...(needsYou ? { screenOutcomes: { prepare: (request: import('./conversation/types').ConversationRequest) => needsYou.prepare(request), delivered: (request: import('./conversation/types').ConversationRequest) => needsYou.delivered(request), resumption(cardId: string) {
+    conversation = new ConversationApplication(store, { policy: conversationPolicy, ...(harness ? { harness } : {}),
+      ...(harness && options.codexChat?.coding && github ? { coding: githubChat(github, harness, options.vm.resource.id) } : {}), ...(needsYou ? { screenOutcomes: { prepare: (request: import('./conversation/types').ConversationRequest) => needsYou.prepare(request), delivered: (request: import('./conversation/types').ConversationRequest) => needsYou.delivered(request), resumption(cardId: string) {
         const proof = needsYou.resumption(cardId); if (!proof) return null;
         const source = store.request(proof.requestId); return source.authority && pool.holder(source.authority.id) === proof.vmId ? proof : null;
       } } } : {}), memory: createConversationMemory(memory, options.files?.memory && fileWorkflow && disclosure ? { ...fileWorkflow.memory, disclose(current, pins) { for (const pin of pins) disclosure!.read(current.actor, pin.source); } } : undefined, dataMemory?.conversation), ...(filePort ? { files: filePort } : {}), ...(skillRuntime ? { skills: { guard: skillRuntime.guard } } : {}), nativeDirectory: join(root, 'native-chat'), routeAuth, ...(options.interpreter ? { interpreterModel: options.interpreter } : {}), ...(options.clock ? { clock: options.clock } : {}),

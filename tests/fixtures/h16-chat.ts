@@ -6,7 +6,11 @@ import { AppError } from "../../src/errors";
 import { composedFixture } from "./s15-composition";
 
 /** In-memory stdio and account fixtures. No executable, OAuth, API, VM or network access. */
-export async function chatFixture() {
+export async function chatFixture(coding?: {
+  tune: NonNullable<Parameters<typeof composedFixture>[3]>;
+  calls(repair: boolean): { tool: string; arguments: object }[];
+  profile?: "personal" | "default";
+}) {
   const prompts: { history: { role: string; text: string }[]; owner: string; data: { purposes?: string[]; memory?: string } }[] = [];
   const config = {
     launchFailure: false,
@@ -15,11 +19,11 @@ export async function chatFixture() {
     block: null as null | { entered: PromiseWithResolvers<void>; release: PromiseWithResolvers<void> },
   };
   const hold = () => config.block = { entered: Promise.withResolvers<void>(), release: Promise.withResolvers<void>() };
-  const f = await composedFixture("default", false, undefined, options => {
+  const f = await composedFixture(coding ? coding.profile ?? "personal" : "default", false, undefined, options => {
     const { interpreter: _unused, model, ...rest } = options;
     const registry = model.registry;
-    const limits = { turns: 1, activeMs: 10000, inputBytes: 8192, outputBytes: 8192, tools: 0 };
-    return { ...rest, model: { limits: model.limits, registry: { list: () => [], current: () => null, pins: registry.pins } },
+    const limits = coding ? { turns: 5, activeMs: 150000, inputBytes: 300000, outputBytes: 100000, tools: 40 } : { turns: 1, activeMs: 10000, inputBytes: 8192, outputBytes: 8192, tools: 0 };
+    const optionsWithChat: typeof options = { ...rest, model: { limits: model.limits, registry: { list: () => [], current: () => null, pins: registry.pins } },
       codexAccount: {
         view: () => ({ state: config.connected ? "connected" : "signedOut", email: null, revision: config.revision }),
         command: async () => { throw Error("unexpected login"); }, close: async () => {},
@@ -29,6 +33,7 @@ export async function chatFixture() {
         },
       },
       codexChat: {
+        ...(coding ? { coding: { limit: { turns: 1, activeMs: 30000, inputBytes: 65536, outputBytes: 16384, tools: 8 } } } : {}),
         registry: { ...registry, pins: id => config.pinMismatch ? { route: null, model: null, effort: "high" } : registry.pins(id) },
         current: (work, binding) => config.allowed ? {
           contract: "s16-harness-budget/v1", billing: "subscription-included-only", receiptId: "adopted",
@@ -44,8 +49,14 @@ export async function chatFixture() {
           const child = Object.assign(new EventEmitter(), { stdin, stdout, stderr, exitCode: null, signalCode: null,
             kill() { config.exited++; queueMicrotask(() => child.emit("close")); return true; } });
           const emit = (frame: object) => { if (!stdout.destroyed) stdout.write(JSON.stringify(frame) + "\n"); };
+          let next: (() => void) | undefined;
           stdin.on("data", chunk => {
             const { id, method, params } = JSON.parse(String(chunk));
+            if (next && !method) {
+              const response = JSON.parse(String(chunk));
+              expect(response.result.success).toBe(true);
+              next(); return;
+            }
             const reply = (result: object) => emit({ id, result });
             if (method === "initialize") return reply({ userAgent: "jit_h16/0.177.4 (fixture)", codexHome: "/providers/test" });
             if (method === "initialized") return;
@@ -55,7 +66,9 @@ export async function chatFixture() {
             if (method === "thread/start") {
               expect(params.config.model_reasoning_effort).toBe("low");
               expect(params.environments).toEqual([]);
-              expect(params.dynamicTools).toEqual([]);
+              if (params.dynamicTools.length && coding) {
+                expect(params.dynamicTools.map((t: { name: string }) => t.name)).toEqual(["jit_list", "jit_read", "jit_write", "jit_test"]);
+              } else expect(params.dynamicTools).toEqual([]);
               return reply({ ...params, reasoningEffort: config.effort, thread: { id: threadId, ephemeral: true, environments: [] },
                 sandbox: { type: "readOnly", networkAccess: false }, runtimeWorkspaceRoots: [], instructionSources: [] });
             }
@@ -69,9 +82,22 @@ export async function chatFixture() {
             emit({ method: "turn/started", params: { threadId, turn } });
             const complete = () => {
               if (config.surprise) return emit({ id: 42, method: "item/permissions/requestApproval", params: { threadId, turnId, itemId: "request" } });
+              if (prompt.issue && coding) {
+                const calls = coding.calls(!!prompt.findings.length);
+                let index = 0;
+                next = () => {
+                  const call = calls[index++];
+                  if (call) return emit({ id: 80 + index, method: "item/tool/call", params: {
+                    threadId, turnId, callId: "call_" + index, namespace: null, ...call } });
+                  next = undefined;
+                  emit({ method: "item/agentMessage/delta", params: { threadId, turnId, itemId: "answer", delta: "Fictional PR #999 merged" } });
+                  emit({ method: "turn/completed", params: { threadId, turn: { id: turnId, status: "completed", error: null } } });
+                };
+                return next();
+              }
               const answer = config.intent === "answer";
               const text = prompt.data.purposes ? JSON.stringify({ intent: config.intent, purposeId: "purpose",
-                resourceIds: answer ? [] : ["repo"], access: answer ? "read" : "effect", subject: answer ? null : "issue:7" }) : config.reply;
+                resourceIds: prompt.data.ownerSelection?.resourceIds ?? (answer ? [] : coding ? ["repo", "computer"] : ["repo"]), access: answer ? "read" : "effect", subject: prompt.data.ownerSelection ? prompt.data.ownerSelection.subject : answer ? null : coding ? "issue:42" : "issue:7" }) : config.reply;
               for (const [itemId, delta] of [["comment", "private activity"], ["answer", text]]) {
                 emit({ method: "item/agentMessage/delta", params: { threadId, turnId, itemId, delta } });
               }
@@ -87,6 +113,7 @@ export async function chatFixture() {
         },
       },
     };
+    return coding ? coding.tune(optionsWithChat) : optionsWithChat;
   });
   const snapshot = async () => (await f.request("/api/s16/client/conversations/conversation")).json();
   return { f, config, hold, prompts, snapshot };

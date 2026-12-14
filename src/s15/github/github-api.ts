@@ -110,6 +110,11 @@ export class GithubApiGateway implements ProtectedGithubGateway {
       const op = effect.operation, current = await this.snapshot(repo, "pull" in op ? op.pull : null, effect.issue);
       if (current.version !== effect.snapshotVersion || current.base !== effect.base) fail("github_remote_changed");
       if (op.kind === "push") return await this.options.push.push(effect, this.options.credential(repo), dispatch);
+      // PR creation names a mutable ref. Check the exact pushed head again after any owner wait.
+      // The response and subsequent protected snapshot must independently confirm the same head.
+      if (op.kind === "pr_create" && await this.options.push.readHead(repo, effect.branch, this.options.credential(repo)) !== effect.head) {
+        fail("github_head_changed");
+      }
       if (op.kind === "merge") {
         const protection = await this.protection(repo);
         if (!githubProtectionMatches(protection, effect.mergeRequirements)) fail("github_protection_required");
@@ -130,6 +135,15 @@ export class GithubApiGateway implements ProtectedGithubGateway {
   async reconcile(effect: GithubEffect): Promise<GithubEffectResult> {
     const repo = this.repo(effect.repository, effect.target), op = effect.operation;
     if (op.kind === "push") return this.outcome(effect, await this.options.push.readHead(repo, op.branch, this.options.credential(repo)) === effect.head ? "succeeded" : "unknown", `github:ref:${op.branch}:${effect.head}`);
+    if (op.kind === "pr_create") {
+      const pulls = await this.list(repo, `/repos/${repo.name}/pulls?state=open`);
+      const matches = pulls.filter(p => p.state === "open" && !p.draft && p.title === op.title && p.body === op.body &&
+        p.head?.repo?.full_name === repo.name && p.head?.ref === effect.branch && p.head?.sha === effect.head &&
+        p.base?.repo?.full_name === repo.name && p.base?.ref === effect.target && p.base?.sha === effect.base);
+      if (matches.length === 1 && Number.isSafeInteger(matches[0]!.number) && matches[0]!.number > 0) {
+        return this.outcome(effect, "succeeded", "github:pr_create:" + matches[0]!.number);
+      }
+    }
     if (op.kind === "merge") { const p = await this.request(repo, `/repos/${repo.name}/pulls/${op.pull}`); if (p.status === 200 && p.value?.merged === true && p.value.head?.sha === effect.head && p.value.base?.ref === effect.target) return this.outcome(effect, "succeeded", `github:merge:${p.value.merge_commit_sha}`); }
     return this.outcome(effect, "unknown");
   }

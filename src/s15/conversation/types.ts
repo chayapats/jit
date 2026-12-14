@@ -155,6 +155,9 @@ export interface ConversationEvent {
 export interface ConversationEvidence { kind?: "input"; id: string; tool: string; inputHash: string; outputHash: string; content: string; isError: boolean; at: number }
 /** Durable request lifecycle. Claimed interrupted work is reconcile-only and is never automatically replayed. */
 export interface ConversationRequest {
+  /** A snapshot of the owner's explicit choice. It confers no execution or publication authority. */
+  githubTarget?: { repository: import("../github/types").GithubRepository; issue: number | null;
+    mode: "select" | "inspect" | "pr"; follow: boolean; vm: string };
   /** Guarded imported know-how dependencies; no pin is owner or execution authority. */
   skillUses?: import("../../s16/skills/types").SkillUse[];
   receipt: ConversationReceipt; command: ConversationCommand; owner: ConversationOwner;
@@ -226,6 +229,15 @@ export interface ConversationHarness<WorkContext> {
 export interface ConversationOptions<OwnerActor, WorkContext> {
   /** Selected S16 composition. Owns both phases and never hands off to the legacy tool loop. */
   harness?: ConversationHarness<WorkContext>;
+  /** Explicit owner-selected repository work. No generic tool loop is opened on this path. */
+  coding?: {
+    target(text: string, prior?: ConversationRequest["githubTarget"]): ConversationRequest["githubTarget"];
+    progress(workId: string): ReturnType<import("../github/service").GithubService["chatProgress"]>;
+    repairAction(workId: string): ActionRef | null;
+    run(input: { owner: OwnerActor; work: WorkContext; request: ConversationRequest; signal: AbortSignal;
+      approved?: ActionRef; previousPin: string | undefined; guard(): void; onAction(ref: ActionRef): void;
+    }): Promise<{ text: string; follow?(): Promise<void> }>;
+  };
   policy: ConversationPolicy<OwnerActor, WorkContext>;
   tools: ConversationToolPort<WorkContext>;
   nativeDirectory: string;
