@@ -3,6 +3,7 @@ import type { Locale } from "../../i18n";
 import { JitClientError, type JitClient } from "../client";
 import type { ClientBot, ClientBotCommand, ClientBotDetail, ClientBotDraft, ClientBotProposal, ClientBotReceipt, ClientBotsView } from "../client/contracts";
 import { ModelsPanel } from "./ModelsPanel";
+import { Groups } from "./Groups";
 import { botPictures } from "../bots/types";
 import { BotProposalCard } from "./BotProposalCard";
 import type { Copy } from "./copy";
@@ -164,6 +165,7 @@ export function BotsView({ client, t, locale, available, modelsAvailable, page, 
       </div>
       {proposal && proposalCard(proposal)}
       {!!data.proposals.length && <><h2>{t("s16.bots.pending")}</h2>{data.proposals.filter(item => item.id !== proposal?.id).map(proposalCard)}</>}
+      {data.groupsAvailable && <Groups client={client} t={t} bots={data.bots} open={onOpenConversation} changed={onChanged} />}
       <ul className="bot-list" aria-label={t("s16.bots.title")}>{data.bots.map(bot => <li key={bot.id}>
         <button type="button" className="bot-card" onClick={() => onNavigate({ kind: "bot", id: bot.id })}>
           <span className="avatar" aria-hidden="true">{[...botName(t, bot)][0] ?? "?"}</span>

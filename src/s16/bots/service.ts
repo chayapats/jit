@@ -64,6 +64,7 @@ export interface BotDirectoryOptions<Owner> {
  */
 export class BotDirectory<Owner> {
   readonly store: ProtectedDataStore;
+  groups?: import("./groups").GroupDirectory<Owner>;
   constructor(readonly options: BotDirectoryOptions<Owner>) {
     this.store = new ProtectedDataStore(options.path, options.installationId, options.create, 0x4a494236, BOTS_SCHEMA_V1);
   }
@@ -99,7 +100,7 @@ export class BotDirectory<Owner> {
   /** The Bot a conversation talks to: its immutable binding, or the main Bot. */
   conversationBot(conversationId: string): string {
     identity(conversationId);
-    return this.store.db.query<{ bot_id: string }, [string]>("SELECT bot_id FROM bindings WHERE conversation_id=?").get(conversationId)?.bot_id ?? this.options.main.bot.id;
+    return this.groups?.get(conversationId)?.lead ?? this.store.db.query<{ bot_id: string }, [string]>("SELECT bot_id FROM bindings WHERE conversation_id=?").get(conversationId)?.bot_id ?? this.options.main.bot.id;
   }
   /** Conversations bound to a Bot (the main Bot's unbound conversations are not listed here). */
   boundConversations(botId: string, limit = 512): string[] { return this.store.db.query<{ conversation_id: string }, [string, number]>("SELECT conversation_id FROM bindings WHERE bot_id=? ORDER BY rowid DESC LIMIT ?").all(botId, limit).map(row => row.conversation_id); }
@@ -143,7 +144,7 @@ export class BotDirectory<Owner> {
     this.#owner(owner);
     const selections = this.options.selections(owner), policy = this.#policy(owner);
     const proposals = this.store.db.query<{ record_json: string }, []>("SELECT record_json FROM proposals WHERE json_extract(record_json,'$.state')='pending' ORDER BY rowid DESC LIMIT 64").all().map(row => JSON.parse(row.record_json) as BotProposal).reverse();
-    return { contract: "s16-client-bots/v1", bots: this.#bots(owner).map(record => this.#view(record, selections)), proposals, selections, resources: this.options.resources(owner),
+    return { contract: "s16-client-bots/v1", ...(this.groups ? { groupsAvailable: true } : {}), bots: this.#bots(owner).map(record => this.#view(record, selections)), proposals, selections, resources: this.options.resources(owner),
       creation: !policy ? { available: false, code: "policy_required" } : this.#records().filter(r => r.origin === "created").length >= botLimits.bots ? { available: false, code: "bot_capacity" } : { available: true } };
   }
   /** One Bot with its recent conversations and what archiving would stop and pause. */
@@ -320,6 +321,7 @@ export class BotDirectory<Owner> {
       case "bot.restore": return this.#restore(owner, command, hash);
       case "conversation.bind": {
         identity(command.conversationId); identity(command.botId);
+        if (this.groups?.get(command.conversationId)) throw new AppError("conversation_bot_fixed", 409);
         const record = this.profile(command.botId);
         if (!record || !this.#bots(owner).some(r => r.id === command.botId)) throw new AppError("not_found", 404);
         if (record.state !== "active") throw new AppError("bot_archived", 409);

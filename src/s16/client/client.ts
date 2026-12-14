@@ -593,6 +593,18 @@ export class JitClient {
     return data as unknown as ClientBotExport;
   }
   /** A new exact proposal from the owner's form or an edited card. Nothing is created until it is accepted. */
+  async groups(signal: AbortSignal) {
+    return await this.call("/groups", "GET", undefined, signal) as import("../bots/groups").BotGroup[];
+  }
+  async groupHistory(id: string) {
+    return await this.call("/groups/" + encodeURIComponent(id), "GET", undefined) as import("../bots/groups").GroupPreview["material"];
+  }
+  async previewGroup(change: import("../bots/groups").GroupChange) {
+    return await this.call("/groups/preview", "POST", change) as import("../bots/groups").GroupPreview;
+  }
+  async confirmGroup({ change, hash }: import("../bots/groups").GroupPreview, requestId: string) {
+    return await this.call("/groups/confirm", "POST", { change, hash, requestId }, undefined, requestId) as import("../bots/groups").BotGroup;
+  }
   async proposeBotEdit(botId: string, expectedRevision: number, draft: ClientBotDraft): Promise<ClientBotProposal> {
     return this.proposal(await this.call("/bots/proposals", "POST", { botId, expectedRevision, draft }));
   }

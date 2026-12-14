@@ -351,6 +351,19 @@ export function createS16ClientHandler<Actor, Work>(app: ConversationApplication
         if (request.method === "POST" && computer[1] === "commands") { const input = await body(request); return json(await options.computers.command(currentOwner() as Actor & object, input)); }
         throw new AppError("method_rejected", 405);
       }
+      const groups = /^\/api\/s16\/client\/groups(?:\/(preview|confirm|grp_[a-f0-9]{32}))?$/.exec(url.pathname);
+      if (groups) {
+        const directory = options.bots?.groups;
+        if (!directory) throw new AppError("bots_unavailable", 503);
+        if (request.method === "GET" && !groups[1]) return json(directory.list(currentOwner()));
+        if (request.method === "GET" && groups[1]?.startsWith("grp_")) return json(directory.entries(currentOwner(), groups[1]));
+        if (request.method === "POST") {
+          const input = await body(request);
+          if (groups[1] === "preview") return json(directory.preview(currentOwner(), input));
+          if (groups[1] === "confirm") return json(directory.confirm(currentOwner(), input));
+        }
+        throw new AppError("method_rejected", 405);
+      }
       const bot = /^\/api\/s16\/client\/bots(?:\/(proposals|imports|commands|[A-Za-z0-9_-]{1,128})(?:\/(export|duplicate))?)?$/.exec(url.pathname);
       if (bot) {
         if (!options.bots) throw new AppError("bots_unavailable", 503);
@@ -435,7 +448,7 @@ export function createS16ClientHandler<Actor, Work>(app: ConversationApplication
           if (url.search) throw new AppError("invalid_body");
           const conversation = conversationOwnerView(app, authenticated.actor, conversationId);
           const modelUsage = options.models?.usage(currentOwner(), conversation.rows.flatMap(row => row.scopeLine ? [{ requestId: row.requestId, workId: row.scopeLine.authorityId, ...(row.scopeLine.modelStepId ? { modelStepId: row.scopeLine.modelStepId } : {}) }] : []));
-          return json({ contract: "s16-client-snapshot/v1", conversation, ...(modelUsage ? { modelUsage } : {}), ...(options.browserCards ? { browserCards: options.browserCards.list(authenticated.actor, conversationId) } : {}), ...(options.needsYou ? { needsYouCards: options.needsYou.list(authenticated.actor, conversationId) } : {}), ...(options.bots ? { botId: options.bots.conversationBot(conversationId) } : {}) });
+          return json({ contract: "s16-client-snapshot/v1", conversation, ...(modelUsage ? { modelUsage } : {}), ...(options.browserCards ? { browserCards: options.browserCards.list(authenticated.actor, conversationId) } : {}), ...(options.needsYou ? { needsYouCards: options.needsYou.list(authenticated.actor, conversationId) } : {}), ...(options.bots ? { botId: options.bots.conversationBot(conversationId), groupName: options.bots.groups?.get(conversationId)?.name } : {}) });
         }
         if (request.method === "GET" && conversation[2] === "events") {
           if ([...url.searchParams.keys()].some(key => key !== "after") || url.searchParams.getAll("after").length > 1 || !/^(?:0|[1-9]\d{0,15})$/.test(url.searchParams.get("after") ?? "0")) throw new AppError("cursor_invalid", 409);
