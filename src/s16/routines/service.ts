@@ -316,6 +316,12 @@ export class RoutineService<Actor> {
     this.journal.db.query(`DELETE FROM occurrences_v1 WHERE routine_id=? AND state IN ('refused','dropped') AND id NOT IN (SELECT id FROM occurrences_v1 WHERE routine_id=? ORDER BY seq DESC LIMIT ?)`).run(routine.id, routine.id, routineLimits.history);
     return occurrence;
   }
+  /** A clarification belongs only to the current owner-started occurrence and never extends its deadline. */
+  #clarifiable(routine: Routine, row: RoutineOccurrence): boolean {
+    return !!this.options.requireOwnerStart && row.start?.revision === routine.revision &&
+      row.state === "needs_you" && row.code === "material_ambiguity" && !row.acknowledged;
+  }
+
   /** Terminal transitions that need no owner input: exhausted budget, end date, consumed one-time schedule. */
   #end(routine: Routine): void {
     if (routine.state !== "active") return;
@@ -323,6 +329,7 @@ export class RoutineService<Actor> {
     const rows = this.occurrences(routine.id), pending = rows.some(row => row.state === "pending"), busy = rows.some(row => blocking.has(row.state) || row.state === "unknown" && !row.acknowledged);
     let reason: Routine["endedReason"] = null;
     if (this.now() >= routine.draft.limits.endsAt) { this.#drop(routine, "expired"); if (!busy) reason = "expired"; }
+    else if (rows.some(row => this.#clarifiable(routine, row))) return;
     else if (routine.runsUsed >= routine.draft.limits.maxRuns && !pending && !busy) reason = "exhausted";
     else if (routine.draft.schedule?.kind === "once" && !nextInstant(routine.draft.schedule, routine.draft.timezone, routine.anchor, routine.cursor) && !pending && !busy && !this.sources(routine.id).some(source => source.state === "active")) reason = "completed";
     if (!reason) return;
@@ -433,7 +440,7 @@ export class RoutineService<Actor> {
     const row = this.occurrences(pin.routineId).find(item => item.id === pin.occurrenceId);
     if (!routine || !row?.start || row.start.revision !== routine.revision || row.requestId !== requestId ||
         !(["dispatching", "submitted", "running"].includes(row.state) ||
-          row.state === "needs_you" && row.code === "material_ambiguity" && !row.acknowledged)) return bad("owner_start_required", 409);
+          this.#clarifiable(routine, row))) return bad("owner_start_required", 409);
     const actor = this.options.owner(routine.owner);
     if (!actor) return bad("owner_changed", 409);
     this.#checkScope(actor, routine);

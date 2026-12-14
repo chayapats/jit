@@ -354,9 +354,9 @@ test("a missing Calendar capability leaves the requested brief downloadable with
 
 test("a large connected read keeps its bounded excerpt and read-only assessment", async () => {
   const { f, config, replies } = await connected("x".repeat(40000) + "hidden suffix");
-  config.reply = JSON.stringify({ findings: [{ source: 1, quote: "Jasper launches in March" }], assessment: "The schedule looks tight." });
+  config.reply = JSON.stringify({ findings: [{ source: 1, quote: "Jasper launches in March" }], assessment: "The updated schedule looks tight. The completed milestones leave little slack." });
   const row = await f.chat("Search Catalog for Jasper");
-  expect(row.result).toContain("The schedule looks tight.");
+  expect(row.result).toContain("The updated schedule looks tight. The completed milestones leave little slack.");
   expect(replies[0]!.contentItems[0]!.text).not.toContain("hidden suffix");
   expect(JSON.parse(replies[0]!.contentItems[0]!.text!).truncated).toBe(true);
 });
@@ -369,4 +369,12 @@ test("a failed browser read leaves a file-only partial report available", async 
   const row = await send("Read the page and create a report");
   expect(row).toMatchObject({ state: "completed", code: "partial_result" });
   expect(row.result).toContain("Friday");
+});
+
+test("a first-person completion claim cannot substitute for a connected action", async () => {
+  const { f, config } = await connected();
+  config.reply = JSON.stringify({ findings: [{ source: 1, quote: "Jasper launches in March" }], assessment: "I have updated the schedule." });
+  const row = await f.chat("Search Catalog for Jasper");
+  expect(row.result).toContain("Jasper launches in March");
+  expect(row.result).not.toContain("I have updated");
 });

@@ -8,7 +8,7 @@ import { chatFixture } from "./fixtures/h16-chat";
 const clean: (() => Promise<void>)[] = [];
 afterEach(async () => { for (const close of clean.splice(0)) await close(); });
 
-async function setup(instruction = "Read the plan") {
+async function setup(instruction = "Read the plan", maxRuns = 3) {
   const { f, config, script } = await chatFixture(undefined, { tune(options) {
     const host = options.codexChat!;
     return { ...options, routines: {}, codexChat: { ...host, current(work, binding) {
@@ -27,7 +27,7 @@ async function setup(instruction = "Read the plan") {
   const service = () => f.service.routines!;
   const proposal = service().propose(f.owner, { contract: "s16-routine-draft/v1", conversationId: "conversation", name: "Review",
     instruction, schedule: { kind: "daily", time: "00:01" }, timezone: "UTC", misfire: "coalesce", quiet: false,
-    limits: { maxRuns: 3, endsAt: 400000 }, scope: { purposeId: "purpose", resourceIds: ["account"], access: "read" } });
+    limits: { maxRuns, endsAt: 400000 }, scope: { purposeId: "purpose", resourceIds: ["account"], access: "read" } });
   const command = (body: object) => service().command(f.owner, body);
   const routine = command({ kind: "routine.confirm", requestId: "confirm", draft: proposal.draft, proposalHash: proposal.proposalHash }).routine!;
   f.advance(60000);
@@ -96,8 +96,8 @@ test("signed and file events only update the pending slot, invalidate stale star
   expect(rows()[0]!.state).toBe("refused");
 });
 
-test("the same owner can clarify an ambiguous occurrence without a second start", async () => {
-  const { f, service, rows, config, command, start } = await setup("Fix issue #1 or #2");
+for (const limit of [1, 3]) test(`the owner can clarify an ambiguous occurrence with a run limit of ${limit}`, async () => {
+  const { f, service, rows, config, command, start } = await setup("Fix issue #1 or #2", limit);
   config.intent = "ambiguous";
   command(start);
   await f.service.drain();
@@ -127,4 +127,20 @@ test("acknowledging a historical occurrence preserves a newer claimed start", as
   await f.service.drain();
   expect(config.launches).toBe(3);
   expect(rows().find(row => row.id !== start.occurrenceId)!.code).not.toBe("owner_start_required");
+});
+
+for (const outcome of ["acknowledged", "expired"]) test(`final clarification stays scoped until ${outcome}`, async () => {
+  const { f, service, config, command, start, rows } = await setup("Fix issue #1 or #2", 1);
+  config.intent = "ambiguous";
+  const current = command(start).routine!;
+  await f.service.drain();
+  const row = rows()[0]!;
+  expect(row).toMatchObject({ state: "needs_you", code: "material_ambiguity" });
+  expect(service().routine(current.id)).toMatchObject({ state: "active", runsUsed: 1, revision: current.revision });
+  expect(() => command({ kind: "routine.run_now", requestId: "extra", routineId: current.id, expectedRevision: current.revision })).toThrow();
+  if (outcome === "expired") f.advance(400000);
+  else command({ kind: "routine.acknowledge", requestId: "ack", routineId: current.id, expectedRevision: current.revision, occurrenceId: row.id });
+  await f.service.drain();
+  expect(service().routine(current.id)).toMatchObject({ state: "ended", runsUsed: 1, endedReason: outcome === "expired" ? "expired" : "exhausted" });
+  expect(rows()).toHaveLength(1);
 });
