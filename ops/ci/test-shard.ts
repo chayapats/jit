@@ -24,9 +24,11 @@ const groups = {
   },
   x64: {
     recovery: [
-      earlyCrashes, otherCrashes,
-      /forward current cohort |actual forward-current cohort |actual forward payload |actual copied restore |actual complete forward repair staging /,
-      /complete forward repair |actual completed recovery /,
+      // Run 1058 left slack in both x64 crash groups while the other three ran over six minutes.
+      new RegExp(earlyCrashes.source + "|actual forward payload |actual copied "),
+      new RegExp(otherCrashes.source + "|actual completed recovery |candidate refuses "),
+      /forward current cohort |actual forward-current cohort |actual complete forward repair staging /,
+      /complete forward repair /,
     ],
     selection: [/marked actual root SIGKILL |root job /],
   },
