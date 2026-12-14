@@ -14,7 +14,7 @@ import { McpHttpSession, SourceAuthRequired } from "./mcp";
 import type { SourceNetwork } from "./net";
 import { authorizationUrl, discoverOAuth, exchangeOAuthCode, oauthSecrets, refreshOAuthTokens, registerOAuthClient, type OAuthClient, type OAuthServer } from "./oauth";
 import { importOpenApi } from "./openapi";
-import { connectionLimits, toolClasses, type ConnectionCommand, type ConnectionReceipt, type ConnectionRequestView, type ConnectionsView, type GithubAppView, type SourceAuthInput, type SourceCatalog, type SourceRecord, type SourceView } from "./types";
+import { connectionLimits, sourceReviewFence, toolClasses, type ConnectionCommand, type ConnectionReceipt, type ConnectionRequestView, type ConnectionsView, type GithubAppView, type SourceAuthInput, type SourceCatalog, type SourceRecord, type SourceView } from "./types";
 
 /** CONNECTIONS schema v1: sources, OAuth flows, chat connection requests and command identities. */
 const CONNECTIONS_SCHEMA_V1 = `
@@ -111,11 +111,11 @@ export class ConnectionDirectory<Owner> {
     if (id === record.resource.id) return { ref: structuredClone(record.resource), active: live };
     if (id === record.recipient.id) return { ref: structuredClone(record.recipient), active: live };
     if (id === record.source.id) return { ref: structuredClone(record.source), active: true };
-    if (id === `srcc_${record.id.slice(4)}`) return { ref: this.fence(record), active: live && record.state === "active" && record.review!.catalogHash === record.catalog?.hash };
+    if (id === this.fence(record).id) return { ref: this.fence(record), active: live && record.state === "active" && record.review!.catalogHash === record.catalog?.hash };
     return null;
   }
   /** Catalog fence of the current review: an action prepared under it stops matching once the review or catalog changes. */
-  fence(record: SourceRecord): Ref { return { id: `srcc_${record.id.slice(4)}`, revision: record.review?.revision ?? 0, generation: 1 }; }
+  fence(record: SourceRecord): Ref { return sourceReviewFence(record); }
 
   /**
    * Host-only auth headers for one request. Bearer/header secrets must match the fingerprint the record was verified

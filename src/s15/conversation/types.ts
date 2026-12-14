@@ -182,6 +182,8 @@ export interface ConversationRequest {
   screenOutcomeCards?: string[];
   /** CONT16-01: fresh request/attempt under the original work authority, affinity and charged allowance. */
   computerContinuation?: ConversationComputerContinuation;
+  /** The research profile also depends on current DATA15 observations when file memory is off. */
+  research?: { report: boolean };
   fileInputs?: FileReceipt[];
   /** Frozen ingress semantics; enabling memory later never promotes previously accepted file work. */
   fileMemory?: "s16-file-memory/v1";
@@ -214,8 +216,26 @@ export interface ConversationMemoryPort<WorkContext> {
   guardHistory?(work: WorkContext, fragments: readonly { id: string; text: string }[]): FileSourcePin[];
   release(requestId: string): void;
 }
-/** Protected composition explicitly opts in. Scripted model injection is a deterministic test seam only. */
-/** One protected CHAT turn. Publication must run synchronously under its original guards. */
+/** A per-work collection of protected observations. No provider JSON can add a tool. */
+export interface ResearchTools extends ConversationTools {
+  bind(guard: () => void): void;
+  /** Only validated, selected pixels may accompany a tool response. */
+  images(): readonly string[];
+  /** Host-generated results cite actual observations and distinguish held and failed effects. */
+  finish(raw: string): { text: string; partial: boolean };
+  effectsKnown(): boolean;
+}
+
+/** Protected tools selected for non-coding harness work. Never opens the legacy tool catalog. */
+export interface ResearchPort<WorkContext> {
+  report(text: string): boolean;
+  requiresEvidence(text: string): boolean;
+  guard(work: WorkContext): void;
+  open(work: WorkContext, request: ConversationRequest, input: Parameters<ConversationToolPort<WorkContext>["open"]>[1],
+    observe: (evidence: ConversationEvidence) => void): Promise<ResearchTools>;
+}
+
+/** Separately admitted interpretation and work on the protected provider. */
 export interface ConversationHarness<WorkContext> {
   run(input: {
     work: WorkContext; request: ConversationRequest; signal: AbortSignal;
@@ -223,12 +243,14 @@ export interface ConversationHarness<WorkContext> {
     memory?: string | undefined;
     guard(payload: string): void;
     previousPin?: string | undefined;
+    tools?: { definitions: readonly ToolDefinition[]; research: ResearchTools };
   }): Promise<{ text: string; pin: string; publish(write: () => undefined): Promise<void> }>;
 }
 
 export interface ConversationOptions<OwnerActor, WorkContext> {
   /** Selected S16 composition. Owns both phases and never hands off to the legacy tool loop. */
   harness?: ConversationHarness<WorkContext>;
+  research?: ResearchPort<WorkContext>;
   /** Explicit owner-selected repository work. No generic tool loop is opened on this path. */
   coding?: {
     target(text: string, prior?: ConversationRequest["githubTarget"]): ConversationRequest["githubTarget"];

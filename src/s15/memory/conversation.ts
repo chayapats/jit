@@ -72,7 +72,7 @@ export function createConversationMemory(memory: MemoryService, files?: Conversa
     },
     complete(work, requestId, text) {
       const current = context(work, requestId), packet = memory.derivative(current, requestId), authority = memory.options.team.guard(current), scope = memory.options.retention(authority);
-      const retained = files && scope && packet.filePins?.length && memory.retainGeneratedFiles(current, requestId) ? memory.retain(current, { id: `reply_claims_${digest(requestId)}`, text, origin: { kind: "work", id: requestId, conversationId: conversations.get(requestId) ?? null, at: memory.now() }, scope, resources: authority.request.resources, parents: packet.claimIds, filePins: packet.filePins }, extractMemory(text).map(candidate => ({ ...candidate, kind: "inference" as const }))) : [];
+      const retained = files && scope && packet.filePins?.length && memory.retainGeneratedFiles(current, requestId) ? memory.retain(current, { id: `reply_claims_${digest(requestId)}`, text, origin: { kind: "work", id: requestId, conversationId: conversations.get(requestId) ?? null, at: memory.now() }, scope, resources: authority.request.resources, parents: packet.claimIds, filePins: packet.filePins, ...(packet.dataRefs?.length ? { dataRefs: packet.dataRefs } : {}) }, extractMemory(text).map(candidate => ({ ...candidate, kind: "inference" as const }))) : [];
       if (retained.length) memory.include(current, requestId, retained.map(claim => claim.id));
       memory.derive(current, requestId, { id: memoryDerivativeId("summary", requestId), kind: "summary", text, workId: work.authority.id });
       return retained.map(claim => ({ id: claim.id, kind: claim.kind, category: claim.category, source: claim.provenance.origin }));

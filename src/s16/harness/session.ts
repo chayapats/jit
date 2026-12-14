@@ -35,7 +35,7 @@ export interface HarnessSession {
   readonly events: AsyncIterable<HarnessEvent>;
   startTurn(text: string): Promise<void>;
   respond(request: HarnessRequest, decision: "decline"): void;
-  toolResult?(call: HarnessToolCall, text: string, success: boolean): void;
+  toolResult?(call: HarnessToolCall, text: string, success: boolean, images?: readonly string[]): void;
   interrupt(): Promise<void>;
   close(): Promise<void>;
 }

@@ -4,6 +4,13 @@ import { s15WebEn } from "./s15-web-en";
 
 /** ui.i18n_dictionary/v1 — English. Must define every key of the Thai dictionary; values are plain text. */
 export const en: Record<MessageKey, string> = {
+  "s16.research.assessment": "Assessment",
+  "s16.research.truncated": "Only part of a source was available.",
+  "s16.research.succeeded": "Action completed.",
+  "s16.research.pending": "Waiting for your review and approval.",
+  "s16.research.failed": "Action did not complete.",
+  "s16.research.missing": "No connected action was taken.",
+  "s16.research.incomplete": "Some sources could not be read.",
   "s16.export.title": "Export your data",
   "s16.export.lead": "Download current content and reusable settings in one JSON file.",
   "s16.export.filesNote": "Includes text and sanitized image copies. Content must still be available to you when the download is prepared.",

@@ -148,3 +148,8 @@ export const connectionLimits = Object.freeze({
   resultBytes: 65_536, argumentBytes: 65_536, schemaBytes: 16_000, schemaDepth: 12, descriptionChars: 1_024,
   requestMs: 30_000, callMs: 120_000, oauthFlowMs: 600_000, graphqlDepth: 12, graphqlFields: 256, openapiRefs: 512,
 });
+
+/** The same immutable review identity fences POLICY actions and DATA15 descendants. */
+export function sourceReviewFence(record: SourceRecord): Ref {
+  return { id: `srcc_${record.id.slice(4)}`, revision: record.review?.revision ?? 0, generation: 1 };
+}

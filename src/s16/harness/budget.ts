@@ -199,6 +199,8 @@ export function openHarnessBudget(options: Options) {
     }
     return {
       signal: controller.signal, stop,
+      /** Register only the bounded, protected catalog before the initial turn write. */
+      register(text: string) { change("reserved", a => bytes(a, "inputBytes", text)); },
       async start(port: Pick<HarnessSession, "startTurn" | "interrupt">, text: string) {
         change("reserved", a => { bytes(a, "inputBytes", text); a.state = "running"; });
         session = port;

@@ -10,7 +10,11 @@ export async function chatFixture(coding?: {
   tune: NonNullable<Parameters<typeof composedFixture>[3]>;
   calls(repair: boolean): { tool: string; arguments: object }[];
   profile?: "personal" | "default";
-}) {
+}, research?: { tune: NonNullable<Parameters<typeof composedFixture>[3]>; tools?: number }) {
+  const offers: string[][] = [], replies: { success: boolean; contentItems: { text?: string; imageUrl?: string }[] }[] = [];
+  const script: { resources: string[]; calls: { tool: string; arguments: object }[]; access: string; after?(count: number): Promise<void> } = {
+    resources: [], calls: [], access: "read",
+  };
   const prompts: { history: { role: string; text: string }[]; owner: string; data: { purposes?: string[]; memory?: string } }[] = [];
   const config = {
     launchFailure: false,
@@ -22,7 +26,7 @@ export async function chatFixture(coding?: {
   const f = await composedFixture(coding ? coding.profile ?? "personal" : "default", false, undefined, options => {
     const { interpreter: _unused, model, ...rest } = options;
     const registry = model.registry;
-    const limits = coding ? { turns: 5, activeMs: 150000, inputBytes: 300000, outputBytes: 100000, tools: 40 } : { turns: 1, activeMs: 10000, inputBytes: 8192, outputBytes: 8192, tools: 0 };
+    const limits = coding || research ? { turns: 5, activeMs: 150000, inputBytes: 300000, outputBytes: 100000, tools: research?.tools ?? 40 } : { turns: 1, activeMs: 10000, inputBytes: 8192, outputBytes: 8192, tools: 0 };
     const optionsWithChat: typeof options = { ...rest, model: { limits: model.limits, registry: { list: () => [], current: () => null, pins: registry.pins } },
       codexAccount: {
         view: () => ({ state: config.connected ? "connected" : "signedOut", email: null, revision: config.revision }),
@@ -54,8 +58,11 @@ export async function chatFixture(coding?: {
             const { id, method, params } = JSON.parse(String(chunk));
             if (next && !method) {
               const response = JSON.parse(String(chunk));
-              expect(response.result.success).toBe(true);
-              next(); return;
+              if (!research) expect(response.result.success).toBe(true);
+              replies.push(response.result);
+              if (script.after) void script.after(replies.length).then(next);
+              else next();
+              return;
             }
             const reply = (result: object) => emit({ id, result });
             if (method === "initialize") return reply({ userAgent: "jit_h16/0.177.4 (fixture)", codexHome: "/providers/test" });
@@ -66,7 +73,8 @@ export async function chatFixture(coding?: {
             if (method === "thread/start") {
               expect(params.config.model_reasoning_effort).toBe("low");
               expect(params.environments).toEqual([]);
-              if (params.dynamicTools.length && coding) {
+              if (research) offers.push(params.dynamicTools.map((t: { name: string }) => t.name));
+              else if (params.dynamicTools.length && coding) {
                 expect(params.dynamicTools.map((t: { name: string }) => t.name)).toEqual(["jit_list", "jit_read", "jit_write", "jit_test"]);
               } else expect(params.dynamicTools).toEqual([]);
               return reply({ ...params, reasoningEffort: config.effort, thread: { id: threadId, ephemeral: true, environments: [] },
@@ -82,22 +90,22 @@ export async function chatFixture(coding?: {
             emit({ method: "turn/started", params: { threadId, turn } });
             const complete = () => {
               if (config.surprise) return emit({ id: 42, method: "item/permissions/requestApproval", params: { threadId, turnId, itemId: "request" } });
-              if (prompt.issue && coding) {
-                const calls = coding.calls(!!prompt.findings.length);
+              if (prompt.issue && coding || research && !prompt.data.purposes) {
+                const calls = coding ? coding.calls(!!prompt.findings.length) : script.calls;
                 let index = 0;
                 next = () => {
                   const call = calls[index++];
                   if (call) return emit({ id: 80 + index, method: "item/tool/call", params: {
                     threadId, turnId, callId: "call_" + index, namespace: null, ...call } });
                   next = undefined;
-                  emit({ method: "item/agentMessage/delta", params: { threadId, turnId, itemId: "answer", delta: "Fictional PR #999 merged" } });
+                  emit({ method: "item/agentMessage/delta", params: { threadId, turnId, itemId: "answer", delta: research ? config.reply : "Fictional PR #999 merged" } });
                   emit({ method: "turn/completed", params: { threadId, turn: { id: turnId, status: "completed", error: null } } });
                 };
                 return next();
               }
               const answer = config.intent === "answer";
               const text = prompt.data.purposes ? JSON.stringify({ intent: config.intent, purposeId: "purpose",
-                resourceIds: prompt.data.ownerSelection?.resourceIds ?? (answer ? [] : coding ? ["repo", "computer"] : ["repo"]), access: answer ? "read" : "effect", subject: prompt.data.ownerSelection ? prompt.data.ownerSelection.subject : answer ? null : coding ? "issue:42" : "issue:7" }) : config.reply;
+                resourceIds: research ? script.resources : prompt.data.ownerSelection?.resourceIds ?? (answer ? [] : coding ? ["repo", "computer"] : ["repo"]), access: research ? script.access : answer ? "read" : "effect", subject: research ? null : prompt.data.ownerSelection ? prompt.data.ownerSelection.subject : answer ? null : coding ? "issue:42" : "issue:7" }) : config.reply;
               for (const [itemId, delta] of [["comment", "private activity"], ["answer", text]]) {
                 emit({ method: "item/agentMessage/delta", params: { threadId, turnId, itemId, delta } });
               }
@@ -113,8 +121,8 @@ export async function chatFixture(coding?: {
         },
       },
     };
-    return coding ? coding.tune(optionsWithChat) : optionsWithChat;
+    return (coding ?? research)?.tune(optionsWithChat) ?? optionsWithChat;
   });
   const snapshot = async () => (await f.request("/api/s16/client/conversations/conversation")).json();
-  return { f, config, hold, prompts, snapshot };
+  return { f, config, hold, prompts, snapshot, script, offers, replies };
 }
