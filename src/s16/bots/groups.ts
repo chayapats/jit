@@ -9,7 +9,7 @@ export interface GroupInterval { botId: string; joined: number; left: number | n
 /** Protected group identity and ordered membership receipts, independent of immutable direct bindings. */
 export interface BotGroup {
   contract: "s16-group/v1"; id: string; name: string; revision: number; generation: number;
-  archived: boolean; lead: string; intervals: GroupInterval[];
+  updatedAt?: number; archived: boolean; lead: string; intervals: GroupInterval[];
 }
 /** The exact owner change, including individually selected older messages. */
 export interface GroupChange {
@@ -32,6 +32,11 @@ const refuse = (): never => { throw new AppError("outside_scope", 409); };
 /** One protected directory per installation. The owner page can read the transcript. Bots receive filtered context only. */
 export class GroupDirectory<Owner> {
   constructor(readonly bots: BotDirectory<Owner>, readonly transcript: GroupTranscript<Owner>) {
+    if (bots.store.db.query<{ user_version: number }, []>("PRAGMA user_version").get()!.user_version === 2) {
+      bots.store.db.query("SELECT id, record_json FROM bot_groups LIMIT 0").all();
+      bots.store.db.query("SELECT id, hash, result FROM group_receipts LIMIT 0").all();
+      return;
+    }
     bots.store.db.exec(`CREATE TABLE IF NOT EXISTS bot_groups(id TEXT PRIMARY KEY, record_json TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS group_receipts(id TEXT PRIMARY KEY, hash TEXT NOT NULL, result TEXT NOT NULL);`);
   }
@@ -99,8 +104,9 @@ export class GroupDirectory<Owner> {
         if (interval.shares.length > 128 || intervals.length > 512) return refuse();
       }
       const result: BotGroup = { contract: "s16-group/v1", id, revision: change.revision + 1, name: change.name,
-        generation: policy.ownerGeneration, lead: change.lead, archived: change.archived, intervals };
+        updatedAt: this.bots.options.now(), generation: policy.ownerGeneration, lead: change.lead, archived: change.archived, intervals };
       store.capacity();
+      store.db.exec("PRAGMA user_version=2");
       if (change.id) this.transcript.stop(owner, id);
       store.db.query("INSERT OR REPLACE INTO bot_groups VALUES (?,?)").run(id, canonical(result));
       store.db.query("INSERT INTO group_receipts VALUES (?,?,?)").run(requestId, key, canonical(result));

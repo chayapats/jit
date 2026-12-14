@@ -28,6 +28,7 @@ const uid = () => crypto.randomUUID().replaceAll("-", "");
 
 /** Protected composition. Every port is trusted host code; none is reachable from a model. */
 export interface BotDirectoryOptions<Owner> {
+  groupContract?: boolean;
   path: string; installationId: string; create: boolean; now: () => number;
   /** The installation's main Bot and default route; the main Bot is never archived. */
   main: { bot: Ref; selection: Selection };
@@ -66,7 +67,7 @@ export class BotDirectory<Owner> {
   readonly store: ProtectedDataStore;
   groups?: import("./groups").GroupDirectory<Owner>;
   constructor(readonly options: BotDirectoryOptions<Owner>) {
-    this.store = new ProtectedDataStore(options.path, options.installationId, options.create, 0x4a494236, BOTS_SCHEMA_V1);
+    this.store = new ProtectedDataStore(options.path, options.installationId, options.create, 0x4a494236, BOTS_SCHEMA_V1, false, options.groupContract ? [1, 2] : [1]);
   }
   close(): void { this.store.close(); }
 

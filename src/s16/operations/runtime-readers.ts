@@ -4,7 +4,7 @@ import type { S16LedgerSource } from './ledger-set';
 
 /** Reviewed binary reader bounds; owning composition must also enable each format's feature dependencies. */
 export const s16RuntimeReaders: Readonly<Record<string, Readonly<{ applicationId: number; formats: readonly number[] }>>> = Object.freeze(Object.fromEntries(Object.entries({
-  'conversation.sqlite': { applicationId: 0x4a495435, formats: [1, 2, 3, 4, 5, 6] },
+  'conversation.sqlite': { applicationId: 0x4a495435, formats: [1, 2, 3, 4, 5, 6, 7] },
   'policy.sqlite': { applicationId: 0x4a503135, formats: [1] },
   'model.sqlite': { applicationId: 0x4a4d5135, formats: [1] },
   'harness-budget.sqlite': { applicationId: 0x48423136, formats: [1] },
@@ -16,10 +16,10 @@ export const s16RuntimeReaders: Readonly<Record<string, Readonly<{ applicationId
   'browser.sqlite': { applicationId: 0, formats: [0] },
   'github.sqlite': { applicationId: 0x4a473135, formats: [1] },
   'files.sqlite': { applicationId: 0x4a495446, formats: [1, 2, 3] },
-  'routines.sqlite': { applicationId: 0x52543136, formats: [1] },
+  'routines.sqlite': { applicationId: 0x52543136, formats: [1, 2] },
   'notifications.sqlite': { applicationId: 0x4e543136, formats: [1] },
   'native-notifications.sqlite': { applicationId: 0x4e503136, formats: [1] },
-  'bots.sqlite': { applicationId: 0x4a494236, formats: [1] },
+  'bots.sqlite': { applicationId: 0x4a494236, formats: [1, 2] },
   'connections.sqlite': { applicationId: 0x4a494337, formats: [1] },
   'skills.sqlite': { applicationId: 0x4a49534b, formats: [1] },
   'voice.sqlite': { applicationId: 0x4a565631, formats: [1] },

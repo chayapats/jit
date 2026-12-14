@@ -157,3 +157,15 @@ Deterministic, scripted models and protocol fixtures with a fake clock; no live 
 - File reactions watch committed artifact lineages; host folder watching is not offered. Working-computer file output collection remains #433.
 - CI/review reactions wake a routine; they do not settle S15 WORK `ci`/`review` waits, which have no production driver yet.
 - Live GitHub webhook delivery, Linux x64/arm64 runs and owner-host activation are pending (#431/#432).
+
+### H16-11 · Subscription occurrences
+
+In the selected Codex composition a pending schedule, signed event or file
+revision waits for the owner. The authenticated `routine.start` command
+includes the routine ID, expected revision, occurrence ID, coalesced count
+and request ID. The owner command and debit commit together before CHAT.
+A changed slot needs a fresh review. Run now can claim only its own fresh
+slot. The protected start receipt and current policy, owner and expiry are
+checked again before inference. Pending notifications link to the routine
+and convey no start authority. Existing WORK and GitHub observation receipts
+continue independently and cannot start another occurrence.

@@ -25,7 +25,7 @@ export function createOwnerExport<Actor, Work>(app: ConversationApplication<Acto
   search: SearchDirectory<Actor>; memory: S16MemoryPort<Actor>; files?: FileStore<Actor>; bots?: BotDirectory<Actor>;
   routines?: RoutineService<Actor>; connections?: ConnectionDirectory<Actor>; skills?: SkillDirectory<Actor>; now?: () => number;
 }): OwnerExportService<Actor> {
-  const sections: OwnerExportSection[] = ['history', 'memory', 'work', ...(options.routines ? ['routine' as const] : []), ...(options.files ? ['artifact' as const, 'file' as const] : []), ...(options.bots ? ['bot' as const] : []), ...(options.connections ? ['connection' as const] : []), ...(options.skills ? ['skill' as const] : [])];
+  const sections: OwnerExportSection[] = ['history', 'memory', 'work', ...(options.routines ? ['routine' as const] : []), ...(options.files ? ['artifact' as const, 'file' as const] : []), ...(options.bots ? ['bot' as const] : []), ...(options.bots?.groups ? ['group' as const] : []), ...(options.connections ? ['connection' as const] : []), ...(options.skills ? ['skill' as const] : [])];
   return new OwnerExportService({ sections, owner(actor) { app.options.policy.requireOwner(actor); }, visit(current, scope, append, reserveMember) {
     const owner = current(), memoryOrigins = new Map(scope.sections.includes('memory') ? options.memory.ownerIndex(owner).claims.map(claim => [claim.id, claim.provenance.origin.conversationId] as const) : []);
     const routines = new Map(scope.sections.includes('routine') ? options.routines?.search(owner).map(routine => [routine.id, routine] as const) ?? [] : []), files = new Set<string>();
@@ -80,6 +80,11 @@ export function createOwnerExport<Actor, Work>(app: ConversationApplication<Acto
           append(value);
         }
       }
+    }
+    if (scope.sections.includes('group') && options.bots?.groups) for (const group of options.bots.groups.list(current())) {
+      configuration({ kind: 'group', id: group.id, title: group.name, state: group.archived ? 'archived' : 'active',
+        at: group.updatedAt ?? 0, conversationId: group.id }, { name: group.name, lead: group.archived ? null : group.lead,
+        members: group.intervals.filter(item => item.left === null).map(item => item.botId) });
     }
     if (scope.sections.includes('bot') && options.bots) for (const bot of options.bots.view(current()).bots) {
       if (scope.conversationId !== null && options.bots.conversationBot(scope.conversationId) !== bot.id) continue;

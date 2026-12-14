@@ -134,6 +134,7 @@ export class ConversationApplication<OwnerActor, WorkContext> {
         if (original.fileMemory) request.fileMemory = original.fileMemory;
       }
       this.guardComputerContinuation(this.options.policy.open(request.authority!), request);
+      if (this.options.harness) this.store.requireHarnessContract();
       this.store.db.query("INSERT INTO requests VALUES (?,?,?,?)").run(requestId, proof.conversationId, request.state, canonical(request));
       this.store.db.query("INSERT INTO commands VALUES (?,?,?,?,?)").run(requestId, hash, requestId, canonical(receipt), canonical(command));
       this.store.event(request, "received", this.clock.now(), "computer_continuation");
@@ -237,6 +238,7 @@ export class ConversationApplication<OwnerActor, WorkContext> {
       const intent: ConversationIntent = { kind: scope.access === "read" ? "inspect" : "execute", subject: null, instruction: input.task, scope: { purposeId: scope.purposeId, resourceIds: [...scope.resourceIds], access: scope.access } };
       const receipt: ConversationReceipt = { contract: "s15-conversation-receipt/v1", requestId: childId, rootRequestId: childId, conversationId, receivedAt: this.clock.now() };
       const request: ConversationRequest = { receipt, command, interpretationRequest: command, owner: { ...parent.owner }, revision: 1, intent, state: "queued", code: null, authority: null, phase: "work", interpretation: null, interpretationCalls: 0, modelCalls: 0, toolCalls: 0, result: null, usage: null, actions: [], decision: null, delegation: pin };
+      if (this.options.harness) this.store.requireHarnessContract();
       this.store.db.query("INSERT INTO requests VALUES (?,?,?,?)").run(childId, conversationId, request.state, canonical(request));
       this.store.db.query("INSERT INTO commands VALUES (?,?,?,?,?)").run(childId, digest(`s16.delegation.command.v1\n${canonical({ command, pin })}`), childId, canonical(receipt), canonical(command));
       this.store.event(request, "received", this.clock.now());
@@ -310,6 +312,7 @@ export class ConversationApplication<OwnerActor, WorkContext> {
           if (this.options.memory?.fileContract) { this.store.requireFileContract(4); request.fileMemory = this.options.memory.fileContract; }
           if (input.text === "") intent = { kind: "accept", subject: null, instruction: "" };
         }
+        if (this.options.harness) this.store.requireHarnessContract();
         this.store.db.query("INSERT INTO requests VALUES (?,?,?,?)").run(input.requestId, input.conversationId, request.state, canonical(request));
       }
       request.intent = intent; request.interpretationRequest = input; request.revision++;
@@ -809,7 +812,6 @@ export class ConversationApplication<OwnerActor, WorkContext> {
       let previousPin: string | undefined;
       if (harness) {
         const queued = this.store.request(id);
-        if (queued.routine) throw new AppError("owner_start_required");
         if (queued.computerContinuation || queued.fileInputs && !this.options.research) throw new AppError("tool_unavailable");
       }
       // DELEG16-01: a delegated child has no interpretation call; its pin already fixes the narrowed scope.
