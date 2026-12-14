@@ -591,6 +591,10 @@ export async function composeS15(options: S15CompositionOptions) {
     };
     const harness = options.codexChat ? openCodexChat({
       path: join(root, 'harness-budget.sqlite'), create: options.create, installationId: options.installationId,
+      beforeChild(work, request) {
+        if (!botTools || !request.delegation?.sourceId) throw new AppError("delegation_unavailable");
+        botTools.beforeChildSend(work, request);
+      },
       host: options.codexChat, account: options.codexAccount, now: clockNow, policy: policy.work,
       capabilities(resources) {
         const allowed = (id: string | undefined) => id && resources.includes(id) ? id : undefined;
@@ -644,6 +648,7 @@ export async function composeS15(options: S15CompositionOptions) {
       disclosure, sources: options.disclosure.workSources,
       resource(current, id, operation) { team.resource(team.bind(current.actor), id, operation); },
       files: fileWorkflow, browser: options.browser?.resource, calendar: calendarResource,
+      ...(bots && options.codexChat?.delegation ? { assignments: { open: (work, input) => botTools!.port.open(work, input) } } : {}),
       effects: effects.tools,
       reviewed: () => connections && sourceRuntime ? connections.reviewed().filter(s => s.state === "active").map(s => ({
         resource: s.resource, label: s.label, fence: connections!.fence(s), port: sourceRuntime!.port(s.resource.id),
@@ -697,7 +702,7 @@ export async function composeS15(options: S15CompositionOptions) {
         return { text, usage: null }; } finally { activeGuards.delete(input.work.authority.id); }
       } });
     if (needsYou && screen) computerContinuations = new ComputerContinuations<OwnerActor, ConversationPolicyWork>({ store, conversation, needsYou, screen, owner: snapshot => channelOwner(snapshot, () => true), now: clockNow });
-    if (bots) botTools = createBotTools({ conversation, directory: bots, policy, team, memory, ...(disclosure ? { disclosure } : {}), owner: snapshot => channelOwner({ ownerId: snapshot.id, generation: snapshot.generation }, () => true) });
+    if (bots) botTools = createBotTools({ harness: !!options.codexChat?.delegation, conversation, directory: bots, policy, team, memory, ...(disclosure ? { disclosure } : {}), owner: snapshot => channelOwner({ ownerId: snapshot.id, generation: snapshot.generation }, () => true) });
     // WORK15-02: the owner's own completed stall reply resumes its named responsibility, after restart too.
     const resumes = openResumeBindings<OwnerActor>({ store, conversation: { submit: (actor, command) => conversation.submit(actor, command) },
       work: { project: (actor, id) => work.project(actor, id), resume: (actor, id, source) => { work.resume(actor, id, source); } },

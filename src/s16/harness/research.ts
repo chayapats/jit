@@ -21,6 +21,7 @@ type Options = {
   browser: Ref | undefined;
   calendar(): Ref | undefined;
   effects: Port;
+  assignments?: Port;
   reviewed(): Source[];
 };
 
@@ -256,6 +257,11 @@ export function createResearchPort(options: Options): ResearchPort<Work> {
           }
         }
         guard();
+        if (options.assignments && !request.fileInputs && tools.length) {
+          const extra = await options.assignments.open(work, { ...input, guard });
+          opened.push(extra);
+          tools.push(...extra.tools.filter(tool => tool.definition.name === "delegate"));
+        }
         if (tools.length > 32) throw new AppError("tool_unavailable");
         return {
           tools, bind(check) { current = check; }, images: () => images.splice(0),

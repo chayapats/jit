@@ -213,7 +213,7 @@ export class ConversationApplication<OwnerActor, WorkContext> {
   submitDelegation(actor: OwnerActor, input: { parentRequestId: string; kind: ConversationDelegationPin["kind"]; botId: string; fromBotId: string; task: string; selection?: import("../policy").Selection; sourceId: string | null; bind(conversationId: string): void }, bounds: { perRequest: number; concurrent: number }): ConversationReceipt {
     this.options.policy.requireOwner(actor); identity(input.parentRequestId); identity(input.botId); identity(input.fromBotId); content(input.task, 16384);
     if (input.sourceId !== null) identity(input.sourceId);
-    if (!["peer", "temporary"].includes(input.kind)) throw new AppError("invalid_data");
+    if (!(this.options.harness ? ["peer", "temporary", "harness"] : ["peer", "temporary"]).includes(input.kind)) throw new AppError("invalid_data");
     const receipt = this.store.transaction(() => {
       const parent = this.store.request(input.parentRequestId); this.owner(actor, parent);
       if (this.#closing) throw new AppError("conversation_unavailable", 503);
@@ -232,8 +232,8 @@ export class ConversationApplication<OwnerActor, WorkContext> {
       input.bind(conversationId);
       this.options.admitConversation?.(conversationId);
       parent.modelCalls += slice.modelCalls; parent.toolCalls += slice.toolCalls; parent.revision++; this.store.save(parent);
-      const scope = parent.intent.scope, command: ConversationCommand = { contract: "s15-conversation/v1", requestId: childId, conversationId, text: input.task, continuation: null };
-      const pin: ConversationDelegationPin = { contract: "s16-delegation-run/v1", parentRequestId: parent.receipt.rootRequestId, parentConversationId: parent.receipt.conversationId, ordinal, kind: input.kind, botId: input.botId, fromBotId: input.fromBotId, purposeId: scope.purposeId, resourceIds: [...scope.resourceIds], access: scope.access, limits: slice, ...(input.kind === "temporary" && input.selection ? { selection: structuredClone(input.selection) } : {}), sourceId: input.sourceId };
+      const scope = this.options.harness ? { ...parent.intent.scope, access: "read" as const } : parent.intent.scope, command: ConversationCommand = { contract: "s15-conversation/v1", requestId: childId, conversationId, text: input.task, continuation: null };
+      const pin: ConversationDelegationPin = { contract: "s16-delegation-run/v1", parentRequestId: parent.receipt.rootRequestId, parentConversationId: parent.receipt.conversationId, ordinal, kind: input.kind, botId: input.botId, fromBotId: input.fromBotId, purposeId: scope.purposeId, resourceIds: [...scope.resourceIds], access: scope.access, limits: slice, ...(input.kind !== "peer" && input.selection ? { selection: structuredClone(input.selection) } : {}), sourceId: input.sourceId };
       const intent: ConversationIntent = { kind: scope.access === "read" ? "inspect" : "execute", subject: null, instruction: input.task, scope: { purposeId: scope.purposeId, resourceIds: [...scope.resourceIds], access: scope.access } };
       const receipt: ConversationReceipt = { contract: "s15-conversation-receipt/v1", requestId: childId, rootRequestId: childId, conversationId, receivedAt: this.clock.now() };
       const request: ConversationRequest = { receipt, command, interpretationRequest: command, owner: { ...parent.owner }, revision: 1, intent, state: "queued", code: null, authority: null, phase: "work", interpretation: null, interpretationCalls: 0, modelCalls: 0, toolCalls: 0, result: null, usage: null, actions: [], decision: null, delegation: pin };
@@ -791,7 +791,7 @@ export class ConversationApplication<OwnerActor, WorkContext> {
       if (harness) {
         const queued = this.store.request(id);
         if (queued.routine) throw new AppError("owner_start_required");
-        if (queued.delegation || queued.computerContinuation || queued.fileInputs && !this.options.research) throw new AppError("tool_unavailable");
+        if (queued.computerContinuation || queued.fileInputs && !this.options.research) throw new AppError("tool_unavailable");
       }
       // DELEG16-01: a delegated child has no interpretation call; its pin already fixes the narrowed scope.
       if (this.store.request(id).computerContinuation) request = this.store.transaction(() => {
@@ -894,7 +894,7 @@ export class ConversationApplication<OwnerActor, WorkContext> {
       if (request.state !== "running") return;
       work = this.options.policy.open(request.authority!); guard("model");
       clearTimeout(timer); startedAt = this.clock.now(); timer = setTimeout(() => abort.abort(), request.authority!.limits.activeMs);
-      if (harness && request.intent.kind !== "answer" && !request.research) {
+      if (harness && !request.delegation && request.intent.kind !== "answer" && !request.research) {
         const owner = registration?.actor;
         if (!owner) throw new AppError("authentication_required");
         await this.runCoding(owner, work!, request, abort.signal, guard, previousPin);
@@ -919,7 +919,7 @@ export class ConversationApplication<OwnerActor, WorkContext> {
         if (current.inputEvidence.length >= 64) throw new AppError("output_limit"); current.inputEvidence.push(evidence); this.store.save(current); this.store.event(current, "evidence", this.clock.now());
       });
       const mode: "inspect" | "execute" = request.intent.kind === "inspect" ? "inspect" : "execute";
-      if (request.intent.kind !== "answer") {
+      if (request.intent.kind !== "answer" && !(harness && request.delegation)) {
         const toolInput = { request: { requestId: id, conversationId: request.receipt.conversationId, routine: !!request.routine }, mode, signal: abort.signal, guard, onAction: (action: ActionRef) => this.store.transaction(() => {
           guard(); exact(action, ["id", "revision", "actionHash"]); identity(action.id); integer(action.revision, 1);
           if (!/^[a-f0-9]{64}$/.test(action.actionHash)) throw new AppError("invalid_data");
@@ -943,7 +943,7 @@ export class ConversationApplication<OwnerActor, WorkContext> {
         request = this.store.request(id); guard("model");
       }
       const admitted = (tools?.tools ?? []).filter(tool => tool.access === "read" || mode === "execute" && (request.intent.scope!.access === "effect" || tool.access === "reversible_write" && request.intent.scope!.access === "reversible_write"));
-      if (request.intent.kind !== "answer" && !admitted.length) throw new AppError("tool_unavailable");
+      if (request.intent.kind !== "answer" && !(harness && request.delegation) && !admitted.length) throw new AppError("tool_unavailable");
       if (admitted.length > 64 || new Set(admitted.map(tool => tool.definition.name)).size !== admitted.length) throw new AppError("tool_unavailable");
       const definitions: ToolDefinition[] = admitted.map(tool => {
         const definition = tool.definition;
@@ -1016,7 +1016,7 @@ export class ConversationApplication<OwnerActor, WorkContext> {
         if (current.code) throw new AppError(current.code);
         const completionHold = tools?.completionHold?.(); if (completionHold) throw new AppError(completionHold);
         if (findings) content(output.text, current.authority!.limits.outputBytes);
-        if (current.intent.kind !== "answer" && !evidence.some(item => !item.isError)) throw new AppError("result_unavailable");
+        if (!(harness && current.delegation) && current.intent.kind !== "answer" && !evidence.some(item => !item.isError)) throw new AppError("result_unavailable");
         if (current.fileInputs) current.artifacts = this.options.files!.complete(work!, current, evidence);
         if (current.memory) { const retained = this.options.memory?.complete(work!, id, output.text); if (retained?.length) current.memory.retained.push(...retained); }
         if (current.memory && current.artifacts?.length) this.options.memory?.artifacts?.(work!, id, current.artifacts);

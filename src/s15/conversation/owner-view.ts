@@ -39,12 +39,12 @@ export interface ConversationOwnerRow {
   /** Owner decision this message recorded on one exact action revision, with its dispatch observation when known. */
   decision: { action: ActionRef; decision: "approve" | "deny"; outcome: Observation["outcome"] | null } | null;
   /** DELEG16-01: on a delegated child, its originating request and assignee. `ownerMessage` then holds the assigning Bot's task text. */
-  delegation?: { parentRequestId: string; parentConversationId: string; kind: "peer" | "temporary"; botId: string; fromBotId: string };
+  delegation?: { parentRequestId: string; parentConversationId: string; kind: "peer" | "temporary" | "harness"; botId: string; fromBotId: string };
   /** DELEG16-01: assignments this request handed to peers or temporary workers, in order. States are the children's own. */
   children?: ConversationChild[];
 }
 /** One delegated child of a request. The task is the assigning Bot's text; the result is read in the child conversation. */
-export interface ConversationChild { requestId: string; conversationId: string; kind: "peer" | "temporary"; botId: string; task: string; state: ConversationOwnerRow["state"]; code: string | null }
+export interface ConversationChild { requestId: string; conversationId: string; kind: "peer" | "temporary" | "harness"; botId: string; task: string; state: ConversationOwnerRow["state"]; code: string | null }
 /** Safe hold entry with the real POLICY owner-only exact prepared payload projection. */
 export interface ConversationNeedsYou { id: string; requestId: string; code: string; kind: "question" | "action" | "reconciliation"; slip: ActionSlip | null }
 /** Bounded read-only owner projection; no polling/reconnect action can admit work or approve a slip. */

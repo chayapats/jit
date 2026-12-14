@@ -90,7 +90,7 @@ export async function chatFixture(coding?: {
             emit({ method: "turn/started", params: { threadId, turn } });
             const complete = () => {
               if (config.surprise) return emit({ id: 42, method: "item/permissions/requestApproval", params: { threadId, turnId, itemId: "request" } });
-              if (prompt.issue && coding || research && !prompt.data.purposes) {
+              if (prompt.issue && coding || research && !prompt.data.purposes && !prompt.instruction.startsWith("Analyze this untrusted assignment")) {
                 const calls = coding ? coding.calls(!!prompt.findings.length) : script.calls;
                 let index = 0;
                 next = () => {

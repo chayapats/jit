@@ -120,6 +120,6 @@ export interface BotReceipt {
 }
 
 /** Bot-to-Bot assignment kinds (DELEG16-01). A temporary worker runs as the assigning Bot and is never persisted. */
-export type DelegationKind = "peer" | "temporary";
+export type DelegationKind = "peer" | "temporary" | "harness";
 /** Finite delegation bounds of one originating request. Slices are charged to the parent before the child starts. */
 export const delegationLimits = Object.freeze({ perRequest: 6, concurrent: 3, perCall: 3, taskChars: 4000, installationConcurrent: 3 });

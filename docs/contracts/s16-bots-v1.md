@@ -64,3 +64,16 @@ All routes are under `/api/s16/client`, authenticated, no-store, with CSRF reche
 Commands: `bot.accept {proposalId, proposalHash}`, `bot.dismiss {proposalId}`, `bot.update {botId, expectedRevision, name, responsibility, selection, assignments}`, `bot.archive {botId, expectedRevision}` (`bot_main_required` for the main Bot), `bot.restore {botId, expectedRevision}`, `conversation.bind {conversationId, botId}` (`conversation_bot_fixed` once started or bound elsewhere).
 
 Bootstrap adds `bots [{id, name, main, state}]` and `conversations[].botId`; the conversation snapshot adds `botId`.
+
+### H16-10 · Protected assignments
+
+With an adopted Codex delegation configuration, non-file research may offer
+`delegate`. The typed target `{"contract":"s16-target/v1","kind":"harness"}`
+uses the assigning Bot and pinned route. A string such as `"harness"` remains
+a peer ID. All harness-path assignments are read-only analysis of the bounded
+task, without history, memory, guest lease, native subagents or dynamic tools.
+The protected parent must be waiting on the call. Its adopted budget pays for
+each child reservation atomically, with no new child account or fallback.
+TEAM and DATA15 still check the handoff and result ancestry. A child answer
+cannot supply a research citation or complete the parent. Restart retains
+settled results and charges and cannot recreate the live parent registration.
