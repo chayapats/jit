@@ -187,13 +187,28 @@ export class GithubService {
     this.options.store.tx(() => this.options.store.put("chat", s.workId, publication));
     return p.number;
   }
-  /** A projection of protected observations only. No GitHub I/O or instruction text on a chat read. */
-  chatProgress(workId: string) {
+  private chatState(workId: string) {
     const publication = this.options.store.get<ChatPublication>("chat", workId);
     if (!publication) return null;
     const row = this.options.store.get<GithubSelection>("selection", publication.selectionId);
     if (!row || row.workId !== workId) return null;
     const watch = this.options.store.all<GithubBabysitting>("babysit").find(r => r.selectionId === row.id && r.reviewOnly);
+    return { publication, row, watch };
+  }
+  /** Rebind only the current held repair push to its originating work, including after a restart. */
+  repairAction(workId: string): ActionRef | null {
+    const state = this.chatState(workId);
+    if (!state || state.watch?.state !== "waiting_owner" || !state.watch.action) return null;
+    const record = this.recordedAction(state.watch.action);
+    if (!record || record.effect.operation.kind !== "push" || record.effect.operation.previous === null ||
+        canonical(record.selection) !== canonical(state.row)) return null;
+    return state.watch.action;
+  }
+  /** A projection of protected observations only. No GitHub I/O or instruction text on a chat read. */
+  chatProgress(workId: string) {
+    const state = this.chatState(workId);
+    if (!state) return null;
+    const { publication, row, watch } = state;
     return { state: watch?.state ?? "published" as const, checks: watch?.pendingChecks ?? publication.checks, needsReview: watch?.needsReview ?? publication.needsReview, attempts: watch?.attempts ?? 0,
       tests: row.evidence?.tests.length ?? 0 };
   }
@@ -366,6 +381,16 @@ export class GithubService {
           let outcome: ReturnType<S15PolicyService["control"]["publishable"]> | null = null;
           try { outcome = this.options.policy.control.publishable(actor, row.action); } catch (error) { if (safeCode(error) !== "observation_required") throw error; }
           if (outcome?.outcome === "unknown") { row.state = "reconcile_only"; row.reasons = ["github_publication_uncertain"]; return save(); }
+          if (row.reviewOnly && !outcome) {
+            // Before dispatch the PR should still point to the parent of the proposed repair.
+            // Once that parent changes, withdraw the card even if the branch later moves back.
+            if (p.head !== pending.effect.operation.previous) {
+              row.action = null;
+              row.reasons = ["github_head_or_scope_changed"];
+            }
+            row.nextAt = this.now() + this.options.limits.waitMs;
+            return save();
+          }
           if (outcome?.outcome === "succeeded" && outcome.basis === "remote_verified" && outcome.transportSettled) {
             if (this.settleObserved(row, this.guard(actor, s.repository, true), remote, false) === "stalled") return save();
           }

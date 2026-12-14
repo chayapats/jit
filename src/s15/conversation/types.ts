@@ -233,6 +233,7 @@ export interface ConversationOptions<OwnerActor, WorkContext> {
   coding?: {
     target(text: string, prior?: ConversationRequest["githubTarget"]): ConversationRequest["githubTarget"];
     progress(workId: string): ReturnType<import("../github/service").GithubService["chatProgress"]>;
+    repairAction(workId: string): ActionRef | null;
     run(input: { owner: OwnerActor; work: WorkContext; request: ConversationRequest; signal: AbortSignal;
       approved?: ActionRef; previousPin: string | undefined; guard(): void; onAction(ref: ActionRef): void;
     }): Promise<{ text: string; follow?(): Promise<void> }>;

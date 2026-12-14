@@ -5,9 +5,14 @@ import type { ConversationCommand } from "./types";
 
 export { canonical, digest, exact, identity, integer };
 /** Exact bounded Unicode; refuse credential content before hashing/persistence rather than rewriting it. */
-export function content(value: unknown, max = 16384): asserts value is string {
-  if (typeof value !== "string" || !value.trim() || !value.isWellFormed() || Buffer.byteLength(value) > max || /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/u.test(value)) throw new AppError("invalid_text");
+export function boundedText(value: unknown, max: number): asserts value is string {
+  if (typeof value !== "string" || !value.isWellFormed() || Buffer.byteLength(value) > max || /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/u.test(value)) throw new AppError("invalid_text");
   if (containsCredential(value)) throw new AppError("credential_content_refused", 403);
+}
+/** Conversation messages, paths and identifiers also require visible content. */
+export function content(value: unknown, max = 16384): asserts value is string {
+  boundedText(value, max);
+  if (!value.trim()) throw new AppError("invalid_text");
 }
 /** Reject authority-bearing extra keys; exact command bytes remain the dedupe identity. */
 export function command(value: unknown): asserts value is ConversationCommand {

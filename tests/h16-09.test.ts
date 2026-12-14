@@ -1,8 +1,9 @@
 import { afterEach, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { rmSync, writeFileSync } from "node:fs";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createBoxBackend } from "../src/exec/box-backend";
 import type { BotComputer, ComputerHandle } from "../src/s14/computer-types";
+import { boundedText, content } from "../src/s15/conversation/validation";
 import { createGithubVmWorkspace } from "../src/s15/github/workspace";
 import { CodingRuntimeFixture } from "./fixtures/s14-coding";
 import { ref } from "./fixtures/s15-policy";
@@ -18,15 +19,18 @@ async function setup(profile: "personal" | "default" = "personal", multiple = fa
   await runtime.seed();
   let source = "/workspace/repositories/repo";
   writeFileSync(runtime.local(source + "/behavior.test.ts"), 'import {test,expect} from "bun:test"; test("acceptance",()=>expect(Bun.file("answer.txt").text()).resolves.toBe("fixed\\n"));\n');
+  writeFileSync(runtime.local(source + "/example.txt"), "before\n");
   await runtime.git("add", ".");
   await runtime.git("commit", "-qm", "Add real Bun acceptance test");
   const base = await runtime.git("rev-parse", "HEAD");
+  const additional: { path: string; text: string }[] = [];
   const state = { workId: "", opened: 0, closed: 0, tests: 0, bundles: [] as string[], file: "answer.txt", value: "fixed\n", tool: "jit_write", beforeTest: () => {} };
   runtime.beforeSpawn = async command => { if (command === "bun test") { state.tests++; state.beforeTest(); } };
   const w = await chatFixture({ profile, calls: repair => [
     { tool: "jit_list", arguments: {} },
     { tool: "jit_read", arguments: { path: "answer.txt" } },
     { tool: state.tool, arguments: { path: repair ? "repair.txt" : state.file, text: state.value } },
+    ...additional.map(args => ({ tool: "jit_write", arguments: args })),
     { tool: "jit_test", arguments: { index: 0 } },
   ], tune: options => {
     options.conversation.limits.toolCalls = 64;
@@ -68,7 +72,7 @@ async function setup(profile: "personal" | "default" = "personal", multiple = fa
   clean.push(() => w.f.close());
   w.f.protocol.value.base = base;
   w.config.intent = "execute";
-  return { ...w, state, runtime, gateway: w.f.protocol, operations: () => w.f.protocol.calls.map(c => c.operation.kind) };
+  return { ...w, state, runtime, additional, read: (path: string) => readFileSync(runtime.local(source + "/" + path), "utf8"), gateway: w.f.protocol, operations: () => w.f.protocol.calls.map(c => c.operation.kind) };
 }
 
 test("owner selects without starting, then one official protocol turn edits, tests and publishes a verified PR", async () => {
@@ -225,9 +229,25 @@ test("an owner card is required when publication is outside a standing grant", a
   expect(operations()).toEqual([]);
 });
 
-test("one approval per action advances the same source without opening another VM", async () => {
-  const { f, operations, state } = await setup("default");
-  let source = await f.chat(command, "manual");
+test("bounded file text keeps byte, Unicode, control and credential limits while messages still require content", () => {
+  for (const invalid of [null, "\u0000", "\u007f", "\ud800", " ".repeat(16385), "é".repeat(8193)]) {
+    expect(() => boundedText(invalid, 16384)).toThrow("invalid_text");
+  }
+  expect(() => boundedText("Bearer fixture", 16384)).toThrow("credential_content_refused");
+  expect(() => content(" \n")).toThrow("invalid_text");
+});
+
+test("guest writes preserve empty, cleared and whitespace-only files byte for byte", async () => {
+  const { f, additional, read } = await setup();
+  additional.push({ path: "empty.txt", text: "" }, { path: "example.txt", text: "" }, { path: "space.txt", text: " \t\n" });
+  expect((await f.chat(command)).state).toBe("completed");
+  for (const file of additional) expect(read(file.path)).toBe(file.text);
+});
+
+async function publishByCard(text: string) {
+  const fixture = await setup("default");
+  const { f, operations } = fixture;
+  let source = await f.chat(text, "manual");
   for (const kind of ["push", "pr_create"] as const) {
     const slip = source.slips.find(s => s.state === "pending")!;
     expect(slip.canApprove).toBe(true);
@@ -238,9 +258,90 @@ test("one approval per action advances the same source without opening another V
     source = f.service.conversation.view(f.owner, "manual");
     expect(operations().at(-1)).toBe(kind);
   }
+  return { ...fixture, source };
+}
+
+test("one approval per action advances the same source without opening another VM", async () => {
+  const { source, operations, state } = await publishByCard(command);
   expect(source.result).toBe("[PR #1](https://github.com/fixture/sandbox/pull/1)");
   expect(operations()).toEqual(["push", "pr_create"]);
   expect(state.opened).toBe(1);
+});
+
+async function pendingRepair() {
+  const fixture = await publishByCard(follow);
+  const { f, gateway, source, operations } = fixture;
+  await f.service.drain();
+  gateway.green();
+  gateway.value.pull!.checks[0]!.state = "failure";
+  f.advance(12);
+  await f.service.drain();
+  const progress = () => f.service.github!.chatProgress(source.authority!.id);
+  expect(progress()).toMatchObject({ state: "waiting_owner", attempts: 1 });
+  expect(operations()).toEqual(["push", "pr_create"]);
+  return { ...fixture, progress };
+}
+
+test("a repaired head has its own one-use CHAT card after restart and resumes checks on the same PR", async () => {
+  const { f, gateway, snapshot, source, state, operations, progress } = await pendingRepair();
+  await f.reopen();
+  f.advance(12);
+  await f.service.drain();
+  const row = (await snapshot()).conversation.rows.find((r: { requestId: string }) => r.requestId === "manual");
+  expect(row.github.state).toBe("waiting_owner");
+  expect(row.needsYou?.slip?.state).toBe("pending");
+  const { id, revision, actionHash } = row.needsYou.slip.action;
+  expect(source.actions.some(action => action.id === id)).toBe(false);
+  const decision = { contract: "s15-conversation-decision/v1", requestId: "approve_repair", conversationId: "conversation",
+    action: { id, revision, actionHash }, decision: "approve" };
+  expect(() => f.service.conversation.decide(f.owner, { ...decision, action: { id, revision: revision + 1, actionHash } })).toThrow("stale_action");
+  const before = gateway.value.pull!.head;
+  const receipt = f.service.conversation.decide(f.owner, decision);
+  await f.service.conversation.drain();
+  expect(f.service.conversation.decide(f.owner, decision)).toEqual(receipt);
+  expect(gateway.calls[2]?.operation).toMatchObject({ kind: "push", previous: before });
+  expect(gateway.value.pull!.head).not.toBe(before);
+  gateway.green();
+  f.advance(12);
+  await f.service.drain();
+  expect(progress()?.state).toBe("reviewed");
+  expect(operations()).toEqual(["push", "pr_create", "push"]);
+  expect(state.opened).toBe(2);
+  expect(state.closed).toBe(2);
+  expect(f.service.conversation.view(f.owner, "manual").slips.some(s => s.state === "pending")).toBe(false);
+});
+
+test("a different observed PR head withdraws the repair card and blocks its old decision", async () => {
+  const { f, gateway, operations } = await pendingRepair();
+  const source = () => f.service.conversation.view(f.owner, "manual");
+  const { id, revision, actionHash } = source().slips.find(s => s.state === "pending")!.action;
+  gateway.value.pull!.head = "d".repeat(40);
+  gateway.bump();
+  f.advance(12);
+  await f.service.drain();
+  expect(source().slips.some(s => s.state === "pending")).toBe(false);
+  const receipt = f.service.conversation.decide(f.owner, { contract: "s15-conversation-decision/v1", requestId: "superseded",
+    conversationId: "conversation", action: { id, revision, actionHash }, decision: "approve" });
+  expect(f.service.conversation.view(f.owner, receipt.rootRequestId).code).toBe("approval_reference_required");
+  await f.service.conversation.drain();
+  expect(operations()).toEqual(["push", "pr_create"]);
+});
+
+test("Stop fences a pending repair card and prevents subsequent GitHub reads", async () => {
+  const { f, gateway, state, operations } = await pendingRepair();
+  const repair = f.service.conversation.view(f.owner, "manual").slips.find(s => s.state === "pending");
+  expect(repair?.canApprove).toBe(true);
+  const { id, revision, actionHash } = repair!.action;
+  const reads = gateway.reads;
+  f.service.conversation.stop(f.owner, "manual");
+  await f.reopen();
+  expect(() => f.service.conversation.decide(f.owner, { contract: "s15-conversation-decision/v1", requestId: "late",
+    conversationId: "conversation", action: { id, revision, actionHash }, decision: "approve" })).toThrow();
+  f.advance(12);
+  await f.service.drain();
+  expect(gateway.reads).toBe(reads);
+  expect(operations()).toEqual(["push", "pr_create"]);
+  expect(state.opened).toBe(2);
 });
 
 test("a fresh subscription revision while waiting for CI blocks re-entry", async () => {
@@ -273,10 +374,14 @@ test("a Thai request follows the owner's selected repository and Stop fences eve
   expect(operations()).toEqual(["push", "pr_create"]);
 });
 
-if (process.env.JIT_S16_BROWSER_TESTS === "1") test("the verified PR and outstanding checks are visible without tool logs on mobile", async () => {
-  const { f } = await setup();
-  await f.chat(follow);
-  await f.service.drain();
+if (process.env.JIT_S16_BROWSER_TESTS === "1") for (const waitingOwner of [false, true]) test(waitingOwner ?
+  "the repair card and Stop remain available on mobile while waiting for the owner" :
+  "the verified PR and outstanding checks are visible without tool logs on mobile", async () => {
+  const { f } = waitingOwner ? await pendingRepair() : await setup();
+  if (!waitingOwner) {
+    await f.chat(follow);
+    await f.service.drain();
+  }
   const { chromium } = await import("playwright-core");
   const browser = await chromium.launch({ executablePath: process.env.JIT_BROWSER_EXECUTABLE!,
     headless: true, args: ["--disable-background-networking", "--no-first-run"] });
@@ -299,6 +404,17 @@ if (process.env.JIT_S16_BROWSER_TESTS === "1") test("the verified PR and outstan
       await page.getByText("ci", { exact: true }).waitFor();
       expect(await page.locator(".harness-detail").count()).toBe(0);
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+      if (waitingOwner) {
+        const source = page.locator("#request-manual");
+        await source.locator(".action-card .primary").waitFor();
+        await source.locator(".stop-work").waitFor();
+        if (locale === "en-US") {
+          const stopped = page.waitForResponse(r => r.url().endsWith("/requests/manual/stop"));
+          await source.locator(".stop-work").click();
+          expect((await stopped).ok()).toBe(true);
+          expect(f.service.conversation.view(f.owner, "manual").state).toBe("stopped");
+        }
+      }
       expect(errors).toEqual([]);
       await context.close();
     }

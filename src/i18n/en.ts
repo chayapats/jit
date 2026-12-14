@@ -5849,6 +5849,7 @@ export const en: Record<MessageKey, string> = {
   "s16.github.waitReview": "Waiting for review.",
   "s16.github.merged": "Merged on GitHub.",
   "s16.github.waitChecks": "Following checks.",
+  "s16.github.reviewRepair": "Review the fix before it’s pushed to this PR.",
   "s16.github.paused": "Follow-up paused. Check the PR before continuing.",
   "s16.github.stop": "Stop following",
   "s16.harness.followUp": "Your next message will follow this answer as a separate request.",

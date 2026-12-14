@@ -3,7 +3,7 @@ import type { HostClock, HostSteerInput, HostSteerResult, HostSteeringReport, To
 import type { ModelStepSteering } from "../model/types";
 import { AppError } from "../../errors";
 import { PolicyError, type ActionRef, type ActionSlip } from "../policy";
-import { applyOwnerDecision, rememberActionPresentation, type OwnerDecisionInput } from "./decisions";
+import { applyOwnerDecision, currentActions, rememberActionPresentation, type OwnerDecisionInput } from "./decisions";
 import { ConversationStore } from "./store";
 import { groundConversationIntent } from "./intent";
 import { runConversation } from "./schway";
@@ -525,6 +525,7 @@ export class ConversationApplication<OwnerActor, WorkContext> {
   /** Read-only current request projection; a stale/revoked authority withholds result and evidence bodies. */
   view(actor: OwnerActor, requestId: string): ConversationRequest & { evidence: ReturnType<ConversationStore["evidence"]>; slips: ActionSlip[] } {
     const request = this.store.request(requestId); this.owner(actor, request);
+    request.actions = currentActions(this, request);
     const projected = structuredClone(request);
     let slips: ActionSlip[] = [];
     try {

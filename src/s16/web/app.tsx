@@ -456,11 +456,12 @@ function App() {
                 <p>{t("s16.github.verified", { count: row.github.tests })}</p>
                 {row.github.state !== "published" && <p>{t(row.github.state === "reviewed" ? "s16.github.readyReview" :
                   row.github.state === "waiting_review" ? "s16.github.waitReview" :
+                  row.github.state === "waiting_owner" && row.needsYou?.slip?.canApprove ? "s16.github.reviewRepair" :
                   row.github.state === "merged" ? "s16.github.merged" :
                   ["active", "waiting_ci", "remediating"].includes(row.github.state) ? "s16.github.waitChecks" : "s16.github.paused")}</p>}
                 {!!row.github.checks.length && <p>{row.github.checks.join(", ")}</p>}
                 {row.github.needsReview && !["waiting_review", "merged", "reviewed"].includes(row.github.state) && <p>{t("s16.github.waitReview")}</p>}
-                {["active", "waiting_ci", "waiting_review", "remediating"].includes(row.github.state) &&
+                {["active", "waiting_ci", "waiting_review", "waiting_owner", "remediating"].includes(row.github.state) &&
                   <button className="stop-work" onClick={() => void client.stop(row.requestId).then(() => refresh()).catch(error => hidePrivate(error))}>{t("s16.github.stop")}</button>}
               </div>}
               {row.result && <div className="message-actions"><button type="button" className="icon-button" aria-label={t(copied === row.requestId ? "s16.chat.copied" : "s16.chat.copy")} title={t(copied === row.requestId ? "s16.chat.copied" : "s16.chat.copy")} onClick={() => copyReply(row.requestId, row.result!.text)}><Icon name={copied === row.requestId ? "check" : "copy"} /></button></div>}

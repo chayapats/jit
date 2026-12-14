@@ -37,6 +37,7 @@ export function githubChat(github: GithubService, harness: ReturnType<typeof ope
   return {
     target: (text, prior) => target(github, vmResource, text, prior),
     progress: workId => github.chatProgress(workId),
+    repairAction: workId => github.repairAction(workId),
     async run({ owner, work, request, previousPin, signal, guard, onAction, approved }) {
       const { actor, authority } = work, scope = authority.request;
       const selected = request.githubTarget;

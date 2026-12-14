@@ -5853,6 +5853,7 @@ export const th = {
   "s16.github.waitReview": "กำลังรอรีวิว",
   "s16.github.merged": "merge บน GitHub แล้ว",
   "s16.github.waitChecks": "กำลังติดตามผลตรวจ",
+  "s16.github.reviewRepair": "ตรวจและอนุมัติการแก้ไขก่อนส่งเข้า PR นี้",
   "s16.github.paused": "หยุดติดตามชั่วคราว ตรวจ PR ก่อนทำต่อ",
   "s16.github.stop": "หยุดติดตาม",
   "s16.harness.followUp": "ข้อความถัดไปจะเป็นคำขอต่อเนื่องหลังจิตตอบครั้งนี้",

@@ -1,6 +1,6 @@
 import { AppError } from "../../errors";
 import { codingGit, codingGitOutput } from "../../s14/coding-protocol";
-import { content, exact } from "../../s15/conversation/validation";
+import { boundedText, content, exact } from "../../s15/conversation/validation";
 import type { GithubEditorInput } from "../../s15/github/workspace";
 import type { HarnessToolCall } from "./session";
 
@@ -72,7 +72,7 @@ export function guestEditor(input: GithubEditorInput, guard: () => void, signal:
         }
         case "jit_write": {
           exact(args, ["path", "text"]);
-          content(args.text, 16384);
+          boundedText(args.text, 16384);
           const { relative, absolute } = await file(args.path, true);
           await backend.writeFileAtomically(absolute, args.text);
           writes.add(relative);
