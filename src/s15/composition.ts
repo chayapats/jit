@@ -1,3 +1,4 @@
+import { openCodexChat, type CodexChatHost } from "../s16/harness/chat";
 import { createOwnerExport } from '../s16/export/owners';
 import { createSearchDirectory } from '../s16/search/owners';
 import { s16SelectedRuntimeSources } from '../s16/operations/runtime-readers';
@@ -82,6 +83,8 @@ export interface S15OwnerAuthentication {
 }
 /** Explicit host composition. All callable dependencies are trusted service code; none is selected by a model. */
 export interface S15CompositionOptions {
+  /** S16 protected CHAT selection. No public config toggle or legacy fallback. */
+  codexChat?: CodexChatHost;
   /** Protected H16 settings only. Omission keeps the installed service unchanged. */
   codexAccount?: import("../s16/harness/account").CodexAccount;
   runtime: 's15'; directory: string; create: boolean; installationId: string; origin: string;
@@ -180,22 +183,24 @@ export function composeS15ReadHandlers(handlers: readonly ReadHandler[]): ReadHa
 export async function composeS15(options: S15CompositionOptions) {
   if (options.runtime !== 's15' || !isAbsolute(options.directory) || resolve(options.directory) !== options.directory) throw new AppError('s15_opt_in_required');
   if (options.nativeNotifications) nativeNotificationSetup({ origin: options.origin, providers: options.nativeNotifications.providers, ...(options.nativeNotifications.limits ? { limits: options.nativeNotifications.limits } : {}) });
-  if ((options.files || options.skills) && !options.disclosure) throw new AppError('classification_unknown');
+  const chatRegistry = options.codexChat?.registry ?? options.model.registry;
+  if ((options.files || options.skills || options.codexChat) && !options.disclosure) throw new AppError('classification_unknown');
   const webGithubEnabled = !options.github && !!options.githubWeb;
   if (!options.disclosure && (options.browser || options.google || options.github || webGithubEnabled || options.connections)) throw new AppError('classification_unknown');
   if (options.disclosure && (options.browser && !options.disclosure.browserRoute || options.google && !options.disclosure.googleRoute || (options.github || webGithubEnabled) && !options.disclosure.githubRoute)) throw new AppError('route_unknown');
   // GIT15-04: Web-selected repositories are private DATA15 sources; every consumer below sees the wrapped catalogs.
   let githubConnections: GithubConnections | undefined;
-  if (webGithubEnabled && options.disclosure) options = { ...options, disclosure: webGithubDisclosure(options.disclosure, { connections: () => githubConnections, providers: () => [...new Map(options.model.registry.list().map(r => [r.recipient.id, r.recipient] as const)).values()], work: { ...s15DefaultRefs.work }, interpretation: { ...s15DefaultRefs.interpretation }, now: options.clock?.now ?? Date.now }) };
+  if (webGithubEnabled && options.disclosure) options = { ...options, disclosure: webGithubDisclosure(options.disclosure, { connections: () => githubConnections, providers: () => [...new Map(chatRegistry.list().map(r => [r.recipient.id, r.recipient] as const)).values()], work: { ...s15DefaultRefs.work }, interpretation: { ...s15DefaultRefs.interpretation }, now: options.clock?.now ?? Date.now }) };
   // CONN16-01: everything read from a connected source is a private DATA15 source of that service (ADR 0089).
   let connections: ConnectionDirectory<OwnerActor> | undefined;
-  if (options.connections && options.disclosure) options = { ...options, disclosure: sourceDisclosure(options.disclosure, { records: () => connections?.records() ?? [], record: id => connections?.record(id) ?? null, providers: () => [...new Map(options.model.registry.list().map(r => [r.recipient.id, r.recipient] as const)).values()], work: { ...s15DefaultRefs.work }, interpretation: { ...s15DefaultRefs.interpretation }, now: options.clock?.now ?? Date.now }) };
+  if (options.connections && options.disclosure) options = { ...options, disclosure: sourceDisclosure(options.disclosure, { records: () => connections?.records() ?? [], record: id => connections?.record(id) ?? null, providers: () => [...new Map(chatRegistry.list().map(r => [r.recipient.id, r.recipient] as const)).values()], work: { ...s15DefaultRefs.work }, interpretation: { ...s15DefaultRefs.interpretation }, now: options.clock?.now ?? Date.now }) };
   let skills: SkillDirectory<OwnerActor> | undefined;
   let skillComputer: (work: import('./policy').WorkAuthority, vmId: string) => { resource: Ref; botId: string | null } = () => { throw new AppError('skill_computer_unavailable', 409); };
   let skillCopyCurrent: (vmId: string, resource: Ref) => boolean = () => false;
   if (options.skills && options.disclosure) options = { ...options, disclosure: skillDisclosure(options.disclosure, { directory: () => skills, ownerGeneration: options.owner.generation, computer: (work, vmId) => skillComputer(work, vmId), copyCurrent: (vmId, resource) => skillCopyCurrent(vmId, resource), work: { ...s15DefaultRefs.work }, interpretation: { ...s15DefaultRefs.interpretation }, now: options.clock?.now ?? Date.now }) };
   const root = options.directory, manifestPath = join(root, 'composition.json');
   const storeNames = ['conversation.sqlite', 'policy.sqlite', 'model.sqlite', 'work.sqlite', 'vm.sqlite', 'team.sqlite', 'memory.sqlite', ...(options.disclosure ? ['disclosure.sqlite'] : []), ...(options.browser ? ['browser.sqlite'] : []), ...(options.github || webGithubEnabled ? ['github.sqlite'] : []), ...(options.files ? ['files.sqlite'] : []), ...(options.routines ? ['routines.sqlite'] : []), ...(options.notifications ? ['notifications.sqlite'] : []), ...(options.nativeNotifications ? ['native-notifications.sqlite'] : []), ...(options.bots ? ['bots.sqlite'] : []), ...(options.connections ? ['connections.sqlite'] : []), ...(options.skills ? ['skills.sqlite'] : []), ...(options.voice ? ['voice.sqlite'] : [])];
+  if (options.codexChat) storeNames.push('harness-budget.sqlite');
   const manifest = { contract: 's15-composition/v1', installationId: options.installationId, stores: storeNames };
   if (options.create) {
     // mkdir without recursive prevents accidentally accepting an existing S14/legacy/partial directory.
@@ -334,7 +339,7 @@ export async function composeS15(options: S15CompositionOptions) {
       skills = new SkillDirectory<OwnerActor>({ path: join(root, 'skills.sqlite'), installationId: options.installationId, create: options.create || created.includes('skills.sqlite'), now: clockNow, ownerGeneration: options.owner.generation,
         requireOwner: owner => { policy.owner.current(owner); }, network: skillNetwork!,
         bots: owner => bots ? bots.view(owner).bots.filter(bot => bot.state === 'active').map(bot => ({ id: bot.id, name: bot.name })) : [{ id: options.conversation.bot.id, name: '' }],
-        recipients: () => [...new Map(options.model.registry.list().map(route => [canonical(route.recipient), route.recipient] as const)).values()],
+        recipients: () => [...new Map(chatRegistry.list().map(route => [canonical(route.recipient), route.recipient] as const)).values()],
         dependency: id => connections?.record(id) ?? null, membership: (owner, requestId) => connectionMembership(owner, requestId) }); cleanup.push(() => skills!.close());
       skillRuntime = createSkillRuntime({ directory: skills, policy: () => policy, disclosure: disclosure!, now: clockNow,
         request: workId => { const row = store.db.query<{ id: string }, [string]>("SELECT id FROM requests WHERE json_extract(record_json,'$.authority.id')=? ORDER BY CASE WHEN state='running' THEN 0 ELSE 1 END,rowid DESC LIMIT 1").get(workId); if (!row) throw new AppError('outside_scope'); return store.request(row.id); },
@@ -380,7 +385,7 @@ export async function composeS15(options: S15CompositionOptions) {
         files!.verifyPins(actor, pins);
       },
     } : undefined;
-    const dataMemory = skills && disclosure ? disclosureMemory(policy, disclosure) : undefined;
+    const dataMemory = (skills || options.codexChat) && disclosure ? disclosureMemory(policy, disclosure) : undefined;
     team = new TeamService({ ...(dataMemory ? { dataLineage: dataMemory.lineage } : {}), ...(skills ? { reviewedBotScope: (resource: TeamResource) => { const record = skills!.records().find(record => equal(record.resource, { id: resource.id, revision: resource.revision, generation: resource.generation })); return !!record && record.ownerGeneration === options.owner.generation() && record.state === 'active' && !!record.review && equal(resource.allowedBots, record.review.availability.kind === 'team' ? null : record.review.availability.botIds); } } : {}), runtime: 's15', path: join(root, 'team.sqlite'), create: options.create, installationId: options.installationId, policy, maxConcurrentOperations: options.team?.maxConcurrentOperations ?? 16, ...(fileLineage ? { fileLineage } : {}), producerCurrent(producer) { try { const work = policy.work.guard(policy.control.bindWork(producer.workId)); return equal(work.request.bot, producer.bot) && work.policyRevision === producer.policyRevision && work.ownerGeneration === producer.ownerGeneration; } catch { return false; } }, ...(options.clock ? { now: options.clock.now } : {}) }); cleanup.push(() => team.close());
     const memory = new MemoryService({ runtime: 's15', path: join(root, 'memory.sqlite'), create: options.create, installationId: options.installationId, team, retention: work => options.team?.retention(work) ?? null, ...(options.clock ? { now: options.clock.now } : {}) }); cleanup.push(() => memory.close());
     const activeGuards = new Map<string, () => void>();
@@ -389,9 +394,9 @@ export async function composeS15(options: S15CompositionOptions) {
       const unfinished = new Set(['queued', 'running', 'held', 'proposed']);
       bots = new BotDirectory<OwnerActor>({ path: join(root, 'bots.sqlite'), installationId: options.installationId, create: options.create || created.includes('bots.sqlite'), now: clockNow, policy,
         main: { bot: options.conversation.bot, selection: options.conversation.selection }, configured: id => options.catalogs.current('bot', id),
-        selections: owner => { const current = policy.owner.current(owner); return options.model.registry.list().filter(r => current?.selections.some(s => equal(s, r.selection))).map(r => ({ selection: structuredClone(r.selection), label: `${r.provider} · ${r.modelId} · ${r.selection.effort}` })); },
+        selections: owner => { const current = policy.owner.current(owner); return chatRegistry.list().filter(r => current?.selections.some(s => equal(s, r.selection))).map(r => ({ selection: structuredClone(r.selection), label: `${r.provider} · ${r.modelId} · ${r.selection.effort}` })); },
         resources: owner => { const current = policy.owner.current(owner); if (!current) return []; return team.resources(owner).resources.filter(item => item.active && current.resources.some(r => r.id === item.id)).map(item => ({ id: item.id, label: item.label, kind: item.kind })).sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0); },
-        routes: () => options.model.registry.list().map(r => ({ selection: structuredClone(r.selection), provider: r.provider, modelId: r.modelId })),
+        routes: () => chatRegistry.list().map(r => ({ selection: structuredClone(r.selection), provider: r.provider, modelId: r.modelId })),
         conversations: {
           started: conversationId => store.db.query('SELECT 1 FROM requests WHERE conversation_id=? LIMIT 1').get(conversationId) !== null,
           unfinished: (owner, botId, conversationIds) => {
@@ -532,7 +537,7 @@ export async function composeS15(options: S15CompositionOptions) {
       ...(options.recipients ? { namedRecipients: (text: string) => options.recipients!.named(text, options.google?.recipients() ?? []), onApproved: (action: import('./policy').PreparedAction) => options.recipients!.remember(action) } : {}),
       ...(bots ? { bots: (() => {
         // A Bot's own route also carries its interpretation send. A missing explicit pin never selects the default.
-        const route = (selection: import('./policy').Selection) => { const found = options.model.registry.current(selection); return found ? { provider: found.provider, model: found.modelId } : null; };
+        const route = (selection: import('./policy').Selection) => { const found = chatRegistry.current(selection); return found ? { provider: found.provider, model: found.modelId } : null; };
         return { route, resolve: (conversationId: string, selections: readonly import('./policy').Selection[]) => {
           const resolved = bots!.resolve(conversationId, selections), found = route(resolved.selection);
           if (!found && resolved.record.selection) throw new AppError('selection_pinned', 409);
@@ -600,14 +605,30 @@ export async function composeS15(options: S15CompositionOptions) {
         return { tools: [...fixed, ...sourced.slice(0, Math.max(0, 64 - fixed.length))], completionHold: () => opened.map(port => port.completionHold?.()).find(Boolean) ?? null, async cancel() { await Promise.all(opened.map(port => port.cancel())); }, async close() { await Promise.all(opened.map(port => port.close())); } };
       } catch (error) { await Promise.allSettled(opened.map(port => port.cancel())); await Promise.allSettled(opened.map(port => port.close())); throw error; }
     } } : fileWorkflow?.port;
-    conversation = new ConversationApplication(store, { policy: conversationPolicy, ...(needsYou ? { screenOutcomes: { prepare: (request: import('./conversation/types').ConversationRequest) => needsYou.prepare(request), delivered: (request: import('./conversation/types').ConversationRequest) => needsYou.delivered(request), resumption(cardId: string) {
+    const harness = options.codexChat ? openCodexChat({
+      path: join(root, 'harness-budget.sqlite'), create: options.create, installationId: options.installationId,
+      host: options.codexChat, account: options.codexAccount, now: clockNow, policy: policy.work,
+      disclose(current, route, text) {
+        if (!disclosure || !options.disclosure || !modelDisclosure) throw new AppError('disclosure_changed');
+        // An answer has no work resources but may contain private conversation history. Use the same
+        // conservative disclosure projection as interpretation without widening the admitted work.
+        const standing = policy.control.policyForWork(current.authority.id);
+        if (!standing.recipients.some(recipient => equal(recipient, route.recipient))) throw new AppError('recipient_unapproved');
+        const privacy = { ...current.authority, request: { ...current.authority.request, resources: standing.resources } };
+        privacy.request.fences = [...(privacy.request.fences ?? []), ...options.disclosure.workSources(privacy).map(ref => ({ kind: 'lineage' as const, ref }))];
+        modelDisclosure.guard(privacy, route, text);
+      },
+    }) : undefined;
+    if (harness) cleanup.push(() => harness.close());
+    conversation = new ConversationApplication(store, { policy: conversationPolicy, ...(harness ? { harness } : {}), ...(needsYou ? { screenOutcomes: { prepare: (request: import('./conversation/types').ConversationRequest) => needsYou.prepare(request), delivered: (request: import('./conversation/types').ConversationRequest) => needsYou.delivered(request), resumption(cardId: string) {
         const proof = needsYou.resumption(cardId); if (!proof) return null;
         const source = store.request(proof.requestId); return source.authority && pool.holder(source.authority.id) === proof.vmId ? proof : null;
       } } } : {}), memory: createConversationMemory(memory, options.files?.memory && fileWorkflow && disclosure ? { ...fileWorkflow.memory, disclose(current, pins) { for (const pin of pins) disclosure!.read(current.actor, pin.source); } } : undefined, dataMemory?.conversation), ...(filePort ? { files: filePort } : {}), ...(skillRuntime ? { skills: { guard: skillRuntime.guard } } : {}), nativeDirectory: join(root, 'native-chat'), routeAuth, ...(options.interpreter ? { interpreterModel: options.interpreter } : {}), ...(options.clock ? { clock: options.clock } : {}),
       ...(bots ? { admitConversation: (conversationId: string) => bots!.admitConversation(conversationId), maxDelegatedRuns: delegationLimits.installationConcurrent, delegationSessions: () => { try { return vmStore.registration(options.vm.id).maxSessions; } catch { return 0; } } } : {}),
       ...(disclosure && modelDisclosure && options.disclosure ? { guardInterpretation(current: ConversationPolicyWork, payload: unknown, files: readonly import('./file-lineage').FileSourcePin[] = [], data: readonly Ref[] = []) {
-        const candidate = options.model.registry.current(current.authority.request.selection); if (!candidate || candidate.availability !== 'available') throw new AppError('route_unavailable');
+        const candidate = chatRegistry.current(current.authority.request.selection); if (!candidate || candidate.availability !== 'available') throw new AppError('route_unavailable');
         const standing = policy.control.policyForWork(current.authority.id);
+        if (harness && !standing.recipients.some(recipient => equal(recipient, candidate.recipient))) throw new AppError('recipient_unapproved');
         // Privacy check conservatively covers all standing resources because isolated owner/assistant
         // history can contain derived results. This projection is never admitted or used for tools.
         const privacy = { ...current.authority, request: { ...current.authority.request, resources: standing.resources } };
@@ -709,7 +730,7 @@ export async function composeS15(options: S15CompositionOptions) {
     const active = (kind: import('./policy').CatalogKind, ref: Ref) => { const row = currentCatalogs.current(kind, ref.id); return !!row && row.active && equal(row.ref, ref); };
     const dayStart = () => { const t = clockNow(); return t - t % 86_400_000; };
     const defaultScope = () => {
-      const routes = options.model.registry.list().filter(r => active('route', r.selection.route) && active('model', r.selection.model) && active('recipient', r.recipient));
+      const routes = chatRegistry.list().filter(r => active('route', r.selection.route) && active('model', r.selection.model) && active('recipient', r.recipient));
       const selections: (DefaultSelection & { available: boolean; currency: string | null })[] = routes.map(r => ({ selection: r.selection, recipient: r.recipient, charge: r.charge, label: `${r.provider} · ${r.modelId}`, available: r.availability === 'available', currency: r.currency ?? null }));
       const resources: DefaultResource[] = [];
       if (active('resource', options.vm.resource)) resources.push({ ref: options.vm.resource, kind: 'computer', label: options.vm.id, adapters: [{ id: vmIntegration.adapter.id, operations: ['vm_write', 'vm_shell', 'vm_system_admin', 'vm_snapshot', 'vm_acquire'] }, ...(fileWorkflow ? [{ id: fileWorkflow.adapter.id, operations: ['artifact_create'] }] : []), ...(disclosure ? [{ id: disclosure.adapter.id, operations: ['disclose'] }] : [])] });
@@ -905,7 +926,7 @@ export async function composeS15(options: S15CompositionOptions) {
     }, ...(files ? { files } : {}), ...(routines ? { routines } : {}), ...(bots ? { bots } : {}) });
     const ownerExport = createOwnerExport(conversation, { search, memory, now: clockNow, ...(files ? { files } : {}), ...(bots ? { bots } : {}), ...(routines ? { routines } : {}), ...(connections ? { connections } : {}), ...(skills ? { skills } : {}) });
     if (options.codexAccount) cleanup.push(() => options.codexAccount!.close());
-    const clientHandler = createS16ClientHandler(conversation, { ...(options.codexAccount ? { codexAccount: options.codexAccount } : {}), ownerExport, origin: options.origin, cookieName, authentication, ...(nativeNotifications ? { nativeNotifications } : {}), memory, policyUpdate, search, ...(voice ? { voice } : {}), models: createS16ModelsPort(models, options.model.registry, policy), ...(routines ? { routines } : {}), ...((routines || computerContinuations) ? { wake: () => { void composed.drain().catch(() => {}); } } : {}), ...(notifications ? { notifications } : {}), ...(computers ? { computers } : {}), ...(workingState ? { workingState } : {}), ...(screen ? { screen } : {}), ...(browser ? { protectedBrowser: createProtectedBrowserPort({ browser, signIn: !!options.browser!.site.loginDocuments.length, owner: (actor: OwnerActor) => { requireOwner(actor); return actor; } }) } : {}), ...(browserCards ? { browserCards } : {}), ...(needsYou ? { needsYou } : {}), ...(bots ? { bots } : {}), ...(connections ? { connections } : {}), ...(skills ? { skills } : {}), ...(files ? { files, imageAvailable: () => { const route = options.model.registry.current(options.conversation.selection); return !!route && route.availability === "available" && !!options.files?.imageProbes?.some(probe => probe.verdict === "pass" && probe.route === route.provider && probe.model === route.modelId); } } : {}) });
+    const clientHandler = createS16ClientHandler(conversation, { ...(options.codexAccount ? { codexAccount: options.codexAccount } : {}), ownerExport, origin: options.origin, cookieName, authentication, ...(nativeNotifications ? { nativeNotifications } : {}), memory, policyUpdate, search, ...(voice ? { voice } : {}), models: createS16ModelsPort(models, chatRegistry, policy), ...(routines ? { routines } : {}), ...((routines || computerContinuations) ? { wake: () => { void composed.drain().catch(() => {}); } } : {}), ...(notifications ? { notifications } : {}), ...(computers ? { computers } : {}), ...(workingState ? { workingState } : {}), ...(screen ? { screen } : {}), ...(browser ? { protectedBrowser: createProtectedBrowserPort({ browser, signIn: !!options.browser!.site.loginDocuments.length, owner: (actor: OwnerActor) => { requireOwner(actor); return actor; } }) } : {}), ...(browserCards ? { browserCards } : {}), ...(needsYou ? { needsYou } : {}), ...(bots ? { bots } : {}), ...(connections ? { connections } : {}), ...(skills ? { skills } : {}), ...(files ? { files, imageAvailable: () => { const route = options.model.registry.current(options.conversation.selection); return !!route && route.availability === "available" && !!options.files?.imageProbes?.some(probe => probe.verdict === "pass" && probe.route === route.provider && probe.model === route.modelId); } } : {}) });
     const s16Web = await createS16WebHandler(clientHandler, { origin: options.origin });
     const vmHandler = createVmApi(enrollment, async request => authenticate(request), { service: vm, ...(managers instanceof VmManagers ? { managers } : {}) });
     const modelHandler = createModelProjectionHandler(models, authenticate), workHandler = createResponsibilityProjectionHandler(work, authenticate);
@@ -929,7 +950,7 @@ export async function composeS15(options: S15CompositionOptions) {
         if (closing) throw new AppError('service_closed', 503); policy.owner.current(owner);
         return s16SelectedRuntimeSources(storeNames, new Map<string, typeof store.db | undefined>([
           ['conversation.sqlite', store.db], ['policy.sqlite', policy.control.maintenanceSource?.()], ['model.sqlite', models.maintenanceSource?.()],
-          ['work.sqlite', work.maintenanceSource?.()], ['vm.sqlite', vmStore.db], ['team.sqlite', team.store.db], ['memory.sqlite', memory.store.db],
+          ['harness-budget.sqlite', harness?.maintenanceSource()], ['work.sqlite', work.maintenanceSource?.()], ['vm.sqlite', vmStore.db], ['team.sqlite', team.store.db], ['memory.sqlite', memory.store.db],
           ['disclosure.sqlite', disclosure?.maintenanceSource?.()], ['browser.sqlite', browser?.maintenanceSource?.()], ['github.sqlite', githubStore?.maintenanceSource()],
           ['files.sqlite', files?.journal.db], ['routines.sqlite', routines?.journal.db], ['notifications.sqlite', notifications?.journal.db],
           ['native-notifications.sqlite', nativeNotifications?.journal.db],

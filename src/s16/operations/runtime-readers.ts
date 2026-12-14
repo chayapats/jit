@@ -7,6 +7,7 @@ export const s16RuntimeReaders: Readonly<Record<string, Readonly<{ applicationId
   'conversation.sqlite': { applicationId: 0x4a495435, formats: [1, 2, 3, 4, 5] },
   'policy.sqlite': { applicationId: 0x4a503135, formats: [1] },
   'model.sqlite': { applicationId: 0x4a4d5135, formats: [1] },
+  'harness-budget.sqlite': { applicationId: 0x48423136, formats: [1] },
   'work.sqlite': { applicationId: 0x4a575135, formats: [1] },
   'vm.sqlite': { applicationId: 0x4a495456, formats: [1, 2, 3] },
   'team.sqlite': { applicationId: 0x4a495436, formats: [1, 2, 3, 4] },

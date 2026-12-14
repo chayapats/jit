@@ -212,7 +212,20 @@ export interface ConversationMemoryPort<WorkContext> {
   release(requestId: string): void;
 }
 /** Protected composition explicitly opts in. Scripted model injection is a deterministic test seam only. */
+/** One protected CHAT turn. Publication must run synchronously under its original guards. */
+export interface ConversationHarness<WorkContext> {
+  run(input: {
+    work: WorkContext; request: ConversationRequest; signal: AbortSignal;
+    history: readonly { role: "owner" | "assistant"; text: string }[];
+    memory?: string | undefined;
+    guard(payload: string): void;
+    previousPin?: string | undefined;
+  }): Promise<{ text: string; pin: string; publish(write: () => undefined): Promise<void> }>;
+}
+
 export interface ConversationOptions<OwnerActor, WorkContext> {
+  /** Selected S16 composition. Owns both phases and never hands off to the legacy tool loop. */
+  harness?: ConversationHarness<WorkContext>;
   policy: ConversationPolicy<OwnerActor, WorkContext>;
   tools: ConversationToolPort<WorkContext>;
   nativeDirectory: string;
