@@ -1,18 +1,18 @@
 ---
-status: proposed for owner review
+status: accepted by owner, implementation and evidence pending
 date: 2026-12-14
 scope: S16 H16-D01–D05, S16-AC02/08/14/21/22
 ---
 
 # Retire Schway inference in S16 and isolate compatibility work
 
-## Recommendation
+## Decision
 
 Move **all new S16 inference** to official harnesses in phases. Keep Schway for existing consumers until they are replaced or retired. Retire the complete S16 `codex-subscription` path as soon as its replacement passes the evidence gates, independently of eventual package removal. Keep S14, legacy and installations outside the selected S16 composition working on their existing contracts.
 
 The decisive inputs are the owner's choice of ordinary subscription-only chat, the requirement to route all coding through a first-party harness, and the absence of a requirement to keep a Grok backend. If only coding were moving, the non-coding engine would still justify Schway. With the [expanded scope](../specs/S16-chat-first-harness.md), a second live model loop would require a second set of authentication, dispatch and recovery semantics. Implementing a thin Jit loop would recreate the same burden. Prefer [one session boundary](0134-s16-first-party-harness.md) for both kinds of work.
 
-This proposes a scoped amendment to the engine ownership in [ADR 0064](0064-conversational-authority-and-protected-control-plane.md) and [ADR 0074](0074-rakazo-reuse-and-product-convergence.md). Continue using only the public `schway/host` surface for remaining consumers. Bring any missing required Schway contract upstream.
+This is a scoped amendment to the engine ownership in [ADR 0064](0064-conversational-authority-and-protected-control-plane.md) and [ADR 0074](0074-rakazo-reuse-and-product-convergence.md). Continue using only the public `schway/host` surface for remaining consumers. Bring any missing required Schway contract upstream.
 
 ## Evidence and method
 

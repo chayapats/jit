@@ -1,12 +1,12 @@
 ---
-status: proposed for owner review
+status: accepted by owner, implementation and evidence pending
 date: 2026-12-14
 scope: S16 H16-D01–D08, S16-AC01/02/05/08/09/14/21
 ---
 
 # Use official harness sessions under Jit authority
 
-## Decision proposed
+## Decision
 
 Use a small Bun client for the unmodified Codex app-server over stdio. Let the provider operate its agent. Jit remains the single place that admits work, controls resources, handles human decisions and verifies outcomes. This serves [ordinary chat and delegated work](../specs/S16-chat-first-harness.md) inside the existing S16 composition. [ADR 0135](0135-s16-schway-transition.md) covers retiring the prior engine paths.
 
@@ -50,11 +50,11 @@ Use [POLICY](../../src/s15/policy/service.ts) and the [S16 ActionSlip card](../.
 * Codex [permission scopes](https://github.com/openai/codex/blob/50c90d2e9294930c2a5ee77eb106498f1e2a096e/codex-rs/app-server-protocol/schema/typescript/v2/PermissionGrantScope.ts) cover a turn or a session. Even a single turn can contain multiple commands. Deny broad `item/permissions/requestApproval` grants, unsupported `grantRoot` and policy amendments. Show a blocked card explaining how to request a precise operation. Never label those grants single-use. For eligible `item/commandExecution/requestApproval` and `item/fileChange/requestApproval`, only the exact one-time decision is available. Unknown shapes fail closed.
 * Commit the authenticated decision and unique dispatch claim before responding. Expiration, decline, cancellation, replay, loss of the native request or policy change cannot send an approval. If the reply may have crossed the boundary, reconcile. Never auto-reply to a reconstructed request. Wait durably in Jit, keeping a live callback only within a bounded wait. A lost callback requires a fresh request and decision. Typed text, notifications and model output never approve. Login is a separate handoff.
 
-## Budget and recovery tradeoff for owner review
+## Budget and recovery tradeoff
 
 [ADR 0070](0070-s15-approved-model-selection-and-disclosure.md) reserves separately before each physical provider send. An app-server turn may contain several model requests, retries and compaction. The client protocol reviewed here does not establish an equivalent pre-send hook. Usage events arrive too late to impose that same limit.
 
-Propose a **new subscription-only budget** with finite turns, active time, concurrent sessions, input and output bounds, host-mediated operations and VM resource limits. Reserve each turn before write. Atomically allocate child limits from remaining parent capacity, keeping space for the parent answer. Enforce bounds outside the model, including on stalled processes. Treat native internal calls, tools and token usage as observations where available, unknown otherwise. No conversion from old call units, invented physical send count or assumption of zero spend. Existing stricter policies hold until the owner accepts the new units. Routes requiring a hard per-send or monetary limit remain unavailable without proof. No paid path in this release.
+Use a **new subscription-only budget** with finite turns, active time, concurrent sessions, input and output bounds, host-mediated operations and VM resource limits. Reserve each turn before write. Atomically allocate child limits from remaining parent capacity, keeping space for the parent answer. Enforce bounds outside the model, including on stalled processes. Treat native internal calls, tools and token usage as observations where available, unknown otherwise. No conversion from old call units, invented physical send count or assumption of zero spend. Existing stricter policies hold until the owner accepts the new units. Routes requiring a hard per-send or monetary limit remain unavailable without proof. No paid path in this release.
 
 Verify the route uses the intended plan and that paid overage is disabled or otherwise excluded under the account controls. If the selected account cannot meet the no-additional-spend constraint, surface that limit and hold. An entitlement label or a successful catalog lookup alone cannot prove a spending ceiling. On exhaustion, show the next available reset when known and allow resumption within the original authority. Never switch to an API key automatically.
 
@@ -76,7 +76,7 @@ The [T3 adapter contract](https://github.com/pingdotgg/t3code/blob/7353c37b3e81a
 
 Source inspection found a specific concern. The pinned [thread CLI](https://github.com/pingdotgg/t3code/blob/7353c37b3e81a04acd9159c8816b57d0d3eefc21/apps/server/src/cli/thread.ts#L275-L287) creates an owner-level MCP client with a full-access ceiling. Threads still use their configured default. [Sending a message](https://github.com/pingdotgg/t3code/blob/7353c37b3e81a04acd9159c8816b57d0d3eefc21/apps/server/src/cli/thread.ts#L1120-L1160) can answer a pending question. This is not evidence of a single-use owner approval bridge.
 
-After spec agreement, compare the direct path with the [CLI](https://github.com/pingdotgg/t3code/blob/7353c37b3e81a04acd9159c8816b57d0d3eefc21/docs/user/outside-agents.md) in an isolated fixture environment. Use `t3 thread start` and `send` with `--wait --json`, and `show` for readback. Test normal completion, exit 2 for input, two simultaneous requests, exact reject and accept, interruption, loss after acceptance, reattach, credential isolation and a malicious workspace. Do not grant a full-access client real Jit authority. A source-proven mandatory privilege conflict is enough to reject a candidate before a live run.
+Compare the direct path with the [CLI](https://github.com/pingdotgg/t3code/blob/7353c37b3e81a04acd9159c8816b57d0d3eefc21/docs/user/outside-agents.md) in an isolated fixture environment. Use `t3 thread start` and `send` with `--wait --json`, and `show` for readback. Test normal completion, exit 2 for input, two simultaneous requests, exact reject and accept, interruption, loss after acceptance, reattach, credential isolation and a malicious workspace. Do not grant a full-access client real Jit authority. A source-proven mandatory privilege conflict is enough to reject a candidate before a live run.
 
 Require the same guarantees on both paths. Compare maintained integration code, upgrade breakages against recorded fixtures, required daemons, recovery stores, setup steps and support for another provider. Prefer direct integration unless the sidecar meets every gate and demonstrably lowers upkeep. Record actual results and unresolved gaps. This review ran no sidecar or provider turn.
 

@@ -1,6 +1,6 @@
 # S16 amendment · One chat for real work
 
-**Draft 1 for owner review · 2026-12-14.** Parent [S16 #392](https://github.com/chayapats/jit/issues/392). No implementation, provider access, policy change or host adoption is implied by this draft.
+**Owner-approved 2026-12-14** at local review revision `75e4c16` ([identical published tree](https://github.com/chayapats/jit/tree/fb018e020944a44d525b54e697b0451050fe6231)). [H16 #479](https://github.com/chayapats/jit/issues/479) under [S16 #392](https://github.com/chayapats/jit/issues/392) tracks [delivery](../tickets/S16-chat-first-harness.md). Implementation is authorized. Live testing, provider access, installed policy changes and host adoption remain separate.
 
 Open Jit, sign in to ChatGPT once and tell a Bot what to accomplish. Ask a question, commission research, create a file, change a repository or follow a task through review in the same conversation. Return to the result, its evidence and any decision that still needs you. Operating an agent console is never part of the task.
 
@@ -19,7 +19,7 @@ Open Jit, sign in to ChatGPT once and tell a Bot what to accomplish. Ask a quest
 
 This amends [S16](S16-rakazo-experience.md) D02, F08 and F14 and the engine portion of [S15](S15-conversational-autonomy.md) AC14 for the selected S16 composition. It extends the direct conversation model in [ADR 0088](../adr/0088-s16-persistent-bots-and-delegation.md). Preserve FR-01–FR-42, NFR-01–NFR-14 and the existing acceptance IDs. [ADR 0084](../adr/0084-s16-grok-style-default-autonomy.md) and [ADR 0085](../adr/0085-remove-telegram-web-push-notifications.md) still govern ordinary work, human-required actions and notifications. The additional exception is a genuine harness request for owner permission.
 
-The following requirements refine those choices. [ADR 0134](../adr/0134-s16-first-party-harness.md) proposes engineering and security decisions, including a change in budget units. [ADR 0135](../adr/0135-s16-schway-transition.md) audits Schway and proposes the transition. Both remain subject to this review.
+The following requirements refine those choices. [ADR 0134](../adr/0134-s16-first-party-harness.md) records engineering and security decisions, including a change in budget units. [ADR 0135](../adr/0135-s16-schway-transition.md) audits Schway and records the transition. Evidence gates remain open.
 
 ## What the owner sees
 
