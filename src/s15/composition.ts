@@ -546,8 +546,8 @@ export async function composeS15(options: S15CompositionOptions) {
       ...(bots ? { bots: (() => {
         // A Bot's own route also carries its interpretation send. A missing explicit pin never selects the default.
         const route = (selection: import('./policy').Selection) => { const found = chatRegistry.current(selection); return found ? { provider: found.provider, model: found.modelId } : null; };
-        return { route, resolve: (conversationId: string, selections: readonly import('./policy').Selection[]) => {
-          const resolved = bots!.resolve(conversationId, selections), found = route(resolved.selection);
+        return { route, resolve: (conversationId: string, selections: readonly import('./policy').Selection[], address: string) => {
+          const resolved = bots!.resolve(conversationId, selections, address), found = route(resolved.selection);
           if (!found && resolved.record.selection) throw new AppError('selection_pinned', 409);
           return found ? { ...resolved, route: found } : { ...resolved, selection: structuredClone(options.conversation.selection), route: { ...options.conversation.route } };
         } };
@@ -595,6 +595,10 @@ export async function composeS15(options: S15CompositionOptions) {
       profile(id) {
         const record = bots?.profile(id);
         return record && (record.name || record.responsibility) ? { name: record.name, responsibility: record.responsibility } : undefined;
+      },
+      beforeChild(work, request) {
+        if (!botTools || !request.delegation?.sourceId) throw new AppError("delegation_unavailable");
+        botTools.beforeChildSend(work, request);
       },
       host: options.codexChat, account: options.codexAccount, now: clockNow, policy: policy.work,
       capabilities(resources) {
@@ -649,6 +653,7 @@ export async function composeS15(options: S15CompositionOptions) {
       disclosure, sources: options.disclosure.workSources,
       resource(current, id, operation) { team.resource(team.bind(current.actor), id, operation); },
       files: fileWorkflow, browser: options.browser?.resource, calendar: calendarResource,
+      ...(bots && options.codexChat?.delegation ? { assignments: { open: (work, input) => botTools!.port.open(work, input) } } : {}),
       effects: effects.tools,
       reviewed: () => connections && sourceRuntime ? connections.reviewed().filter(s => s.state === "active").map(s => ({
         resource: s.resource, label: s.label, fence: connections!.fence(s), port: sourceRuntime!.port(s.resource.id),
@@ -668,7 +673,7 @@ export async function composeS15(options: S15CompositionOptions) {
       entries(owner, id) {
         return store.db.query<{ id: string }, [string]>("SELECT id FROM requests WHERE conversation_id=? AND state='completed' ORDER BY rowid DESC LIMIT 64").all(id).reverse().flatMap(row => {
           const request = store.request(row.id);
-          if (!request.group || request.toolCalls && !request.fileInputs || !request.contextSequence ||
+          if (!request.group || !request.contextSequence ||
               !memory.allowHistory(row.id, request.command.text)) return [];
           try {
             const visible = conversation.view(owner, row.id);
@@ -686,7 +691,13 @@ export async function composeS15(options: S15CompositionOptions) {
         const proof = needsYou.resumption(cardId); if (!proof) return null;
         const source = store.request(proof.requestId); return source.authority && pool.holder(source.authority.id) === proof.vmId ? proof : null;
       } } } : {}), memory: createConversationMemory(memory, options.files?.memory && fileWorkflow && disclosure ? { ...fileWorkflow.memory, disclose(current, pins) { for (const pin of pins) disclosure!.read(current.actor, pin.source); } } : undefined, dataMemory?.conversation), ...(filePort ? { files: filePort } : {}), ...(skillRuntime ? { skills: { guard: skillRuntime.guard } } : {}), nativeDirectory: join(root, 'native-chat'), routeAuth, ...(options.interpreter ? { interpreterModel: options.interpreter } : {}), ...(options.clock ? { clock: options.clock } : {}),
-      ...(bots?.groups ? { groups: bots.groups } : {}), ...(bots ? { useMemory: (id: string) => !bots!.groups?.get(id) && bots!.profile(bots!.conversationBot(id))?.memory !== false, admitConversation: (conversationId: string) => bots!.admitConversation(conversationId), maxDelegatedRuns: delegationLimits.installationConcurrent, delegationSessions: () => { try { return vmStore.registration(options.vm.id).maxSessions; } catch { return 0; } } } : {}),
+      ...(bots?.groups ? { groups: bots.groups } : {}),
+      ...(bots?.groups && options.codexChat?.delegation && disclosure ? { groupTools: {
+        async open(work, input) {
+          const opened = await botTools!.port.open(work, input);
+          return { ...opened, tools: opened.tools.filter(item => item.definition.name === "delegate") };
+        },
+      } } : {}), ...(bots ? { useMemory: (id: string) => !bots!.groups?.get(id) && bots!.profile(bots!.conversationBot(id))?.memory !== false, admitConversation: (conversationId: string) => bots!.admitConversation(conversationId), maxDelegatedRuns: delegationLimits.installationConcurrent, delegationSessions: () => { try { return vmStore.registration(options.vm.id).maxSessions; } catch { return 0; } } } : {}),
       ...(disclosure && modelDisclosure && options.disclosure ? { guardInterpretation(current: ConversationPolicyWork, payload: unknown, files: readonly import('./file-lineage').FileSourcePin[] = [], data: readonly Ref[] = []) {
         const candidate = chatRegistry.current(current.authority.request.selection); if (!candidate || candidate.availability !== 'available') throw new AppError('route_unavailable');
         const standing = policy.control.policyForWork(current.authority.id);
@@ -729,7 +740,7 @@ export async function composeS15(options: S15CompositionOptions) {
         return { text, usage: null }; } finally { activeGuards.delete(input.work.authority.id); }
       } });
     if (needsYou && screen) computerContinuations = new ComputerContinuations<OwnerActor, ConversationPolicyWork>({ store, conversation, needsYou, screen, owner: snapshot => channelOwner(snapshot, () => true), now: clockNow });
-    if (bots) botTools = createBotTools({ conversation, directory: bots, policy, team, memory, ...(disclosure ? { disclosure } : {}), owner: snapshot => channelOwner({ ownerId: snapshot.id, generation: snapshot.generation }, () => true) });
+    if (bots) botTools = createBotTools({ harness: !!options.codexChat?.delegation, conversation, directory: bots, policy, team, memory, ...(disclosure ? { disclosure } : {}), owner: snapshot => channelOwner({ ownerId: snapshot.id, generation: snapshot.generation }, () => true) });
     // WORK15-02: the owner's own completed stall reply resumes its named responsibility, after restart too.
     const resumes = openResumeBindings<OwnerActor>({ store, conversation: { submit: (actor, command) => conversation.submit(actor, command) },
       work: { project: (actor, id) => work.project(actor, id), resume: (actor, id, source) => { work.resume(actor, id, source); } },

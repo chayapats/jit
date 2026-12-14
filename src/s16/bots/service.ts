@@ -110,8 +110,12 @@ export class BotDirectory<Owner> {
    * Admission resolution for a conversation's Bot: its current catalog reference, the route new work uses and its
    * excluded resources. An archived Bot refuses (`bot_archived`) before anything is accepted.
    */
-  resolve(conversationId: string, policySelections?: readonly Selection[]): { bot: Ref; selection: Selection; excluded: string[]; record: BotRecord } {
-    const botId = this.conversationBot(conversationId), record = this.profile(botId);
+  resolve(conversationId: string, policySelections?: readonly Selection[], address?: string): { bot: Ref; selection: Selection; excluded: string[]; record: BotRecord } {
+    const group = this.groups?.get(conversationId);
+    const botId = group && address !== undefined ? this.groups!.responder(group, address) : this.conversationBot(conversationId);
+    if (!botId) throw new AppError("material_ambiguity", 409);
+    if (group) this.groups!.member(group, botId);
+    const record = this.profile(botId);
     if (!record) throw new AppError("bot_unavailable", 409);
     if (record.state !== "active") throw new AppError("bot_archived", 409);
     const ref = this.isMain(botId) ? this.options.main.bot : record.ref ?? this.options.configured(botId)?.ref;

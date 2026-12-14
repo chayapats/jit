@@ -125,6 +125,8 @@ export function openHarnessBudget(options: Options) {
 
   function reserve(actor: WorkActor, input: {
     attemptId: string; child: string | null; limit: HarnessLimits;
+    /** Charge this one-shot child from the parent in the reservation transaction. */
+    allocateChild?: boolean;
     /** Original WORK signal plus any workspace, archive, membership and quota revocations. */
     signal: AbortSignal;
     guard(): void;
@@ -145,6 +147,11 @@ export function openHarnessBudget(options: Options) {
       if (busy.reduce((n, r) => n + r.attempts.filter(held).length, 0) >= cap) fail("capacity_busy");
       if (child !== null && busy.flatMap(r => r.attempts).filter(a => a.child !== null && held(a)).length >= cap - 1) {
         fail("parent_capacity_reserved");
+      }
+      if (input.allocateChild) {
+        if (!child || root.children.some(c => c.id === child)) fail("already_claimed");
+        charge(root.remaining, limit, root.parentReserve);
+        root.children.push({ id: child, remaining: { ...limit } });
       }
       const account = child === null ? root : root.children.find(c => c.id === child);
       if (!account) fail("outside_scope");

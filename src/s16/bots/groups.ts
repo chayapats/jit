@@ -1,3 +1,4 @@
+import { ownerInstructionText } from "../../s15/conversation/intent";
 import { AppError } from "../../errors";
 import { canonical, content, digest, exact, identity, integer } from "../../s15/conversation/validation";
 import type { BotDirectory } from "./service";
@@ -105,6 +106,27 @@ export class GroupDirectory<Owner> {
       store.db.query("INSERT INTO group_receipts VALUES (?,?,?)").run(requestId, key, canonical(result));
       return result;
     });
+  }
+  /** Only a leading address on the authenticated owner message selects a responder. */
+  responder(group: BotGroup, text: string): string | null {
+    const instruction = ownerInstructionText(text);
+    if (!text.trimStart().startsWith("@") || !instruction.startsWith("@")) return group.lead;
+    const match = /^@([\p{L}\p{M}\p{N}_-]+)(?=$|[\s,:])/u.exec(instruction);
+    if (!match || /(?:^|\s)@/u.test(instruction.slice(match[0].length))) return null;
+    const ids = group.intervals.filter(item => item.left === null).map(item => item.botId);
+    const target = match[1]!;
+    if (ids.includes(target)) return target;
+    const names = ids.filter(id => this.bots.profile(id)?.name.toLowerCase() === target.toLowerCase());
+    return names.length === 1 ? names[0]! : null;
+  }
+  /** A child cannot inherit an assignment based on turns outside its own current interval. */
+  permits(owner: Owner, parent: ConversationRequest, botId: string) {
+    const group = this.get(parent.receipt.conversationId);
+    if (!group || group.archived || group.revision !== parent.group?.revision || parent.group.botId !== group.lead) return false;
+    const interval = group.intervals.find(item => item.left === null && item.botId === botId);
+    if (!interval || !this.bots.profile(botId)?.assignments) return false;
+    const visible = new Set(this.entries(owner, group.id).filter(row => row.position > interval.joined || interval.shares.includes(row.id)).map(row => row.id));
+    return parent.group.dependencies.every(id => visible.has(id));
   }
   member(group: BotGroup, botId: string) {
     if (group.archived || this.bots.profile(group.lead)?.state !== "active" || this.bots.profile(botId)?.state !== "active") return refuse();
