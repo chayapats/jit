@@ -38,6 +38,8 @@ export interface ClientCapabilities {
   connections?: { available: false; code: "connections_unavailable" } | { available: true; contract: "s16-client-connections/v1"; kinds: ("mcp" | "openapi" | "graphql")[]; github: boolean; oauth: boolean };
   /** SKILL16-01 explicit pinned package review, bounded preview and original-identity recovery. */
   skills?: { available: false; code: "skills_unavailable" } | { available: true; contract: "s16-client-skills/v1" };
+  /** H16-04 protected settings. Separate from model routes and conversations. */
+  codexAccount?: { available: true };
   /** MODEL16-01: configured routes and recorded work usage; reads never start provider work. */
   models?: { available: true; contract: "s16-client-models/v1" };
   /** BROW16-01B protected sign-in/control, separate from the working computer's desktop. */
