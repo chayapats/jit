@@ -6,6 +6,7 @@ import type { ActionRef, ActionSlip, Observation } from "../policy";
 
 /** CHAT row of the Opus-authored s15.owner-view/v1 handoff; labels/layout remain the UI's responsibility. */
 export interface ConversationOwnerRow {
+  responderId?: string;
   requestId: string; receipt: ConversationReceipt; ownerMessage: string;
   /** Host continuation of an earlier task, never new owner ingress. */
   computerContinuation?: { cardId: string; originalRequestId: string };
@@ -39,12 +40,12 @@ export interface ConversationOwnerRow {
   /** Owner decision this message recorded on one exact action revision, with its dispatch observation when known. */
   decision: { action: ActionRef; decision: "approve" | "deny"; outcome: Observation["outcome"] | null } | null;
   /** DELEG16-01: on a delegated child, its originating request and assignee. `ownerMessage` then holds the assigning Bot's task text. */
-  delegation?: { parentRequestId: string; parentConversationId: string; kind: "peer" | "temporary"; botId: string; fromBotId: string };
+  delegation?: { parentRequestId: string; parentConversationId: string; kind: "peer" | "temporary" | "harness"; botId: string; fromBotId: string };
   /** DELEG16-01: assignments this request handed to peers or temporary workers, in order. States are the children's own. */
   children?: ConversationChild[];
 }
 /** One delegated child of a request. The task is the assigning Bot's text; the result is read in the child conversation. */
-export interface ConversationChild { requestId: string; conversationId: string; kind: "peer" | "temporary"; botId: string; task: string; state: ConversationOwnerRow["state"]; code: string | null }
+export interface ConversationChild { requestId: string; conversationId: string; kind: "peer" | "temporary" | "harness"; botId: string; task: string; state: ConversationOwnerRow["state"]; code: string | null }
 /** Safe hold entry with the real POLICY owner-only exact prepared payload projection. */
 export interface ConversationNeedsYou { id: string; requestId: string; code: string; kind: "question" | "action" | "reconciliation"; slip: ActionSlip | null }
 /** Bounded read-only owner projection; no polling/reconnect action can admit work or approve a slip. */
@@ -93,7 +94,7 @@ function ownerRow<Actor, Work>(app: ConversationApplication<Actor, Work>, actor:
     const needsYou: ConversationNeedsYou | null = pendingSlip ? { id: `action_${pendingSlip.action.id}_${pendingSlip.action.revision}`, requestId: id, code: pendingSlip.reasonCode ?? "approval_required", kind: pendingSlip.state === "unknown" ? "reconciliation" : "action", slip: pendingSlip } : request.slips.length === 0 && ["question", "needs_you", "budget_hold", "unknown"].includes(disposition) ? { id: `hold_${id}_${request.revision}`, requestId: id, code: request.code ?? "policy_match_required", kind: disposition === "question" ? "question" : disposition === "unknown" ? "reconciliation" : "action", slip: null } : null;
     const question = request.state === "held" && request.code === "material_ambiguity" && request.phase === "interpretation"
       ? { candidates: [...new Set([...request.command.text.matchAll(/(?:issue\s*|#)(\d+)/gi)].map(match => `#${match[1]}`))].slice(0, 4) } : null;
-    return { requestId: id, receipt: request.receipt, ownerMessage: request.command.text, revision: request.revision, subject: request.intent.subject, state: disposition,
+    return { ...(request.group ? { responderId: request.group.botId } : {}), requestId: id, receipt: request.receipt, ownerMessage: request.command.text, revision: request.revision, subject: request.intent.subject, state: disposition,
       intentLine: request.phase === "decision" ? null : request.state === "accepted" ? "obligation_only" : request.phase === "interpretation" ? request.state === "held" ? "question" : null : request.intent.kind === "inspect" ? "report_only" : request.intent.kind === "execute" ? "started_work" : null,
       scopeLine: request.authority && request.intent.scope ? { ...(request.computerContinuation ? { modelStepId: conversationModelStepId(request) } : {}), authorityId: request.authority.id, purposeId: request.authority.purposeId, policyRevision: request.authority.policyRevision, resources: request.authority.resources, access: request.intent.scope.access } : null,
       ...(progress ? { github: request.code === "github_follow_unavailable" ? { ...progress, state: "stalled" as const } : progress } : {}),

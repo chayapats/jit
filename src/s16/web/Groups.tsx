@@ -58,7 +58,7 @@ export function Groups({ client, t, bots, open, changed }: {
       </select></label>
       <p>{t("s16.groups.scope")}</p>
       {eligible.map(bot => <label className="check" key={bot.id}><input type="checkbox" disabled={draft.lead === bot.id} checked={draft.members.includes(bot.id)}
-        onChange={e => change({ ...draft, share: null, members: e.target.checked ? [...draft.members, bot.id] : draft.members.filter(id => id !== bot.id) })} />{label(bot.id)}</label>)}
+        onChange={e => change({ ...draft, share: null, members: e.target.checked ? [...draft.members, bot.id] : draft.members.filter(id => id !== bot.id) })} />{label(bot.id)} · @{bot.id}</label>)}
       {!!entries.length && !draft.archived && <details><summary>{t("s16.groups.share")}</summary>
         <select aria-label={t("s16.groups.recipient")} value={draft.share?.botId ?? ""} onChange={e => change({ ...draft, share: e.target.value ? { botId: e.target.value, requestIds: [] } : null })}>
           <option value="">{t("s16.groups.recipient")}</option>

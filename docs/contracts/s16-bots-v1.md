@@ -92,3 +92,25 @@ Only the live owner can query the directory and history previews. Models
 receive bounded group context, no personal memory, no direct chat, no guest
 workspace and no global search. Group edits stop unfinished requests.
 The initial group profile supports text and reads of selected files.
+### H16-10 · Protected assignments
+
+With an adopted Codex delegation configuration, non-file research may offer
+`delegate`. The typed target `{"contract":"s16-target/v1","kind":"harness"}`
+uses the assigning Bot and pinned route. A string such as `"harness"` remains
+a peer ID. All harness-path assignments are read-only analysis of the bounded
+task, without history, memory, guest lease, native subagents or dynamic tools.
+The protected parent must be waiting on the call. Its adopted budget pays for
+each child reservation atomically, with no new child account or fallback.
+TEAM and DATA15 still check the handoff and result ancestry. A child answer
+cannot supply a research citation or complete the parent. Restart retains
+settled results and charges and cannot recreate the live parent registration.
+
+### H16-14 · Group response
+
+A leading owner address selects one member by ID or unique single-word name.
+Unknown and multiple targets wait for clarification. Quoted text and tool
+responses cannot select a responder. Only the lead receives a delegation
+tool, restricted to eligible peers whose current interval covers every
+parent dependency. File work has no delegation tool. Contributions live
+under the original request with a single published answer. Losing membership
+or changing lead stops unfinished work before a late response can publish.

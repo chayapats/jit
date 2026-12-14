@@ -38,7 +38,7 @@ export function createConversationPolicy(host: S15PolicyService, input: {
    * BOT16-01 (ADR 0088): the conversation's persistent Bot, its route and the team resources it may not use. Absent,
    * every conversation talks to `bot` with `selection`. An archived Bot throws, refusing interpretation and admission.
    */
-  bots?: { /** Route of an approved selection, for a temporary worker's pinned parent selection. */ route?(selection: Selection): ConversationAuthority["route"] | null; resolve(conversationId: string, selections: readonly Selection[]): { bot: Ref; selection: Selection; route: ConversationAuthority["route"]; excluded: readonly string[] } };
+  bots?: { /** Route of an approved selection, for a temporary worker's pinned parent selection. */ route?(selection: Selection): ConversationAuthority["route"] | null; resolve(conversationId: string, selections: readonly Selection[], address: string): { bot: Ref; selection: Selection; route: ConversationAuthority["route"]; excluded: readonly string[] } };
 }): ConversationPolicy<OwnerActor, ConversationPolicyWork> {
   const config = structuredClone({ ownerId: input.ownerId, bot: input.bot, selection: input.selection, route: input.route, limits: input.limits, modelCallUpperBound: input.modelCallUpperBound });
   const invoke = <T>(call: () => T): T => { try { return call(); } catch (error) { throw mapped(error); } };
@@ -46,7 +46,7 @@ export function createConversationPolicy(host: S15PolicyService, input: {
   // DELEG16-01: a delegated child runs inside the slice its parent was charged for, never above the configured limits.
   const limitsFor = (slice?: { modelCalls: number; toolCalls: number }) => ({ ...config.limits, ...(slice ? { modelCalls: Math.min(config.limits.modelCalls, slice.modelCalls), toolCalls: Math.min(config.limits.toolCalls, slice.toolCalls) } : {}) });
   const snapshot = (work: WorkAuthority, interpretation = false, slice?: { modelCalls: number; toolCalls: number }, route: ConversationAuthority["route"] = config.route): ConversationAuthority => ({ id: work.id, purposeId: work.request.purpose.id, policyRevision: work.policyRevision, resources: work.request.resources.map(resource => resource.id), route: { ...route }, limits: { ...limitsFor(slice), ...(interpretation ? { modelCalls: 1, toolCalls: 0, activeMs: Math.min(config.limits.activeMs, 30000) } : {}) } });
-  const resolve = (conversationId: string, policy: { selections: Selection[] }) => input.bots ? invoke(() => input.bots!.resolve(conversationId, policy.selections)) : { bot: config.bot, selection: config.selection, route: config.route, excluded: [] as readonly string[] };
+  const resolve = (request: { conversationId: string; text: string }, policy: { selections: Selection[] }) => input.bots ? invoke(() => input.bots!.resolve(request.conversationId, policy.selections, request.text)) : { bot: config.bot, selection: config.selection, route: config.route, excluded: [] as readonly string[] };
   return {
     // Reading the owner's own conversations needs an authenticated owner, not a standing policy: a fresh install
     // with no policy yet must still render its pages (POLICY15-02). Admission keeps requiring the policy.
@@ -54,14 +54,14 @@ export function createConversationPolicy(host: S15PolicyService, input: {
     prepareInterpretation(actor, request) {
       try {
         // The standing expiry is stable across an interrupted local ingress commit; local phase deadlines stay finite.
-        const policy = current(actor), bot = resolve(request.conversationId, policy);
+        const policy = current(actor), bot = resolve(request, policy);
         const prepared = invoke(() => host.owner.prepareInterpretation(actor, { requestId: `ci_${digest(request.requestId)}`, selection: bot.selection, bot: bot.bot, expiresAt: Math.min(policy.expiresAt, policy.budget?.expiresAt ?? policy.expiresAt) }));
         return { state: "admitted", authority: snapshot(prepared.authority, true, undefined, bot.route), purposes: prepared.purposes.map(purpose => purpose.id), resources: policy.resources.map(resource => resource.id).filter(id => !bot.excluded.includes(id)) };
       } catch (error) { return { state: "held", code: mapped(error).code }; }
     },
     admit(actor, request, intent, reads) {
       try {
-        const policy = current(actor), scope = intent.scope, bot = resolve(request.conversationId, policy);
+        const policy = current(actor), scope = intent.scope, bot = resolve(request, policy);
         if (!scope) throw new AppError("outside_scope");
         if (scope.resourceIds.some(id => bot.excluded.includes(id))) throw new AppError("outside_scope");
         const purpose = policy.purposes.find(purpose => purpose.id === scope.purposeId);

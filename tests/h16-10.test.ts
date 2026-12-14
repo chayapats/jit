@@ -1,0 +1,102 @@
+import { Database } from "bun:sqlite";
+import { afterEach, expect, test } from "bun:test";
+import { chatFixture } from "./fixtures/h16-chat";
+
+const clean: (() => Promise<void>)[] = [];
+afterEach(async () => { for (const close of clean.splice(0)) await close(); });
+const target = { contract: "s16-target/v1", kind: "harness" };
+async function setup(assignments: unknown[], turns = 5) {
+  const fixture = await chatFixture(undefined, { tune(options) {
+    const host = options.codexChat!;
+    const parent = { turns: 1, activeMs: 30000, inputBytes: 65536, outputBytes: 32768, tools: 10 };
+    return { ...options, bots: {}, conversation: { ...options.conversation, limits: { ...options.conversation.limits, modelCalls: 12 } },
+      codexChat: { ...host, delegation: { parent, child: { ...parent, tools: 0, inputBytes: 8192, outputBytes: 8192 } },
+        current(work, binding) {
+          const adopted = host.current(work, binding);
+          return adopted && { ...adopted, limits: { ...adopted.limits, turns }, parentReserve: parent };
+        } } };
+  } });
+  const { f, config, script } = fixture;
+  clean.push(() => f.close());
+  config.intent = "inspect";
+  script.resources = ["account"];
+  script.calls = [
+    { tool: "protected_browser", arguments: { kind: "navigate", generation: 2, url: f.recordService.origin + "/records/document" } },
+    { tool: "protected_browser", arguments: { kind: "read", generation: 3 } },
+    { tool: "delegate", arguments: { assignments } },
+  ];
+  config.reply = JSON.stringify({ findings: [{ source: 1, quote: "Before" }], assessment: "Check the date." });
+  return fixture;
+}
+
+test("the typed target is distinct from a peer ID and returns evidence without nested tools", async () => {
+  const { f, offers, prompts, replies, config } = await setup([{ to: "harness", task: "Peer" }, { to: target, task: "Review this date" }]);
+  const row = await f.chat("Read the plan", "plan");
+  expect(row).toMatchObject({ state: "completed", code: null });
+  expect(replies[2]!.contentItems[0]!.text).toContain("bot_unavailable");
+  expect(replies[2]!.contentItems[0]!.text).toContain("Check the date.");
+  expect(offers[2]).toEqual([]);
+  expect(prompts[2]).toMatchObject({ history: [], owner: "Review this date", data: { memory: null } });
+  expect(f.vmCalls).toEqual([]);
+  await f.reopen();
+  await f.service.conversation.drain();
+  expect(config.launches).toBe(3);
+  expect(f.service.conversation.view(f.owner, "plan").result).toBe(row.result);
+  expect(charges(f.directory)).toEqual([{ publication: "published", state: "settled" }]);
+});
+
+function charges(directory: string) {
+  const db = new Database(directory + "/harness-budget.sqlite", { readonly: true });
+  try {
+    return db.query(`SELECT json_extract(a.value,'$.publication') AS publication, json_extract(a.value,'$.state') AS state
+      FROM records r, json_each(r.json,'$.attempts') a WHERE json_extract(a.value,'$.child') IS NOT NULL`).all();
+  } finally { db.close(); }
+}
+
+test("one available child turn cannot be spent twice and a denied sibling preserves the first result", async () => {
+  const { f, replies, config } = await setup([{ to: target, task: "First" }, { to: "temporary", task: "Second" }], 3);
+  expect(await f.chat("Read the plan")).toMatchObject({ state: "completed" });
+  const result = JSON.parse(replies[2]!.contentItems[0]!.text!);
+  expect(result.assignments).toMatchObject([{ state: "completed", result: config.reply }, { code: "harness_budget_exhausted", result: null }]);
+  expect(charges(f.directory)).toHaveLength(1);
+  expect(config.launches).toBe(3);
+});
+
+test("provider options cannot enter a typed assignment", async () => {
+  const { f, config } = await setup([{ to: { ...target, args: ["--model", "other"] }, task: "Bad pin" }]);
+  expect(await f.chat("Read the plan")).toMatchObject({ state: "held", result: null });
+  expect(config.launches).toBe(2);
+  expect(charges(f.directory)).toEqual([]);
+});
+
+test("stop during child execution fences late results and restart cannot retry the charge", async () => {
+  const { f, config, script, hold } = await setup([{ to: target, task: "Pause" }]);
+  const entered = Promise.withResolvers<void>();
+  let gate: ReturnType<typeof hold>;
+  script.after = async count => {
+    if (count === 2) { gate = hold(); void gate.entered.promise.then(entered.resolve); }
+  };
+  const pending = f.chat("Read the plan", "paused");
+  await entered.promise;
+  f.service.conversation.stop(f.owner, "paused");
+  gate!.release.resolve();
+  expect(await pending).toMatchObject({ state: "stopped", result: null });
+  await f.reopen();
+  await f.service.conversation.drain();
+  expect(config.launches).toBe(3);
+  expect(charges(f.directory)).toMatchObject([{ publication: "none" }]);
+});
+
+test("withdrawal while the child is running fences both publications", async () => {
+  const { f, script, hold } = await setup([{ to: target, task: "Check" }]);
+  script.after = async count => {
+    if (count !== 2) return;
+    const gate = hold();
+    void gate.entered.promise.then(() => {
+      f.dataSources.find(source => source.resource.id === "account")!.active = false;
+      gate.release.resolve();
+    });
+  };
+  expect(await f.chat("Read the plan")).toMatchObject({ result: null });
+  expect(charges(f.directory)).toMatchObject([{ publication: "none" }]);
+});

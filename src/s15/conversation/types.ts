@@ -72,7 +72,7 @@ export interface ConversationRoutinePin { contract: "s16-routine-run/v1"; routin
 export interface ConversationDelegationPin {
   contract: "s16-delegation-run/v1";
   parentRequestId: string; parentConversationId: string; ordinal: number;
-  kind: "peer" | "temporary"; botId: string; fromBotId: string;
+  kind: "peer" | "temporary" | "harness"; botId: string; fromBotId: string;
   purposeId: string; resourceIds: string[]; access: ConversationScope["access"];
   limits: { modelCalls: number; toolCalls: number };
   /** Temporary worker only: the parent work's route, kept even if the Bot's route changes meanwhile. */
@@ -244,7 +244,7 @@ export interface ConversationHarness<WorkContext> {
     memory?: string | undefined;
     guard(payload: string): void;
     previousPin?: string | undefined;
-    tools?: { definitions: readonly ToolDefinition[]; research: ResearchTools };
+    tools?: { definitions: readonly ToolDefinition[]; research?: ResearchTools };
   }): Promise<{ text: string; pin: string; publish(write: () => undefined): Promise<void> }>;
 }
 
@@ -292,6 +292,7 @@ export interface ConversationOptions<OwnerActor, WorkContext> {
    * no running ordinary request (a waiting parent included) may hold; with none free a new assignment is refused. */
   delegationSessions?: () => number;
   /** BOT16-01 ingress fence: throws when the conversation's Bot is archived or unavailable. Called for every new request. */
+  groupTools?: ConversationToolPort<WorkContext>;
   groups?: import("../../s16/bots/groups").GroupDirectory<OwnerActor>;
   useMemory?: (conversationId: string) => boolean;
   admitConversation?: (conversationId: string) => void;

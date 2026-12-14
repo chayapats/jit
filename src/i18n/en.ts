@@ -6481,6 +6481,7 @@ export const en: Record<MessageKey, string> = {
   "s16.bots.editTitle": "Review changes to {name}",
   "s16.bots.stopImpact": "This restriction stops {count} unfinished requests. Saved history stays in place.",
   "s16.bots.nextWork": "Changes apply to new requests. Current requests keep their settings.",
+  "s16.groups.address": "Start a new message with @ followed by one member’s ID.",
   "s16.groups.title": "Groups",
   "s16.groups.new": "New group",
   "s16.groups.lead": "Lead",
