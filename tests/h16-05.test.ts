@@ -1,3 +1,5 @@
+import { codexDecisionChannel } from "../src/s16/harness/decision-channel";
+import { childLines } from "../src/s16/harness/stdio";
 import { afterEach, expect, test } from "bun:test";
 import { join } from "node:path";
 import { spawn } from "node:child_process";
@@ -222,3 +224,50 @@ test("observed scope drift burns the card even if the old values later reappear"
   expect(() => p.f.approve(reference)).toThrow();
   expect(p.sent).toEqual([]);
 });
+
+test("drift after approval declines the live request once without consuming initially blocked cards", () => {
+  const p = setup();
+  const approved = p.offer(p.request("command", "ok"));
+  const blocked = p.offer(p.request("permissions", "wide"));
+  p.f.approve(approved.reference);
+  p.scope.leaseId = "other";
+  approved.check();
+  approved.check();
+  blocked.check();
+  expect(p.sent).toEqual(["ok/decline"]);
+  expect(p.f.service.owner.actionSlip(p.f.owner, approved.reference).state).toBe("unsupported");
+  expect(p.f.service.owner.actionSlip(p.f.owner, blocked.reference)).toMatchObject({ state: "pending", canApprove: false });
+  p.f.approve(blocked.reference, "deny");
+  blocked.check();
+  expect(p.sent).toEqual(["ok/decline", "wide/decline"]);
+});
+
+for (const mode of ["ack", "lost"]) {
+  test("qualified stdio replies accept once and waits for native resolution: " + mode, async () => {
+    const p = setup();
+    const child = spawn(process.execPath, [join(import.meta.dir, "fixtures/h16-decisions.ts"), mode], { stdio: "pipe", env: {} });
+    const requested = Promise.withResolvers<HarnessRequest>(), sent = Promise.withResolvers<void>();
+    let live = true, finished = false;
+    const decisions = codexDecisionChannel({ instanceId: "provider", attemptId: "attempt" }, frame => pipe.write(frame));
+    const pipe = childLines(child, raw => {
+      const frame = raw as { id: string; method: string; params: Record<string, string> };
+      if (frame.method === "thread/started") decisions.select(frame.params.environments, frame.params.roots);
+      else if (frame.method === "item/commandExecution/requestApproval") {
+        const request = Object.freeze({ kind: "command" as const, callbackId: null, itemId: "item" });
+        decisions.bind(request, frame.id, frame.params, "thread", "turn", () => live, () => { live = false; });
+        requested.resolve(request);
+      } else if (frame.method === "fixture/writeObserved") sent.resolve();
+      else if (frame.method === "serverRequest/resolved") decisions.resolved(frame.params.requestId!);
+    }, () => decisions.close(new Error("lost")));
+    try {
+      const { reference } = p.offer(await requested.promise);
+      p.f.approve(reference);
+      const receipt = p.f.service.work.dispatch(p.actor, reference).finally(() => { finished = true; });
+      await sent.promise;
+      expect(finished).toBe(false);
+      await expect(p.f.service.work.dispatch(p.actor, reference)).rejects.toThrow("already_claimed");
+      pipe.write({ method: "fixture/finish" });
+      expect((await receipt).outcome).toBe(mode === "ack" ? "succeeded" : "unknown");
+    } finally { await pipe.close(); }
+  });
+}

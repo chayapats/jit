@@ -257,7 +257,9 @@ export function openPolicyService(options: T.PolicyOptions): T.S15PolicyService 
       if (a.github && a.github.production !== 'none' && a.github.production !== 'protected_gate' && !approved) return { state: 'hold', code: 'production_approval_required' };
       const review = adapters.get(a.adapter)?.ownerReview;
       if (review) {
-        if (review(clone(a)) !== 'required') return { state: 'hold', code: 'owner_direction_required' };
+        const state = review(clone(a));
+        if (state === 'lost') return { state: 'unsupported', code: 'adapter_unproven' };
+        if (state !== 'required') return { state: 'hold', code: 'owner_direction_required' };
         if (!approved) return { state: 'hold', code: 'approval_required' };
       }
       return { state: 'allow', rules: [...selected].sort(), approval: approved?.id ?? null };

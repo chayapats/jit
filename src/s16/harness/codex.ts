@@ -1,5 +1,4 @@
-import { isDeepStrictEqual } from "node:util";
-import { registerCodexCallback } from "./approval";
+import { codexDecisionChannel } from "./decision-channel";
 import type { ChildProcessWithoutNullStreams } from "node:child_process";
 import type { RequestId } from "../../../third_party/codex/types/RequestId";
 import type { ApprovalsReviewer } from "../../../third_party/codex/types/v2/ApprovalsReviewer";
@@ -54,8 +53,7 @@ export async function openCodexSession(input: CodexAttempt): Promise<HarnessSess
   let pending: PromiseWithResolvers<void> | undefined;
   const callbacks = new Map<HarnessRequest, RequestId>();
   const seen = new Set<RequestId>();
-  const resolutions = new Map<RequestId, PromiseWithResolvers<void>>();
-  let guest = false;
+  const decisions = codexDecisionChannel({ instanceId, attemptId }, send);
   let stream!: ReadableStreamDefaultController<HarnessEvent>;
   const events = new ReadableStream<HarnessEvent>({
     start(controller) { stream = controller; },
@@ -72,8 +70,7 @@ export async function openCodexSession(input: CodexAttempt): Promise<HarnessSess
       signal.removeEventListener("abort", fail);
       callbacks.clear();
       const error = new Error(dispatched ? "harness_outcome_unknown" : "harness_unavailable");
-      for (const response of resolutions.values()) response.reject(error);
-      resolutions.clear();
+      decisions.close(error);
       pending?.reject(error);
       pending = undefined;
       if (complete) stream.close();
@@ -115,9 +112,7 @@ export async function openCodexSession(input: CodexAttempt): Promise<HarnessSess
         break;
       case 3: {
         const thread = object(value.thread), sandbox = object(value.sandbox);
-        guest = isDeepStrictEqual(thread.environments,
-          [{ environmentId: "guest", cwd: "/workspace", runtimeWorkspaceRoots: ["/workspace"] }]) &&
-          isDeepStrictEqual(value.runtimeWorkspaceRoots, ["/workspace"]);
+        decisions.select(thread.environments, value.runtimeWorkspaceRoots);
         if (thread.ephemeral !== true || value.model !== model || value.modelProvider !== "openai" ||
             value.cwd !== cwd || value.approvalPolicy !== policy.approvalPolicy ||
             value.approvalsReviewer !== policy.approvalsReviewer || sandbox.type !== "readOnly" ||
@@ -158,17 +153,7 @@ export async function openCodexSession(input: CodexAttempt): Promise<HarnessSess
       });
       callbacks.set(request, requestId);
       const live = () => !closed && !interrupted && callbacks.get(request) === requestId;
-      registerCodexCallback(request, {
-        instanceId, attemptId, threadId, turnId, rpcId: requestId, params, guest, live,
-        async reply(decision) {
-          if (!live() || (decision === "accept" && (!guest || kind === "permissions"))) throw new Error("decision_refused");
-          callbacks.delete(request);
-          const response = Promise.withResolvers<void>();
-          resolutions.set(requestId, response);
-          send({ id: requestId, result: kind === "permissions" ? { permissions: {}, scope: "turn" } : { decision } });
-          return response.promise;
-        },
-      });
+      decisions.bind(request, requestId, params, threadId, turnId, live, () => callbacks.delete(request));
       emit({ type: "request", request });
       return;
     }
@@ -182,8 +167,7 @@ export async function openCodexSession(input: CodexAttempt): Promise<HarnessSess
       case "serverRequest/resolved": {
         const resolved = rpcId(params.requestId);
         if (!seen.has(resolved)) return fail();
-        resolutions.get(resolved)?.resolve();
-        resolutions.delete(resolved);
+        decisions.resolved(resolved);
         for (const [request, n] of callbacks) if (n === resolved) callbacks.delete(request);
         return;
       }

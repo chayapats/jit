@@ -85,7 +85,7 @@ export interface ActionAdapter {
   id: string; version: number;
   prepare(proposal: unknown, context: { work: WorkAuthority; now: number }): ActionDraft;
   /** A live provider request can only narrow standing policy. Re-evaluated before approval, claim and commit. */
-  ownerReview?(action: PreparedAction): "required" | "blocked";
+  ownerReview?(action: PreparedAction): "required" | "blocked" | "lost";
   perform(action: PreparedAction, context: DispatchContext): Promise<AdapterResult>;
   /** Read-only: fulfillment certifies that this read's transport ended; the returned result describes the original effect, whose outcome/transport may remain unknown. A rejection supplies no read-transport settlement proof. The service charges one call/read in its single durable recovery lane, separate from ordinary concurrency. */
   reconcile?(action: PreparedAction, context: ReconcileContext): Promise<AdapterResult>;

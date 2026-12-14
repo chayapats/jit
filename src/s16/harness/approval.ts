@@ -82,6 +82,7 @@ interface Held {
   recipient: Ref;
   expiry: number;
   blocked: boolean;
+  declineOnly: boolean;
   remove(): void;
 }
 
@@ -111,7 +112,9 @@ export function createHarnessApprovalBridge() {
     },
     ownerReview(action) {
       // The first evaluation runs synchronously before prepare() returns an action ID.
-      return match(action) ? "required" : "blocked";
+      const item = held.get(action.id);
+      if (item?.declineOnly && item.cb.live()) return "blocked";
+      return match(action) ? "required" : "lost";
     },
     async perform(action, context) {
       const live = match(action);
@@ -168,7 +171,7 @@ export function createHarnessApprovalBridge() {
       if (cb.live()) void cb.reply("decline").catch(() => {});
     };
     const live: Held = {
-      workId: authority.id, key, cb, snapshot: () => project(input.current()), payload, blocked: !payload.effect,
+      workId: authority.id, key, cb, snapshot: () => project(input.current()), payload, blocked: !payload.effect, declineOnly: !payload.effect,
       resource: scope.workspace, recipient: scope.recipient, expiry: scope.expiresAt, remove,
     };
     try {
