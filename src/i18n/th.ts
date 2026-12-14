@@ -6153,6 +6153,7 @@ export const th = {
   "s16.routine.limitsLine": "ไม่เกิน {runs} รอบ · สิ้นสุด {date}",
   "s16.routine.approvals": "ทุกรอบตรวจกับกฎถาวรปัจจุบันของคุณ สิ่งที่ต้องอนุมัติจะรอคุณ งานประจำอนุมัติเองไม่ได้",
   "s16.routine.nextRuns": "รอบถัดไป",
+  "s16.routine.start": "เริ่มรอบนี้",
   "s16.routine.runNow": "ทำตอนนี้",
   "s16.routine.pause": "หยุดชั่วคราว",
   "s16.routine.resume": "ทำต่อ",

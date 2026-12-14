@@ -56,10 +56,12 @@ export function routineNotices(db: Database, now: () => number, options: { horiz
     if (cursor === null) return { cursor: now(), notices: [] };
     const since = Math.max(cursor, now() - horizon);
     const rows = db.query<{ occurrence: string; routine: string }, [number]>(`SELECT o.json AS occurrence, r.json AS routine FROM occurrences_v1 o JOIN routines_v1 r ON r.id=o.routine_id
-      WHERE json_extract(o.json,'$.notified')=1 AND json_extract(o.json,'$.settledAt')>=? ORDER BY o.rowid DESC LIMIT 256`).all(since);
+      WHERE (json_extract(o.json,'$.notified')=1 AND json_extract(o.json,'$.settledAt')>=?1)
+        OR (o.state='pending' AND json_extract(o.json,'$.code')='owner_start_required' AND json_extract(o.json,'$.committedAt')>=?1)
+      ORDER BY o.rowid DESC LIMIT 256`).all(since);
     const notices = rows.map(({ occurrence: o, routine: r }): NoticeInput => {
       const occurrence = JSON.parse(o) as RoutineOccurrence, routine = JSON.parse(r) as Routine;
-      return { source: `routine:${occurrence.id}`, owner: { ...routine.owner }, kind: waiting.has(occurrence.state) ? "needs_you" : "routine",
+      return { source: occurrence.state === "pending" ? `start:${occurrence.id}` : `routine:${occurrence.id}`, owner: { ...routine.owner }, kind: occurrence.state === "pending" || waiting.has(occurrence.state) ? "needs_you" : "routine",
         path: occurrence.requestId ? conversationPath(routine.draft.conversationId) : `/s16/routines/${routine.id}` };
     });
     return { cursor, notices };

@@ -54,6 +54,8 @@ export interface RoutineOccurrence {
   coalesced: number; triggers: RoutineTrigger[]; input: FileReference | null;
   state: "pending" | "dispatching" | "submitted" | "running" | "waiting_review" | "unknown" | "needs_you" | "succeeded" | "quiet" | "failed" | "denied" | "stopped" | "refused" | "dropped";
   code: string | null; requestId: string | null; committedAt: number; dispatchedAt: number | null; settledAt: number | null;
+  /** The owner command and exact routine revision that claimed this occurrence for subscription use. */
+  start?: { commandId: string; revision: number };
   acknowledged: boolean; notified: boolean;
 }
 /** Diagnostic counters for one source. Refusals before a valid signature write nothing and are not counted. */
@@ -80,6 +82,7 @@ export interface RoutineReceipt { contract: "s16-routine-receipt/v1"; routine: R
 
 /** Protected composition ports. None of them is reachable by a model, tool, guest or channel message. */
 export interface RoutineServiceOptions<Actor> {
+  requireOwnerStart?: boolean;
   path: string; installationId: string; create: boolean;
   /** 0600 installation key file that derives per-source signing secrets; it never enters the journal. */
   keyPath: string; origin: string; now?: () => number;

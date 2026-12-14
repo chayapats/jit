@@ -56,6 +56,7 @@ function prompt(input: Input, capabilities: unknown) {
 export function openCodexChat(options: {
   path: string; create: boolean; installationId: string; now(): number;
   policy: Pick<WorkPort, "guard">; host: CodexChatHost; account: CodexAccount | undefined;
+  guardRoutine?(pin: NonNullable<Input["request"]["routine"]>, requestId: string): void;
   capabilities?(resources: readonly string[]): unknown;
   disclose(work: ConversationPolicyWork, route: ApprovedModelRoute, text: string): void;
 }) {
@@ -92,7 +93,13 @@ export function openCodexChat(options: {
     const { work, request, signal } = input;
     const authority = request.phase === "interpretation" ? request.interpretation!.authority : request.authority!;
     const tools = input.tools;
-    if (request.routine || request.delegation || request.computerContinuation ||
+    function routineGuard() {
+      if (!request.routine) return;
+      if (!options.guardRoutine) throw new AppError("owner_start_required");
+      options.guardRoutine(request.routine, request.receipt.rootRequestId);
+    }
+    routineGuard();
+    if (request.delegation || request.computerContinuation ||
         !!tools !== (request.phase === "work" && !!request.research) ||
         request.phase === "work" && request.intent.kind !== "answer" && !tools) throw new AppError("tool_unavailable");
     if (tools && !input.previousPin) throw new AppError("selection_pinned");
@@ -112,6 +119,7 @@ export function openCodexChat(options: {
     if (tools && request.fileInputs?.some(file => file.contract === "s16-file-receipt/v2" && file.representation.mime !== "text/plain") &&
         !host.images?.(instanceId, route)) throw new AppError("images_unsupported");
     function guard() {
+      routineGuard();
       input.guard(text);
       if (signal.aborted || resolve(work.authority).pin !== pin) throw new AppError("harness_fenced");
       if (request.phase === "work") options.disclose(work, route, text);

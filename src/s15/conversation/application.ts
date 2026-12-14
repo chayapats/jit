@@ -790,7 +790,6 @@ export class ConversationApplication<OwnerActor, WorkContext> {
       let previousPin: string | undefined;
       if (harness) {
         const queued = this.store.request(id);
-        if (queued.routine) throw new AppError("owner_start_required");
         if (queued.delegation || queued.computerContinuation || queued.fileInputs && !this.options.research) throw new AppError("tool_unavailable");
       }
       // DELEG16-01: a delegated child has no interpretation call; its pin already fixes the narrowed scope.

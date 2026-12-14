@@ -6149,6 +6149,7 @@ export const en: Record<MessageKey, string> = {
   "s16.routine.limitsLine": "At most {runs} runs · ends {date}",
   "s16.routine.approvals": "Each run is checked against your current standing rules. Anything that needs your approval waits for you; a run never approves itself.",
   "s16.routine.nextRuns": "Next runs",
+  "s16.routine.start": "Start this run",
   "s16.routine.runNow": "Run now",
   "s16.routine.pause": "Pause",
   "s16.routine.resume": "Resume",

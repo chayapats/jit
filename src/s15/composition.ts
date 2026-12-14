@@ -591,6 +591,10 @@ export async function composeS15(options: S15CompositionOptions) {
     };
     const harness = options.codexChat ? openCodexChat({
       path: join(root, 'harness-budget.sqlite'), create: options.create, installationId: options.installationId,
+      guardRoutine(pin, requestId) {
+        if (!routines) throw new AppError("owner_start_required");
+        routines.guardStart(pin, requestId);
+      },
       host: options.codexChat, account: options.codexAccount, now: clockNow, policy: policy.work,
       capabilities(resources) {
         const allowed = (id: string | undefined) => id && resources.includes(id) ? id : undefined;
@@ -704,7 +708,7 @@ export async function composeS15(options: S15CompositionOptions) {
       principal: principalOf, owner: snapshot => channelOwner(snapshot, () => true), now: clockNow });
     // S16 routines: occurrences post through CHAT's protected routine ingress and re-establish only this owner's
     // authority; a changed owner generation refuses instead of running under a new owner.
-    const routines = options.routines ? new RoutineService<OwnerActor>({ path: join(root, 'routines.sqlite'), installationId: options.installationId, create: options.create || created.includes('routines.sqlite'), keyPath: join(root, 'routine-hooks.key'), origin: options.origin, now: clockNow,
+    const routines = options.routines ? new RoutineService<OwnerActor>({ requireOwnerStart: !!harness, path: join(root, 'routines.sqlite'), installationId: options.installationId, create: options.create || created.includes('routines.sqlite'), keyPath: join(root, 'routine-hooks.key'), origin: options.origin, now: clockNow,
       principal: principalOf, owner: snapshot => channelOwner(snapshot, () => true),
       catalog: owner => {
         const current = policy.owner.current(owner); if (!current) return null;
