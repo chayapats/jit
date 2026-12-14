@@ -1,3 +1,4 @@
+import { types } from "node:util";
 import { DurableJournal } from "../../s15/durable-journal";
 import type { WorkActor, WorkAuthority, WorkPort } from "../../s15/policy";
 import { digest, exact, fail, hash, id, nat } from "../../s15/policy/validation";
@@ -292,8 +293,10 @@ export function openHarnessBudget(options: Options) {
       });
       if (complete) active.get(attemptId)?.release();
     },
-    /** Claim once before calling the protected synchronous publisher. A lost acknowledgement is never retried. */
-    async publish(actor: WorkActor, attemptId: string, guard: () => void, publish: () => void | Promise<void>) {
+    /** Finish async preparation before entry. Only a protected synchronous commit is allowed after the claim.
+     * A lost acknowledgement remains claimed until verified readback. */
+    async publish(actor: WorkActor, attemptId: string, guard: () => void, commit: () => undefined) {
+      if (types.isAsyncFunction(commit)) fail("synchronous_publisher_required");
       const workId = journal.tx(() => {
         guard();
         const { root } = guarded(actor), attempt = find(root, attemptId);
@@ -305,7 +308,11 @@ export function openHarnessBudget(options: Options) {
       });
       publishing.add(attemptId);
       try {
-        await publish();
+        // No yield between the final authority check, the guarded write and its receipt.
+        guard();
+        const { root } = guarded(actor);
+        if (root.id !== workId || find(root, attemptId).publication !== "claimed") fail("publication_withheld");
+        if (commit() !== undefined) fail("synchronous_publisher_required");
         journal.tx(() => {
           const root = journal.get<Root>(workId);
           find(root, attemptId).publication = "published";

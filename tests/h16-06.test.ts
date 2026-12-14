@@ -190,7 +190,7 @@ test("a lost send or publication acknowledgement stays charged and cannot be rep
   await second.start(p.port("two"), "hi");
   second.terminal("completed");
   p.ledger.settle(p.workId, "two", { ...full, providerTokens: 9 }, "live");
-  await expect(p.ledger.publish(p.actor, "two", () => {}, async () => { throw new Error("lost"); })).rejects.toThrow();
+  await expect(p.ledger.publish(p.actor, "two", () => {}, () => { throw new Error("lost"); })).rejects.toThrow();
   p.restart();
   await expect(p.publish("two")).rejects.toThrow("publication_withheld");
   expect(p.turn("two").publication).toBe("claimed");
@@ -229,4 +229,26 @@ test("stopping a settled work root survives restart and leaves the original call
   await expect(p.publish("first")).rejects.toThrow("harness_fenced");
   expect(() => p.ledger.admit(p.actor)).toThrow("harness_fenced");
   expect(p.f.service.control.reservations(p.workId)).toHaveLength(0);
+});
+
+test("a delayed publisher cannot start a write after stop or account withdrawal", async () => {
+  for (const change of ["stop", "withdraw"]) {
+    const p = setup();
+    p.ledger.admit(p.actor);
+    const run = p.reserve("first");
+    await run.start(p.port("first"), "text");
+    run.terminal("completed");
+    p.ledger.settle(p.workId, "first", full, "live");
+    const gate = Promise.withResolvers<void>();
+    const delayed = async () => { await gate.promise; p.events.push("late"); };
+    // @ts-expect-error Also reject an untyped asynchronous caller before it can enqueue a write.
+    const pending = p.ledger.publish(p.actor, "first", () => {}, delayed);
+    if (change === "stop") p.ledger.stop(p.workId);
+    else p.withdraw();
+    gate.resolve();
+    await expect(pending).rejects.toThrow("synchronous_publisher_required");
+    expect(p.events).toEqual(["start"]);
+    expect(p.turn("first").publication).toBe("none");
+    await expect(p.publish("first")).rejects.toThrow();
+  }
 });
