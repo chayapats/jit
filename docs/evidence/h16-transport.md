@@ -1,0 +1,25 @@
+# H16-01 · Choose direct Codex stdio for the next qualification step
+
+2026-12-14 · [#480](https://github.com/chayapats/jit/issues/480) · [approved ADR 0134](https://github.com/chayapats/jit/blob/4d9d00275d8beef4301e394cce62f71fd7da2d41/docs/adr/0134-s16-first-party-harness.md)
+
+**Decision.** Implement the narrow direct client. The pinned thread CLI requires an owner-level client capability even for a supervised thread. Its wait result also loses the callback identity needed by Jit. Reject the proposed CLI sidecar before granting it any access. This finding concerns that interface only. It makes no claim about the safety of the upstream application or other APIs.
+
+## Evidence
+
+| Question | Direct app-server | Thread CLI sidecar |
+| --- | --- | --- |
+| How does it start? | Bun starts one isolated official binary over stdio. A real handshake with an empty home succeeded. | The [CLI session](https://github.com/pingdotgg/t3code/blob/7353c37b3e81a04acd9159c8816b57d0d3eefc21/apps/server/src/cli/thread.ts#L258-L297) requires a running server and mints a full-access MCP client. The project's thread mode is separate from this ceiling. |
+| What can finish a task? | A correlated terminal turn and verified work evidence. A start acknowledgement is insufficient. | [Wait output](https://github.com/pingdotgg/t3code/blob/7353c37b3e81a04acd9159c8816b57d0d3eefc21/apps/server/src/cli/thread.ts#L798-L841) distinguishes a completed run, failure and waiting. Exit 2 provides no exact permission payload or callback ID. A later run may supply a result. |
+| Can two permissions on one item be distinguished? | The [command request](https://github.com/openai/codex/blob/50c90d2e9294930c2a5ee77eb106498f1e2a096e/codex-rs/app-server-protocol/schema/typescript/v2/CommandExecutionRequestApprovalParams.ts) carries thread, turn, item and optional callback identity in addition to the RPC ID. The fixture routes a decline to the second callback while the first remains outstanding and denies a broad grant. | No distinction in the waiting envelope. [Sending](https://github.com/pingdotgg/t3code/blob/7353c37b3e81a04acd9159c8816b57d0d3eefc21/apps/server/src/cli/thread.ts#L1120-L1208) may answer a pending question. Neither a text reply nor a thread summary proves an owner decision. |
+| Stop and recovery | Native turn interruption and thread resume exist. The production client still has to fence the exact generation, prove settlement and reconcile any uncertain reply. | The [thread commands](https://github.com/pingdotgg/t3code/blob/7353c37b3e81a04acd9159c8816b57d0d3eefc21/apps/server/src/cli/thread.ts#L1335-L1346) alone do not establish exact interrupt or reattachment to a pending decision. A CLI process exit cannot prove underlying work stopped. |
+| Maintenance | Maintain a small versioned adapter, protocol generation and fixtures. One native session owner in addition to Jit's work records. | Shared upstream adapters may reduce protocol maintenance, but add server upgrades, authentication, a second orchestration journal and cross-system recovery. No measured upgrade or performance comparison. |
+
+**Real binary, no model call.** On Linux x86_64 with Bun 1.4.2, run `bun ops/evidence/h16-transport.ts "$(command -v codex)"`. This opt-in probe requires bubblewrap and the exact static executable below. It fails if unavailable. A fresh mount and network namespace expose no host workspace, home, credential or session. The unnamed ephemeral workspace and synthetic home are discarded on exit. The script records only a bounded verdict.
+
+- Codex CLI 0.177.4, executable SHA-256 `3a06dba71debee8e224a2456767df20081b94478eae5341af05a8ba5f132885f`.
+- The initialize response matched the pinned version and synthetic home. After initialized, account/read with refresh disabled returned no account and required authentication. Thread listing was empty. Exit 0. No sign-in, inference or tool use occurred.
+- This is offline protocol evidence. It cannot establish subscription eligibility, nested sandbox behavior, guest execution or the absence of side effects on a live account.
+
+**Synthetic comparison.** Run `bun test --timeout 30000 tests/h16-01.test.ts`. Original examples model [start and send with --wait --json](https://github.com/pingdotgg/t3code/blob/7353c37b3e81a04acd9159c8816b57d0d3eefc21/docs/user/outside-agents.md), mismatched runs, invalid output, two command callbacks, a permission request, a question and connection loss. These tests exercise observable wire distinctions and a denial-only simulation. No sidecar was launched and no upstream implementation was copied. The source-level privilege conflict precludes a real owner-level CLI experiment.
+
+**Remaining gates.** Require a bounded stdio client under #481, actual guest-only and tool-free isolation under #482, protected subscription setup under #483, exact decision and crash tests under #484 and enforced limits under #485. Repeat the comparison if the upstream CLI adds a restricted client with structured approvals and cancellation. No live route, account access or rollout is authorized by this result.
