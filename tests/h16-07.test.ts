@@ -131,3 +131,15 @@ test("a changed account during a turn or an unexpected tool request never publis
   expect(await f.chat("Hello")).toMatchObject({ state: "held", result: null, code: "harness_permission_blocked" });
   expect(config.exited).toBe(2);
 });
+
+test("pre-launch failures consume their own allowance and leave no concurrency held across restart", async () => {
+  const { f, config } = await setup();
+  config.launchFailure = true;
+  expect((await f.chat("Hello", "launch_one")).code).toBe("harness_unavailable");
+  expect((await f.chat("Hi", "launch_two")).code).toBe("harness_unavailable");
+  expect(config.exited).toBe(0);
+  await f.reopen();
+  config.launchFailure = false;
+  expect((await f.chat("Hello again", "after_launch")).result).toBe(config.reply);
+  expect(config.exited).toBe(1);
+});

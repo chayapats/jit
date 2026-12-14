@@ -98,11 +98,12 @@ export function openCodexChat(options: {
       outputBytes: Math.min(remaining.outputBytes, authority.limits.outputBytes) };
     const turn = budget.reserve(work.actor, { attemptId, child: null, limit, signal, guard });
     let session: HarnessSession | undefined;
-    let closed = false, exited = false;
+    let closed = false, exited = true;
     try {
       guard();
       const child = host.launch({ args: ["app-server", "--listen", "stdio://", "-c", 'forced_login_method="chatgpt"'],
         env: { HOME: "/empty", CODEX_HOME: connection.home }, cwd: "/empty", isolation: "provider-only" });
+      exited = false;
       child.once("close", () => { exited = true; });
       session = await openCodexSession({ instanceId, attemptId, child, cwd: "/empty", model: route.modelId,
         userId: connection.userId, connection: { ...connection, effort: route.selection.effort },
@@ -137,7 +138,7 @@ export function openCodexChat(options: {
     } finally {
       if (!closed) {
         await session?.close();
-        // Only confirmed process exit releases concurrency. The turn stays charged even on failure.
+        // No child or confirmed process exit releases concurrency. The turn stays charged even on failure.
         // This isolated profile has neither a guest nor external effects to reconcile.
         if (exited && budget.inspect(workId).attempts.some(a => a.id === attemptId && a.state === "unknown")) {
           budget.settle(workId, attemptId, { processExited: true, leaseReleased: true, effectsKnown: true, providerTokens: null }, "remote_verified");

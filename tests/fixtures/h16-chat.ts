@@ -9,6 +9,7 @@ import { composedFixture } from "./s15-composition";
 export async function chatFixture() {
   const prompts: { history: { role: string; text: string }[]; owner: string; data: { purposes?: string[]; memory?: string } }[] = [];
   const config = {
+    launchFailure: false,
     pinMismatch: false, allowed: true, connected: true, accountId: "personal", effort: "low", revision: "00000000-0000-0000-0000-000000000001",
     intent: "answer", reply: "A concise answer.", launches: 0, exited: 0, surprise: false,
     block: null as null | { entered: PromiseWithResolvers<void>; release: PromiseWithResolvers<void> },
@@ -36,6 +37,7 @@ export async function chatFixture() {
         } : null,
         launch(spec) {
           config.launches++;
+          if (config.launchFailure) throw new Error("no child created");
           expect(spec).toEqual({ args: ["app-server", "--listen", "stdio://", "-c", 'forced_login_method="chatgpt"'],
             env: { HOME: "/empty", CODEX_HOME: "/providers/test" }, cwd: "/empty", isolation: "provider-only" });
           const stdin = new PassThrough(), stdout = new PassThrough(), stderr = new PassThrough();
