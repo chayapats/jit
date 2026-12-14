@@ -52,7 +52,7 @@ for await (const line of lines) {
       if (scenario === "early") notify("turn/started", { threadId, turn });
       reply({ turn });
       if (scenario !== "early") notify("turn/started", { threadId, turn });
-      if (scenario === "interrupt" || scenario === "late-complete") continue;
+      if (scenario === "interrupt" || scenario === "terminal-first" || scenario === "late-complete") continue;
       if (scenario === "reroute") { notify("model/rerouted", { threadId }); continue; }
       if (scenario === "wrong-turn") { notify("turn/completed", { threadId, turn: { id: "other", status: "completed" } }); continue; }
       if (scenario === "wrong-thread") { notify("item/agentMessage/delta", { ...scope, threadId: "other", delta: "private" }); continue; }
@@ -79,6 +79,11 @@ for await (const line of lines) {
     }
     case "turn/interrupt":
       check(phase === 4 && params.threadId === threadId && params.turnId === turnId);
+      if (scenario === "terminal-first") {
+        completed("interrupted");
+        reply({});
+        break;
+      }
       reply({});
       completed(scenario === "late-complete" ? "completed" : "interrupted");
       break;

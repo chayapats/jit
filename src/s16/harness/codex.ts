@@ -179,6 +179,11 @@ export async function openCodexSession(input: CodexAttempt): Promise<HarnessSess
         if (status !== "completed" && status !== "failed" && status !== "interrupted") return fail();
         if (status === "completed" && (interrupted || turn.error != null)) return fail();
         emit({ type: "terminal", status: status satisfies TurnStatus });
+        // An interrupted terminal for this turn can race ahead of the empty RPC acknowledgement.
+        if (status === "interrupted" && interrupted && expected === 5 && pending) {
+          pending.resolve();
+          pending = undefined;
+        }
         void stop(true);
         return;
       }

@@ -126,11 +126,11 @@ test("invalid or lost frames after write are uncertain, including an unconsumed 
 });
 
 test("interrupt waits for a correlated terminal and fences late success", async () => {
-  for (const mode of ["interrupt", "late-complete"]) {
+  for (const mode of ["interrupt", "terminal-first", "late-complete"]) {
     const session = await open(mode);
     await session.startTurn("hello");
     await session.interrupt();
-    if (mode === "interrupt") expect((await collect(session)).at(-1)).toMatchObject({ type: "terminal", status: "interrupted" });
+    if (mode !== "late-complete") expect((await collect(session)).at(-1)).toMatchObject({ type: "terminal", status: "interrupted" });
     else await expect(collect(session)).rejects.toThrow("harness_outcome_unknown");
     await session.close();
   }
