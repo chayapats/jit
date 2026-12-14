@@ -1,3 +1,4 @@
+import { codexDecisionChannel } from "./decision-channel";
 import type { ChildProcessWithoutNullStreams } from "node:child_process";
 import type { RequestId } from "../../../third_party/codex/types/RequestId";
 import type { ApprovalsReviewer } from "../../../third_party/codex/types/v2/ApprovalsReviewer";
@@ -53,6 +54,7 @@ export async function openCodexSession(input: CodexAttempt): Promise<HarnessSess
   let pending: PromiseWithResolvers<void> | undefined;
   const callbacks = new Map<HarnessRequest, RequestId>();
   const seen = new Set<RequestId>();
+  const decisions = codexDecisionChannel({ instanceId, attemptId }, send);
   let stream!: ReadableStreamDefaultController<HarnessEvent>;
   const events = new ReadableStream<HarnessEvent>({
     start(controller) { stream = controller; },
@@ -69,6 +71,7 @@ export async function openCodexSession(input: CodexAttempt): Promise<HarnessSess
       signal.removeEventListener("abort", fail);
       callbacks.clear();
       const error = new Error(dispatched ? "harness_outcome_unknown" : "harness_unavailable");
+      decisions.close(error);
       pending?.reject(error);
       pending = undefined;
       if (complete) stream.close();
@@ -110,6 +113,7 @@ export async function openCodexSession(input: CodexAttempt): Promise<HarnessSess
         break;
       case 3: {
         const thread = object(value.thread), sandbox = object(value.sandbox);
+        decisions.select(thread.environments, value.runtimeWorkspaceRoots);
         if (thread.ephemeral !== true || value.model !== model || value.modelProvider !== "openai" ||
             value.cwd !== cwd || value.approvalPolicy !== policy.approvalPolicy ||
             value.approvalsReviewer !== policy.approvalsReviewer || sandbox.type !== "readOnly" ||
@@ -150,6 +154,8 @@ export async function openCodexSession(input: CodexAttempt): Promise<HarnessSess
         kind, itemId: id(params.itemId), callbackId: params.approvalId == null ? null : id(params.approvalId),
       });
       callbacks.set(request, requestId);
+      const live = () => !closed && !interrupted && callbacks.get(request) === requestId;
+      decisions.bind(request, requestId, params, threadId, turnId, live, () => callbacks.delete(request));
       emit({ type: "request", request });
       return;
     }
@@ -163,6 +169,7 @@ export async function openCodexSession(input: CodexAttempt): Promise<HarnessSess
       case "serverRequest/resolved": {
         const resolved = rpcId(params.requestId);
         if (!seen.has(resolved)) return fail();
+        decisions.resolved(resolved);
         for (const [request, n] of callbacks) if (n === resolved) callbacks.delete(request);
         return;
       }
