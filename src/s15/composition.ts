@@ -30,6 +30,7 @@ import { vmDesktopCdpStream } from './vm/desktop-stream';
 import { ComputerDirectory } from '../s16/computers/service';
 import { isVmScreenManagement, type VmScreenDevice } from './vm/screen';
 import { BotDirectory } from '../s16/bots/service';
+import { GroupDirectory } from "../s16/bots/groups";
 import { createBotTools } from '../s16/bots/delegation';
 import { ConnectionDirectory } from '../s16/connections/service';
 import { createSourceRuntime, sourceAdapterId, sourceOperation } from '../s16/connections/runtime';
@@ -653,12 +654,39 @@ export async function composeS15(options: S15CompositionOptions) {
         resource: s.resource, label: s.label, fence: connections!.fence(s), port: sourceRuntime!.port(s.resource.id),
       })) : [],
     }) : undefined;
+    if (bots && harness) bots.groups = new GroupDirectory(bots, {
+      fileResource: options.vm.resource.id,
+      original: (groupId, fileId) => store.db.query<{ id: string; position: number }, [string, string]>(
+        `SELECT r.id, json_extract(r.record_json,'$.contextSequence') AS position
+         FROM requests r, json_each(r.record_json,'$.fileInputs') f
+         WHERE r.conversation_id=? AND json_extract(f.value,'$.id')=? ORDER BY r.rowid LIMIT 1`).get(groupId, fileId),
+      position: () => store.db.query<{ pos: number }, []>("SELECT coalesce(max(sequence),0) AS pos FROM events").get()!.pos,
+      stop(owner, id) {
+        for (const row of store.db.query<{ id: string }, [string]>("SELECT id FROM requests WHERE conversation_id=? AND state IN ('running','queued','held','proposed')").all(id))
+          conversation.stop(owner, row.id);
+      },
+      entries(owner, id) {
+        return store.db.query<{ id: string }, [string]>("SELECT id FROM requests WHERE conversation_id=? AND state='completed' ORDER BY rowid DESC LIMIT 64").all(id).reverse().flatMap(row => {
+          const request = store.request(row.id);
+          if (!request.group || request.toolCalls && !request.fileInputs || !request.contextSequence ||
+              !memory.allowHistory(row.id, request.command.text)) return [];
+          try {
+            const visible = conversation.view(owner, row.id);
+            if (!visible.result) return [];
+            return [{ id: row.id, position: request.contextSequence, text: request.command.text,
+              files: (request.fileInputs ?? []).map(({ id, name, sha256 }) => ({ id, name, sha256 })), answer: visible.result, dependencies: request.group.dependencies }];
+          } catch { return []; }
+        });
+      },
+    });
+    if (!bots?.groups && store.db.query("SELECT 1 FROM requests WHERE json_type(record_json,'$.group')='object' LIMIT 1").get())
+      throw new AppError("continuity_unavailable", 503);
     conversation = new ConversationApplication(store, { policy: conversationPolicy, ...(harness ? { harness } : {}), ...(research ? { research } : {}),
       ...(harness && options.codexChat?.coding && github ? { coding: githubChat(github, harness, options.vm.resource.id) } : {}), ...(needsYou ? { screenOutcomes: { prepare: (request: import('./conversation/types').ConversationRequest) => needsYou.prepare(request), delivered: (request: import('./conversation/types').ConversationRequest) => needsYou.delivered(request), resumption(cardId: string) {
         const proof = needsYou.resumption(cardId); if (!proof) return null;
         const source = store.request(proof.requestId); return source.authority && pool.holder(source.authority.id) === proof.vmId ? proof : null;
       } } } : {}), memory: createConversationMemory(memory, options.files?.memory && fileWorkflow && disclosure ? { ...fileWorkflow.memory, disclose(current, pins) { for (const pin of pins) disclosure!.read(current.actor, pin.source); } } : undefined, dataMemory?.conversation), ...(filePort ? { files: filePort } : {}), ...(skillRuntime ? { skills: { guard: skillRuntime.guard } } : {}), nativeDirectory: join(root, 'native-chat'), routeAuth, ...(options.interpreter ? { interpreterModel: options.interpreter } : {}), ...(options.clock ? { clock: options.clock } : {}),
-      ...(bots ? { useMemory: (id: string) => bots!.profile(bots!.conversationBot(id))?.memory !== false, admitConversation: (conversationId: string) => bots!.admitConversation(conversationId), maxDelegatedRuns: delegationLimits.installationConcurrent, delegationSessions: () => { try { return vmStore.registration(options.vm.id).maxSessions; } catch { return 0; } } } : {}),
+      ...(bots?.groups ? { groups: bots.groups } : {}), ...(bots ? { useMemory: (id: string) => !bots!.groups?.get(id) && bots!.profile(bots!.conversationBot(id))?.memory !== false, admitConversation: (conversationId: string) => bots!.admitConversation(conversationId), maxDelegatedRuns: delegationLimits.installationConcurrent, delegationSessions: () => { try { return vmStore.registration(options.vm.id).maxSessions; } catch { return 0; } } } : {}),
       ...(disclosure && modelDisclosure && options.disclosure ? { guardInterpretation(current: ConversationPolicyWork, payload: unknown, files: readonly import('./file-lineage').FileSourcePin[] = [], data: readonly Ref[] = []) {
         const candidate = chatRegistry.current(current.authority.request.selection); if (!candidate || candidate.availability !== 'available') throw new AppError('route_unavailable');
         const standing = policy.control.policyForWork(current.authority.id);

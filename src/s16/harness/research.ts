@@ -83,10 +83,10 @@ export function createResearchPort(options: Options): ResearchPort<Work> {
       const images: string[] = [];
       const guard = () => current ? current() : input.guard();
       const release = async (method: "cancel" | "close") => { await Promise.allSettled(opened.map(port => port[method]())); };
-      const site = owns(options.browser);
+      const site = !request.group && owns(options.browser);
       const calendar = options.calendar();
-      const calendarRequested = owns(calendar) && /(?:\bcalendar\b|ปฏิทิน)/iu.test(instruction);
-      const connectors = options.reviewed().filter(source => owns(source.resource));
+      const calendarRequested = !request.group && owns(calendar) && /(?:\bcalendar\b|ปฏิทิน)/iu.test(instruction);
+      const connectors = request.group ? [] : options.reviewed().filter(source => owns(source.resource));
       // Naming a source as report input does not authorize its writes. Match an affirmative
       // command to the registered operation, independently of the proposed access class.
       const words = (text: string) => text.toLowerCase().match(/[\p{L}\p{N}]+/gu)?.join(" ") ?? "";
@@ -230,6 +230,7 @@ export function createResearchPort(options: Options): ResearchPort<Work> {
           const files = await options.files.port.open(work, request, { ...input, guard });
           opened.push(files);
           for (const tool of files.tools) {
+            if (request.group && !["file_inputs", "file_read"].includes(tool.definition.name)) continue;
             if (tool.definition.name === "file_create" ? request.research!.report : request.fileInputs.length > 0) add(tool, "file");
           }
         }

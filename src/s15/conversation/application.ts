@@ -270,6 +270,13 @@ export class ConversationApplication<OwnerActor, WorkContext> {
       if (this.#closing) throw new AppError("conversation_unavailable", 503);
       // BOT16-01: an archived Bot's conversation accepts nothing new (messages, clarifications, routine runs).
       this.options.admitConversation?.(input.conversationId);
+      const group = this.options.groups?.get(input.conversationId);
+      if (group) {
+        if (group.generation !== owner.generation || decision || pin || input.continuation)
+          throw new AppError("outside_scope", 409);
+        this.options.groups!.member(group, group.lead);
+        if (input.contract === "s16-conversation/v2") this.options.groups!.checkFiles(actor, group, group.lead, input.files.map(file => file.id));
+      }
       this.store.capacity();
       let intent = groundConversationIntent(input.text, { fileOutput: input.contract === "s16-conversation/v2" ||
         !!this.options.research?.report(input.text) });
@@ -283,8 +290,9 @@ export class ConversationApplication<OwnerActor, WorkContext> {
         intent = this.clarification(request.command, input, intent);
       } else {
         request = { receipt, command: input, interpretationRequest: input, owner, revision: 0, intent, state: "held", code: null, authority: null, phase: "interpretation", interpretation: null, interpretationCalls: 0, modelCalls: 0, toolCalls: 0, result: null, usage: null, actions: [], decision: null };
+        if (group) request.group = { revision: group.revision, botId: group.lead, dependencies: [] };
         if (pin) request.routine = pin;
-        if (!pin && !decision && this.options.coding && input.contract === "s15-conversation/v1") {
+        if (!group && !pin && !decision && this.options.coding && input.contract === "s15-conversation/v1") {
           // Only the immediately preceding accepted choice in this owner's room can resolve "that issue".
           const last = this.store.db.query<{ id: string }, [string]>("SELECT id FROM requests WHERE conversation_id=? ORDER BY rowid DESC LIMIT 1").get(input.conversationId);
           const previous = last ? this.store.request(last.id) : null;
@@ -775,6 +783,15 @@ export class ConversationApplication<OwnerActor, WorkContext> {
         if (!registration?.actor) throw new AppError("authentication_required", 401);
         this.owner(registration.actor, current); this.guardComputerContinuation(work, current);
       }
+      if (current.group) {
+        this.options.groups!.guard(current);
+        for (const key of current.group.dependencies) {
+          const prior = this.store.request(key);
+          if (!prior.group || prior.receipt.conversationId !== current.receipt.conversationId ||
+              !this.options.memory?.allowHistory(key, prior.command.text)) throw new AppError("memory_context_stale");
+          this.publication(prior);
+        }
+      }
       if (current.research) this.options.research!.guard(work);
       if (current.phase === "work" && current.skillUses?.length) { if (!this.options.skills) throw new AppError("skills_required", 503); this.options.skills.guard(work, current); }
       if (current.phase === "work" && current.fileInputs) { if (!this.options.files) throw new AppError("file_unavailable"); this.options.files.guard(work, current); }
@@ -816,7 +833,13 @@ export class ConversationApplication<OwnerActor, WorkContext> {
         this.options.beforeCommit?.(); return request;
       });
       timer = setTimeout(() => abort.abort(), request.interpretation!.authority.limits.activeMs);
-      const interpretationContext = this.options.useMemory?.(request.receipt.conversationId) === false
+      const shared = request.group && registration?.actor ? this.options.groups!.context(registration.actor, request.receipt.conversationId, request.group.botId) : null;
+      if (shared) this.store.transaction(() => {
+        const current = this.store.request(id);
+        current.group!.dependencies = shared.dependencies;
+        this.store.save(current);
+      });
+      const interpretationContext = shared ? { messages: shared.messages, fragments: [] } : this.options.useMemory?.(request.receipt.conversationId) === false
         ? { messages: [], fragments: [] } : this.interpretationContext(request, work!);
       let interpreted: { text: string };
       if (harness) {
@@ -859,6 +882,10 @@ export class ConversationApplication<OwnerActor, WorkContext> {
         const resources = pin ? current.interpretation!.resources.filter(resource => pin.resourceIds.includes(resource)) : current.interpretation!.resources;
         if (pin && (!purposes.length || !resources.length)) throw new AppError("outside_scope");
         current.intent = freezeInterpretation(interpreted.text, current.intent, { purposes, resources, selectedSubjects, fileOutput: current.command.contract === "s16-conversation/v2" || !!this.options.research?.report(current.interpretationRequest.text) });
+        if (current.group && current.intent.kind !== "answer" &&
+            !(current.fileInputs?.length && current.intent.kind === "inspect" && current.intent.scope?.access === "read" &&
+              current.intent.scope.resourceIds.length === 1 && current.intent.scope.resourceIds[0] === this.options.groups!.transcript.fileResource))
+          throw new AppError("outside_scope");
         if (current.intent.kind === "answer" && (current.githubTarget || this.options.research?.requiresEvidence(current.interpretationRequest.text))) throw new AppError("material_ambiguity");
         if (harness && current.intent.kind === "answer" && current.intent.scope?.resourceIds.length) throw new AppError("outside_scope");
         if (pin && current.intent.scope && accessRank[current.intent.scope.access] > accessRank[pin.access]) throw new AppError("outside_scope");

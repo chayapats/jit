@@ -155,6 +155,7 @@ export interface ConversationEvent {
 export interface ConversationEvidence { kind?: "input"; id: string; tool: string; inputHash: string; outputHash: string; content: string; isError: boolean; at: number }
 /** Durable request lifecycle. Claimed interrupted work is reconcile-only and is never automatically replayed. */
 export interface ConversationRequest {
+  group?: { revision: number; botId: string; dependencies: string[] };
   /** A snapshot of the owner's explicit choice. It confers no execution or publication authority. */
   githubTarget?: { repository: import("../github/types").GithubRepository; issue: number | null;
     mode: "select" | "inspect" | "pr"; follow: boolean; vm: string };
@@ -291,6 +292,7 @@ export interface ConversationOptions<OwnerActor, WorkContext> {
    * no running ordinary request (a waiting parent included) may hold; with none free a new assignment is refused. */
   delegationSessions?: () => number;
   /** BOT16-01 ingress fence: throws when the conversation's Bot is archived or unavailable. Called for every new request. */
+  groups?: import("../../s16/bots/groups").GroupDirectory<OwnerActor>;
   useMemory?: (conversationId: string) => boolean;
   admitConversation?: (conversationId: string) => void;
   /** Commit-fault seam for deterministic rollback tests; production leaves it absent. */

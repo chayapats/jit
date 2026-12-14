@@ -76,3 +76,19 @@ Optional local pictures use a closed symbol palette. Remote URLs, arbitrary
 files and active markup are rejected. Disabling memory excludes earlier chat
 context and prevents subsequent memory preparation. It does not erase history.
 Tools and computer access follow the selected team resources and policy.
+
+### H16-13 · Group history
+
+A Codex installation with Bots stores groups and replay receipts in the
+protected Bot database. A group is a separate conversation. The authenticated
+owner reviews a change with `POST /groups/preview`, then sends the exact
+change, hash and request ID to `POST /groups/confirm`. Membership intervals
+use committed CHAT event positions. Leaving closes a grant permanently.
+A selected earlier turn can be shared with a named member. Its response is
+withheld from model context when it depends on hidden turns. Earlier files
+require an explicit grant and a new guarded read. Withdrawal still wins.
+
+Only the live owner can query the directory and history previews. Models
+receive bounded group context, no personal memory, no direct chat, no guest
+workspace and no global search. Group edits stop unfinished requests.
+The initial group profile supports text and reads of selected files.

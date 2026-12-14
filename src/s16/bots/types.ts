@@ -85,6 +85,7 @@ export interface BotView extends BotPreferences {
 /** `s16-client-bots/v1` bounded owner page. Reading it starts, stops or changes nothing. */
 export interface BotsView {
   contract: "s16-client-bots/v1";
+  groupsAvailable?: boolean;
   bots: BotView[]; proposals: BotProposal[];
   selections: BotSelectionChoice[]; resources: BotResourceChoice[];
   /** Null when Bots can be created; otherwise why not (for example `policy_required`). */
