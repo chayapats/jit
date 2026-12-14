@@ -1,0 +1,148 @@
+import { afterEach, expect, test } from "bun:test";
+import { once } from "node:events";
+import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { createHash } from "node:crypto";
+import { readFileSync, readdirSync } from "node:fs";
+import { join } from "node:path";
+import { openCodexSession } from "../src/s16/harness/codex";
+import type { HarnessEvent, HarnessSession } from "../src/s16/harness/session";
+
+const active = new Set<ChildProcessWithoutNullStreams>();
+afterEach(() => { for (const child of active) child.kill("SIGKILL"); });
+function open(scenario: string, timeoutMs = 5000, signal = new AbortController().signal) {
+  const child = spawn(process.execPath, [join(import.meta.dir, "fixtures/h16-stdio.ts"), scenario],
+    { stdio: "pipe", env: {}, cwd: import.meta.dir });
+  active.add(child);
+  child.on("close", () => active.delete(child));
+  return openCodexSession({ child, instanceId: "service", attemptId: "work", cwd: "/sandbox", userId: "user",
+    model: "fixture-model", timeoutMs, signal });
+}
+async function collect(session: HarnessSession) {
+  const events: HarnessEvent[] = [];
+  for await (const event of session.events) events.push(event);
+  return events;
+}
+async function lose(session: HarnessSession) {
+  try {
+    await session.startTurn("hello");
+    await collect(session);
+  } finally { await session.close(); }
+}
+
+test("pinned generated protocol types and license notices match the reviewed files", () => {
+  const dir = join(import.meta.dir, "../third_party/codex");
+  const hashes = readFileSync(join(dir, "SHA256SUMS"), "utf8").trimEnd().split("\n");
+  const paths = ["LICENSE", "NOTICE", ...readdirSync(join(dir, "types"), { recursive: true, encoding: "utf8" })
+    .filter(p => p.endsWith(".ts")).map(p => "types/" + p)].sort();
+  expect(hashes.map(line => line.slice(66)).sort()).toEqual(paths);
+  for (const name of paths) {
+    const sha = createHash("sha256").update(readFileSync(join(dir, name))).digest("hex");
+    expect(hashes).toContain(sha + "  " + name);
+  }
+});
+
+for (const scenario of ["normal", "early", "failed"]) {
+  test("reassembles split UTF-8 and correlates a single terminal turn: " + scenario, async () => {
+    const session = await open(scenario);
+    expect(session.capabilities.decisions).toEqual(["decline"]);
+    await expect(session.startTurn("x".repeat(8193))).rejects.toThrow("turn_refused");
+    await session.startTurn("hello");
+    await expect(session.startTurn("hello")).rejects.toThrow("turn_refused");
+    const events = await collect(session);
+    expect(events.map(e => e.type)).toEqual(["started", "text", "terminal"]);
+    expect(events.map(e => e.sequence)).toEqual([1, 2, 3]);
+    expect(events[1]).toEqual({ instanceId: "service", attemptId: "work", threadId: "thread-a", turnId: "turn-a",
+      type: "text", itemId: "shared", delta: "café", sequence: 2 });
+    expect(events[2]).toMatchObject({ status: scenario === "failed" ? "failed" : "completed" });
+    await session.close();
+    await session.close();
+  });
+}
+
+test("bad negotiation fails before the task and never propagates peer text", async () => {
+  for (const mode of ["bad-version", "duplicate-reply", "rpc-error", "bad-json", "invalid-utf8", "lost-init",
+    "oversize", "unknown-rpc", "api", "switch", "instructions", "full", "auto", "network"]) {
+    await expect(open(mode)).rejects.toThrow("harness_unavailable");
+  }
+  expect(active.size).toBe(0);
+});
+
+test("timeout and owner stop before handshake reap the child", async () => {
+  await expect(open("hang", 100)).rejects.toThrow("harness_unavailable");
+  await expect(open("hang", 5000, AbortSignal.abort())).rejects.toThrow("harness_unavailable");
+  expect(active.size).toBe(0);
+});
+
+test("deny only the live callback, correlate string and number IDs, refuse forged or replayed input", async () => {
+  const session = await open("callbacks");
+  await session.startTurn("hello");
+  const events = session.events[Symbol.asyncIterator]();
+  expect((await events.next()).value.type).toBe("started");
+  async function request() {
+    const event = await events.next();
+    if (event.done || event.value.type !== "request") throw new Error("missing_request");
+    return event.value.request;
+  }
+  const first = await request(), second = await request(), permissions = await request();
+  expect(first.callbackId).toBe("first");
+  expect(second.callbackId).toBe("second");
+  expect(permissions.kind).toBe("permissions");
+  expect(() => session.respond({ ...first }, "decline")).toThrow("decision_refused");
+  expect(() => session.respond(first, "acceptForSession" as never)).toThrow("decision_refused");
+  session.respond(second, "decline");
+  expect(() => session.respond(second, "decline")).toThrow("decision_refused");
+  session.respond(permissions, "decline");
+  session.respond(first, "decline");
+  expect((await events.next()).value).toMatchObject({ type: "terminal", status: "completed" });
+  expect((await events.next()).done).toBe(true);
+  await session.close();
+});
+
+test("a lost response is never replayed or reported as successful", async () => {
+  const session = await open("lost-reply");
+  await session.startTurn("hello");
+  const consume = async () => {
+    for await (const event of session.events) {
+      if (event.type !== "request") continue;
+      session.respond(event.request, "decline");
+      expect(() => session.respond(event.request, "decline")).toThrow("decision_refused");
+    }
+  };
+  await expect(consume()).rejects.toThrow("harness_outcome_unknown");
+  await session.close();
+});
+
+test("invalid or lost frames after write are uncertain, including an unconsumed event backlog", async () => {
+  for (const mode of ["duplicate", "lost-start", "eof", "wrong-thread", "wrong-turn", "unsupported", "reroute"]) {
+    await expect(lose(await open(mode))).rejects.toThrow("harness_outcome_unknown");
+  }
+  const full = await open("flood");
+  const stopped = once(Array.from(active)[0]!, "close");
+  await full.startTurn("hello");
+  await stopped;
+  await expect(collect(full)).rejects.toThrow("harness_outcome_unknown");
+  await full.close();
+  expect(active.size).toBe(0);
+});
+
+test("interrupt waits for a correlated terminal and fences late success", async () => {
+  for (const mode of ["interrupt", "terminal-first", "late-complete"]) {
+    const session = await open(mode);
+    await session.startTurn("hello");
+    await session.interrupt();
+    if (mode !== "late-complete") expect((await collect(session)).at(-1)).toMatchObject({ type: "terminal", status: "interrupted" });
+    else await expect(collect(session)).rejects.toThrow("harness_outcome_unknown");
+    await session.close();
+  }
+});
+
+test("abort while waiting for a start acknowledgement fences further submission", async () => {
+  const controller = new AbortController();
+  const session = await open("blocked-start", 5000, controller.signal);
+  const started = session.startTurn("hello");
+  controller.abort();
+  await expect(started).rejects.toThrow("harness_outcome_unknown");
+  await expect(session.startTurn("hello")).rejects.toThrow("turn_refused");
+  await session.close();
+  expect(active.size).toBe(0);
+});

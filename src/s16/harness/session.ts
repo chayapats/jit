@@ -1,0 +1,36 @@
+/** Protected instance and attempt identities. A native handle alone never identifies a Jit assignment. */
+export interface HarnessScope {
+  readonly instanceId: string;
+  readonly attemptId: string;
+}
+
+/** A single live server callback. Retain the object in protected memory, never serialize it as a bearer. */
+export interface HarnessRequest {
+  readonly kind: "command" | "file" | "permissions";
+  readonly itemId: string;
+  readonly callbackId: string | null;
+}
+
+/** Internal observations only. Publication and evidence checks belong to the originating responsibility. */
+export type HarnessEvent = HarnessScope & HarnessObservation & {
+  readonly sequence: number;
+  readonly threadId: string;
+  readonly turnId: string;
+};
+
+/** Data before adding the protected correlation fields. */
+export type HarnessObservation =
+  | { type: "started" }
+  | { type: "text"; itemId: string; delta: string }
+  | { type: "request"; request: HarnessRequest }
+  | { type: "terminal"; status: "completed" | "interrupted" | "failed" };
+
+/** A single bounded turn. Only denial is available until POLICY supplies exact owner decisions. */
+export interface HarnessSession {
+  readonly capabilities: { readonly interrupt: true; readonly decisions: readonly ["decline"] };
+  readonly events: AsyncIterable<HarnessEvent>;
+  startTurn(text: string): Promise<void>;
+  respond(request: HarnessRequest, decision: "decline"): void;
+  interrupt(): Promise<void>;
+  close(): Promise<void>;
+}
