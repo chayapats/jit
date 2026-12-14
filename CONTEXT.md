@@ -1,6 +1,6 @@
 # Jit
 
-Jit is a single-owner, self-hosted assistant with a team of persistent Bots, durable work and sourced memory. Schway is its execution engine.
+Jit is a single-owner, self-hosted assistant with a team of persistent Bots, durable work and sourced memory. Schway is the existing execution engine. The [approved H16 amendment](docs/specs/S16-chat-first-harness.md) moves S16 inference to official harnesses in phases while Jit keeps authority and continuity.
 
 **Product target:** [S16](docs/specs/S16-rakazo-experience.md) is the owner-confirmed direction as of 2026-11-05: deliver the Rakazo-style persistent teammate experience comprehensively, retaining Jit + Schway and adapting useful upstream code/concepts. Files/artifacts, general browser/desktop work, connections/MCP/plugins/skills, delegation/routines/memory, voice and Web/desktop/mobile clients have required acceptance coverage. The owner explicitly permits changing existing stacks and incidental constraints for a simpler or better result; [ADR 0074](docs/adr/0074-rakazo-reuse-and-product-convergence.md) records engineering alternatives and reuse/license boundaries. Concrete stack choices are proposals, not accepted implementations.
 
@@ -11,6 +11,10 @@ Jit is a single-owner, self-hosted assistant with a team of persistent Bots, dur
 ## Product language
 
 S15/S16 target terms below refine product intent. Definitions explicitly marked S14 retain their versioned implementation meaning until replacement contracts land; existing commands/stores are not reinterpreted by editing this glossary.
+
+**Harness session (S16 target, H16):** An instance of an official provider's agent operating on a bounded Jit assignment. It can carry native context across authorized turns. Jit retains the Bot identity, authority, conversation, evidence and responsibility. See the [approved amendment](docs/specs/S16-chat-first-harness.md).
+
+**Bot group (S16 target, H16):** A conversation shared by the owner and selected Bots. A chosen lead coordinates one reply unless the owner directly addresses a member. Each membership interval determines which group messages and files are eligible for that Bot, subject to current access and explicit history sharing. Direct chats and private memory stay separate.
 
 **Owner:** The authenticated person who configures the installation, accepts obligations and grants execution or external actions. Model output, source content and inferred identity are not an owner.
 

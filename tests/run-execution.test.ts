@@ -19,7 +19,7 @@ import { jitReplyMarker, jitReplyWork, type JitReplyView } from "../src/team/jit
 import { SchwayRunPort, describeEffectiveRun, schwayMaxCalls } from "../src/team/schway-port";
 import { ScriptedRunPort, fixtureOutcome, type RunScript, type ScriptedTools } from "../src/team/scripted-port";
 import type { ApplicationRunOutcome, ApplicationRunRequest, RoleRoute } from "../src/team/types";
-import { localBox, localExec, type LocalBox } from "./fixtures/box-local-runner";
+import { localBox, localExec, runLocal, type LocalBox } from "./fixtures/box-local-runner";
 
 const roots: string[] = [], stores: TransactionStore[] = [], queues: JobQueue[] = [];
 afterEach(async () => {
@@ -288,16 +288,65 @@ test("lowering the level mid-run fences the run: later calls are refused and no 
   await until(() => f.runtime.calls.some(call => call.op === "stop"));
 });
 
+test("a halt aborts the pending spawn transport even when the runner has no process group yet", async () => {
+  const starting = deferred<AbortSignal>();
+  const release = deferred();
+  let killResult: boolean | undefined;
+  const exec: Exec = box => async (_handle, request) => {
+    const { op } = JSON.parse(new TextDecoder().decode(request.input));
+    if (op === "spawn") {
+      // Hold the transport before dispatch. The real kill request below will find no PID.
+      const signal = request.signal!;
+      starting.resolve(signal);
+      await release.promise;
+      signal.throwIfAborted();
+    }
+    const response = await runLocal(box, request);
+    if (op === "kill") killResult = JSON.parse(new TextDecoder().decode(response.stdout)).result.killed;
+    return response;
+  };
+  const f = await fixture({ exec, script: async (request, _s, _o, tools) => {
+    await tools.call("bash", { command: "echo never > never.txt" });
+    return answer(request, JSON.stringify({ reply: "late spawn result" }));
+  } });
+  setLevel(f, "workspace");
+  const { message } = send(f, "Run a command");
+  f.queue.pump();
+  try {
+    const signal = await starting.promise;
+    expect(signal.aborted).toBe(false);
+    halt(f);
+    await until(() => signal.aborted);
+  } finally { release.resolve(); }
+  await f.queue.idle();
+  expect(killResult).toBe(false);
+  expect(f.app.toolCalls(f.auth.actor, f.project.id).map(call => call.status)).toEqual(["cancelled"]);
+  expect(replyFor(f, message.id).state).toBe("stopped");
+  expect(texts(f)).not.toContain("late spawn result");
+  expect(existsSync(join(f.box.root, "never.txt"))).toBe(false);
+});
+
 test("a halt cancels an in-flight command in the box, stops the box and publishes nothing", async () => {
   let result: Awaited<ReturnType<ScriptedTools["call"]>> | null = null;
   const f = await fixture({ script: async (request, _s, _o, tools) => {
-    result = await tools.call("bash", { command: "sleep 3; echo never > never.txt" });
+    result = await tools.call("bash", { command: "echo $$ > command.pid; sleep 3; echo never > never.txt" });
     return answer(request, JSON.stringify({ reply: "ไม่ควรเห็น" }));
   } });
   setLevel(f, "workspace");
   const { message } = send(f, "รันนาน");
   f.queue.pump();
   await until(() => f.app.toolCalls(f.auth.actor, f.project.id).some(call => call.status === "running"));
+  // The application records "running" before the local runner has launched the command.
+  // Exercise the in-flight path only once both the shell and its supervisor identify the same group.
+  const marker = join(f.box.root, "command.pid");
+  await until(() => existsSync(marker) && readFileSync(marker, "utf8").trim() !== "");
+  const pid = Number(readFileSync(marker, "utf8"));
+  expect(pid).toBeGreaterThan(1);
+  const [spawn] = f.runtime.calls.flatMap(call => call.op === "exec" && (call.request as { op: string }).op === "spawn"
+    ? [call.request as { id: string }] : []);
+  const registered = join(f.box.state, spawn!.id + ".pid");
+  await until(() => existsSync(registered) && Number(readFileSync(registered, "utf8")) === pid);
+  expect(process.kill(pid, 0)).toBe(true);
   const receipt = halt(f);
   expect(receipt.halt!.fencedJobIds).toEqual([replyFor(f, message.id).jobId!]);
   await f.queue.idle();
@@ -306,7 +355,8 @@ test("a halt cancels an in-flight command in the box, stops the box and publishe
   expect(replyFor(f, message.id).state).toBe("stopped");
   expect(f.app.toolCalls(f.auth.actor, f.project.id).map(call => call.status)).toEqual(["cancelled"]);
   await until(() => f.runtime.calls.some(call => call.op === "stop"));
-  await Bun.sleep(3_200);
+  await until(() => !existsSync(registered));
+  expect(() => process.kill(pid, 0)).toThrow();
   expect(existsSync(join(f.box.root, "never.txt"))).toBe(false);
   // While halted the next reply runs with no grant at all.
   send(f, "ยังอยู่ไหม");
