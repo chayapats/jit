@@ -1,3 +1,4 @@
+import type { S15CompositionOptions } from "../../src/s15/composition";
 import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
 import type { ChildProcessWithoutNullStreams } from "node:child_process";
@@ -10,7 +11,7 @@ export async function chatFixture(coding?: {
   tune: NonNullable<Parameters<typeof composedFixture>[3]>;
   calls(repair: boolean): { tool: string; arguments: object }[];
   profile?: "personal" | "default";
-}, research?: { tune: NonNullable<Parameters<typeof composedFixture>[3]>; tools?: number }) {
+}, research?: { tune: (current: S15CompositionOptions, original: S15CompositionOptions) => S15CompositionOptions; tools?: number }) {
   const offers: string[][] = [], replies: { success: boolean; contentItems: { text?: string; imageUrl?: string }[] }[] = [];
   const script: { resources: string[]; calls: { tool: string; arguments: object }[]; access: string; after?(count: number): Promise<void> } = {
     resources: [], calls: [], access: "read",
@@ -121,7 +122,7 @@ export async function chatFixture(coding?: {
         },
       },
     };
-    return (coding ?? research)?.tune(optionsWithChat) ?? optionsWithChat;
+    return (coding ?? research)?.tune(optionsWithChat, options) ?? optionsWithChat;
   });
   const snapshot = async () => (await f.request("/api/s16/client/conversations/conversation")).json();
   return { f, config, hold, prompts, snapshot, script, offers, replies };

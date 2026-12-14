@@ -5,7 +5,7 @@ export class OwnerExportValidationError extends Error {
 /** Finite fresh owner projection; never the size limits or schema of protected recovery custody. */
 export const ownerExportLimits = Object.freeze({ items: 4096, bytes: 16777216, memberBytes: 8388608 });
 /** Current content/configuration sections, advertised only when their actual owning ports are composed. */
-export const ownerExportSections = ['history', 'memory', 'work', 'routine', 'artifact', 'file', 'bot', 'connection', 'skill'] as const;
+export const ownerExportSections = ['history', 'memory', 'work', 'routine', 'artifact', 'file', 'bot', 'group', 'connection', 'skill'] as const;
 export type OwnerExportSection = typeof ownerExportSections[number];
 /** Closed explicit read scope. IDs/filters are selectors, never authority or command/effect identities. */
 export interface OwnerExportRequest {
@@ -24,7 +24,7 @@ export interface OwnerExportFile {
 }
 /** Reusable owner-authored configuration is data; no import, activation or installed authority is included. */
 export interface OwnerExportConfiguration {
-  kind: 'routine' | 'bot' | 'connection' | 'skill'; id: string; title: string; state: string; at: number; conversationId: string | null;
+  kind: 'routine' | 'bot' | 'group' | 'connection' | 'skill'; id: string; title: string; state: string; at: number; conversationId: string | null;
   configuration: Record<string, unknown>; redacted: boolean;
 }
 export type OwnerExportRecord = OwnerExportText | OwnerExportFile | OwnerExportConfiguration;
@@ -74,7 +74,7 @@ export function validateOwnerExport(raw: unknown, expected: OwnerExportRequest):
       else if (file.representation !== 'base64' || file.kind !== 'file' || !['image/png', 'image/jpeg'].includes(file.mime) || !text(file.text) || !nat(file.bytes) || !sha(file.sha256) || (file.text.length % 4 !== 0 || !/^[A-Za-z0-9+/]*={0,2}$/.test(file.text)) || file.text.length / 4 * 3 - (file.text.endsWith('==') ? 2 : file.text.endsWith('=') ? 1 : 0) !== file.bytes) invalid();
     } else {
       if (!exact(item, base + ',configuration') || !object(item.configuration)) invalid();
-      const names = { routine: 'name,instruction,schedule,timezone,misfire,quiet,limits,requestedScope', bot: 'name,responsibility,model,excluded,assignments', connection: null, skill: 'name,description,version,license,pin,origin,importSource,requestedAvailability,requestedExecutable,dependencies' } as const;
+      const names = { group: 'name,lead,members', routine: 'name,instruction,schedule,timezone,misfire,quiet,limits,requestedScope', bot: 'name,responsibility,model,excluded,assignments', connection: null, skill: 'name,description,version,license,pin,origin,importSource,requestedAvailability,requestedExecutable,dependencies' } as const;
       const config = (item as OwnerExportConfiguration).configuration;
       if (item.kind === 'connection') {
         if (config.kind === 'github' ? !exact(config, 'kind,selectedRepositories,authentication') : !exact(config, 'kind,endpoint,authentication,tools,truncated')) invalid();

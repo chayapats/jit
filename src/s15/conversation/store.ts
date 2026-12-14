@@ -25,7 +25,7 @@ export class ConversationStore {
       const header = Buffer.alloc(100), fd = openSync(path, "r");
       let length: number;
       try { length = readSync(fd, header, 0, 100, 0); } finally { closeSync(fd); }
-      if (length < 100 || header.toString("ascii", 0, 16) !== "SQLite format 3\0" || header.readUInt32BE(68) !== applicationId || !(header.readUInt32BE(60) === 1 || researchContract && header.readUInt32BE(60) === 6 || skillContract && header.readUInt32BE(60) === 5 || fileContract && ([2, 3].includes(header.readUInt32BE(60)) || fileMemory && header.readUInt32BE(60) === 4))) throw new AppError("conversation_store_incompatible", 409);
+      if (length < 100 || header.toString("ascii", 0, 16) !== "SQLite format 3\0" || header.readUInt32BE(68) !== applicationId || !(header.readUInt32BE(60) === 1 || researchContract && [6, 7].includes(header.readUInt32BE(60)) || skillContract && header.readUInt32BE(60) === 5 || fileContract && ([2, 3].includes(header.readUInt32BE(60)) || fileMemory && header.readUInt32BE(60) === 4))) throw new AppError("conversation_store_incompatible", 409);
     } else if (!create) throw new AppError("continuity_unavailable", 503);
     mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
     const lockPath = `${path}.runtime-lock.sqlite`;
@@ -86,7 +86,14 @@ export class ConversationStore {
   /** Older readers must not publish reports without checking their non-file ancestry. */
   requireResearchContract(): void {
     if (!this.researchContract || !this.db.inTransaction) throw new AppError("data_lineage_required", 503);
-    this.db.exec("PRAGMA user_version=6");
+    const current = this.db.query<{ user_version: number }, []>("PRAGMA user_version").get()!.user_version;
+    this.db.exec(`PRAGMA user_version=${Math.max(current, 6)}`);
+  }
+
+  /** Fence older dispatchers in the same transaction as the first harness request. */
+  requireHarnessContract(): void {
+    if (!this.researchContract || !this.db.inTransaction) throw new AppError("continuity_unavailable", 503);
+    this.db.exec("PRAGMA user_version=7");
   }
   /** Reads one exact retained request; absence never creates a new authority or queue. */
   request(requestId: string): ConversationRequest {

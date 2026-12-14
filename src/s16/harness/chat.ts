@@ -62,6 +62,7 @@ export function openCodexChat(options: {
   policy: Pick<WorkPort, "guard">; host: CodexChatHost; account: CodexAccount | undefined;
   profile?(botId: string): { name: string; responsibility: string } | undefined;
   beforeChild?(work: Input["work"], request: Input["request"]): void;
+  guardRoutine?(pin: NonNullable<Input["request"]["routine"]>, requestId: string): void;
   capabilities?(resources: readonly string[]): unknown;
   disclose(work: ConversationPolicyWork, route: ApprovedModelRoute, text: string): void;
 }) {
@@ -108,10 +109,16 @@ export function openCodexChat(options: {
     const coordinating = request.group && request.phase === "work" && request.intent.kind === "answer" && tools &&
       tools.definitions.length === 1 && tools.definitions[0]!.name === "delegate" && host.delegation;
     if (request.group && request.group.botId !== work.authority.request.bot.id) throw new AppError("outside_scope");
-    if (request.routine || request.computerContinuation ||
+    if (request.computerContinuation ||
         !coordinating && !!tools !== (request.phase === "work" && !!request.research) ||
         request.phase === "work" && request.intent.kind !== "answer" && !tools && !assignment) throw new AppError("tool_unavailable");
     if (tools && !coordinating && !input.previousPin) throw new AppError("selection_pinned");
+    function routineGuard() {
+      if (!request.routine) return;
+      if (!options.guardRoutine) throw new AppError("owner_start_required");
+      options.guardRoutine(request.routine, request.receipt.rootRequestId);
+    }
+    routineGuard();
     const catalog = tools?.definitions.map(({ name, description, inputSchema }) => ({ name, description, inputSchema }));
     const text = prompt(input, request.phase === "interpretation" && !request.githubTarget ?
       options.capabilities?.(request.interpretation!.resources) : undefined,
@@ -135,6 +142,7 @@ export function openCodexChat(options: {
         if (parent.signal.aborted || !current(work.authority)) throw new AppError("harness_fenced");
         options.beforeChild!(work, request);
       }
+      routineGuard();
       input.guard(text);
       if (signal.aborted || resolve(work.authority).pin !== pin) throw new AppError("harness_fenced");
       if (request.phase === "work") options.disclose(work, route, text);

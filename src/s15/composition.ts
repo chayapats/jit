@@ -4,6 +4,7 @@ import { createResearchPort } from "../s16/harness/research";
 import { openCodexChat, type CodexChatHost } from "../s16/harness/chat";
 import { createOwnerExport } from '../s16/export/owners';
 import { createSearchDirectory } from '../s16/search/owners';
+import { harnessRecovery } from '../s16/operations/harness-recovery';
 import { s16SelectedRuntimeSources } from '../s16/operations/runtime-readers';
 import { SkillDirectory } from "../s16/skills/service";
 import { VoiceService } from "../s16/voice/service";
@@ -217,7 +218,7 @@ export async function composeS15(options: S15CompositionOptions) {
   // earlier manifest, which an earlier release needs to start) and may hold an armed effect, or a complete fresh
   // store (creation is atomic). Only a store this boot created is removed if the boot fails. A store the manifest
   // already lists must still exist; a missing listed ledger always refuses.
-  const additive = [...(options.browser?.approved ? ['browser.sqlite'] : []), ...(webGithubEnabled ? ['github.sqlite'] : []), ...(options.files ? ['files.sqlite'] : []), ...(options.routines ? ['routines.sqlite'] : []), ...(options.notifications ? ['notifications.sqlite'] : []), ...(options.nativeNotifications ? ['native-notifications.sqlite'] : []), ...(options.bots ? ['bots.sqlite'] : []), ...(options.connections ? ['connections.sqlite'] : []), ...(options.skills ? ['skills.sqlite'] : []), ...(options.voice ? ['voice.sqlite'] : [])];
+  const additive = [...(options.codexChat ? ['harness-budget.sqlite'] : []), ...(options.browser?.approved ? ['browser.sqlite'] : []), ...(webGithubEnabled ? ['github.sqlite'] : []), ...(options.files ? ['files.sqlite'] : []), ...(options.routines ? ['routines.sqlite'] : []), ...(options.notifications ? ['notifications.sqlite'] : []), ...(options.nativeNotifications ? ['native-notifications.sqlite'] : []), ...(options.bots ? ['bots.sqlite'] : []), ...(options.connections ? ['connections.sqlite'] : []), ...(options.skills ? ['skills.sqlite'] : []), ...(options.voice ? ['voice.sqlite'] : [])];
   let added: string[] = [];
   const created: string[] = [];
   if (!options.create) {
@@ -250,6 +251,8 @@ export async function composeS15(options: S15CompositionOptions) {
     cleanup.push(async () => { await closeCredentialLifecycle(credentials); });
     const routeAuth = { lifecycle: credentials, ...(options.credentials?.fetch ? { fetch: options.credentials.fetch } : {}) };
     const store = new ConversationStore(join(root, 'conversation.sqlite'), options.installationId, options.create, !!options.files, options.files?.memory === true, !!options.skills, !!options.codexChat); cleanup.push(() => store.close());
+    if (created.includes('harness-budget.sqlite') && store.db.query<{ user_version: number }, []>('PRAGMA user_version').get()!.user_version >= 6)
+      throw new AppError('continuity_unavailable');
     let files: FileStore<OwnerActor | WorkActor> | undefined;
     const vmStore = new VmStore(join(root, 'vm.sqlite')); cleanup.push(() => vmStore.close());
     // POOL15-01: `vm.id` names the team's working-computer pool and its default member; other members are
@@ -400,7 +403,7 @@ export async function composeS15(options: S15CompositionOptions) {
     const requireOwner = (actor: object) => { policy.owner.current(actor as OwnerActor); };
     if (options.bots) {
       const unfinished = new Set(['queued', 'running', 'held', 'proposed']);
-      bots = new BotDirectory<OwnerActor>({ path: join(root, 'bots.sqlite'), installationId: options.installationId, create: options.create || created.includes('bots.sqlite'), now: clockNow, policy,
+      bots = new BotDirectory<OwnerActor>({ groupContract: !!options.codexChat, path: join(root, 'bots.sqlite'), installationId: options.installationId, create: options.create || created.includes('bots.sqlite'), now: clockNow, policy,
         main: { bot: options.conversation.bot, selection: options.conversation.selection }, configured: id => options.catalogs.current('bot', id),
         selections: owner => { const current = policy.owner.current(owner); return chatRegistry.list().filter(r => current?.selections.some(s => equal(s, r.selection))).map(r => ({ selection: structuredClone(r.selection), label: `${r.provider} · ${r.modelId} · ${r.selection.effort}` })); },
         resources: owner => { const current = policy.owner.current(owner); if (!current) return []; return team.resources(owner).resources.filter(item => item.active && current.resources.some(r => r.id === item.id)).map(item => ({ id: item.id, label: item.label, kind: item.kind })).sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0); },
@@ -591,7 +594,7 @@ export async function composeS15(options: S15CompositionOptions) {
       catch { return undefined; }
     };
     const harness = options.codexChat ? openCodexChat({
-      path: join(root, 'harness-budget.sqlite'), create: options.create, installationId: options.installationId,
+      path: join(root, 'harness-budget.sqlite'), create: options.create || created.includes('harness-budget.sqlite'), installationId: options.installationId,
       profile(id) {
         const record = bots?.profile(id);
         return record && (record.name || record.responsibility) ? { name: record.name, responsibility: record.responsibility } : undefined;
@@ -599,6 +602,10 @@ export async function composeS15(options: S15CompositionOptions) {
       beforeChild(work, request) {
         if (!botTools || !request.delegation?.sourceId) throw new AppError("delegation_unavailable");
         botTools.beforeChildSend(work, request);
+      },
+      guardRoutine(pin, requestId) {
+        if (!routines) throw new AppError("owner_start_required");
+        routines.guardStart(pin, requestId);
       },
       host: options.codexChat, account: options.codexAccount, now: clockNow, policy: policy.work,
       capabilities(resources) {
@@ -684,8 +691,12 @@ export async function composeS15(options: S15CompositionOptions) {
         });
       },
     });
-    if (!bots?.groups && store.db.query("SELECT 1 FROM requests WHERE json_type(record_json,'$.group')='object' LIMIT 1").get())
-      throw new AppError("continuity_unavailable", 503);
+    for (const row of store.db.query<{ id: string; revision: number }, []>(`SELECT conversation_id AS id,
+      max(json_extract(record_json,'$.group.revision')) AS revision FROM requests
+      WHERE json_type(record_json,'$.group')='object' GROUP BY conversation_id`).all()) {
+      const group = bots?.groups?.get(row.id);
+      if (!group || !Number.isSafeInteger(row.revision) || group.revision < row.revision) throw new AppError("continuity_unavailable", 503);
+    }
     conversation = new ConversationApplication(store, { policy: conversationPolicy, ...(harness ? { harness } : {}), ...(research ? { research } : {}),
       ...(harness && options.codexChat?.coding && github ? { coding: githubChat(github, harness, options.vm.resource.id) } : {}), ...(needsYou ? { screenOutcomes: { prepare: (request: import('./conversation/types').ConversationRequest) => needsYou.prepare(request), delivered: (request: import('./conversation/types').ConversationRequest) => needsYou.delivered(request), resumption(cardId: string) {
         const proof = needsYou.resumption(cardId); if (!proof) return null;
@@ -747,7 +758,7 @@ export async function composeS15(options: S15CompositionOptions) {
       principal: principalOf, owner: snapshot => channelOwner(snapshot, () => true), now: clockNow });
     // S16 routines: occurrences post through CHAT's protected routine ingress and re-establish only this owner's
     // authority; a changed owner generation refuses instead of running under a new owner.
-    const routines = options.routines ? new RoutineService<OwnerActor>({ path: join(root, 'routines.sqlite'), installationId: options.installationId, create: options.create || created.includes('routines.sqlite'), keyPath: join(root, 'routine-hooks.key'), origin: options.origin, now: clockNow,
+    const routines: RoutineService<OwnerActor> | undefined = options.routines ? new RoutineService<OwnerActor>({ requireOwnerStart: !!harness, path: join(root, 'routines.sqlite'), installationId: options.installationId, create: options.create || created.includes('routines.sqlite'), keyPath: join(root, 'routine-hooks.key'), origin: options.origin, now: clockNow,
       principal: principalOf, owner: snapshot => channelOwner(snapshot, () => true),
       catalog: owner => {
         const current = policy.owner.current(owner); if (!current) return null;
@@ -1022,8 +1033,8 @@ export async function composeS15(options: S15CompositionOptions) {
       writeFileSync(next, canonical(manifest), { mode: 0o600, flag: 'wx' });
       const fd = openSync(next, 'r'); try { fsyncSync(fd); } finally { closeSync(fd); }
       renameSync(next, manifestPath);
+      added = []; // The visible manifest now owns these stores even if directory fsync fails.
       const dir = openSync(root, 'r'); try { fsyncSync(dir); } finally { closeSync(dir); }
-      added = [];
     }
     const composed = { policy, conversation, team, memory, files, bots, connections, skills, voice, sources: sourceRuntime, disclosure, adoptionStatus, githubConnections, vm, workingVm, vmStore, enrollment, vmManagers: managers, vmPool: pool, provisioning, computers, workingState, computerScopes: scopes, screen, models, work, github, browser, authentication, resumes, routines, computerContinuations,
       /** Protected host maintenance only. No HTTP/tool route exposes handles or treats this runtime subset as a full backup. */
@@ -1037,6 +1048,11 @@ export async function composeS15(options: S15CompositionOptions) {
           ['native-notifications.sqlite', nativeNotifications?.journal.db],
           ['bots.sqlite', bots?.store.db], ['connections.sqlite', connections?.store.db], ['skills.sqlite', skills?.store.db], ['voice.sqlite', voice?.maintenanceSource()],
         ]));
+      },
+      /** Protected SQL recovery only. Login and ephemeral provider sessions never enter a point. */
+      harnessRecovery(owner: OwnerActor, directory: string, id: string, packageSha256: string) {
+        return harnessRecovery({ directory, id, installationId: options.installationId, now: clockNow,
+          sources: this.maintenanceSources(owner), guard: () => { this.maintenanceSources(owner); } }, options.codexAccount, packageSha256);
       },
       /** One protected scheduler wake; waiting records alone hold no VM/native session. Stall-reply resumes
        * settle after CHAT. */
