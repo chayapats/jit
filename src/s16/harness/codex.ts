@@ -7,6 +7,7 @@ import type { PermissionGrantScope } from "../../../third_party/codex/types/v2/P
 import type { TurnInterruptParams } from "../../../third_party/codex/types/v2/TurnInterruptParams";
 import type { TurnStatus } from "../../../third_party/codex/types/v2/TurnStatus";
 import type { HarnessEvent, HarnessObservation, HarnessRequest, HarnessScope, HarnessSession } from "./session";
+import { checkCodexSelection, codexEnvironments, codexIsolationProfile } from "./isolation";
 import { childLines } from "./stdio";
 
 type RecordValue = Record<string, unknown>;
@@ -113,6 +114,7 @@ export async function openCodexSession(input: CodexAttempt): Promise<HarnessSess
             value.cwd !== cwd || value.approvalPolicy !== policy.approvalPolicy ||
             value.approvalsReviewer !== policy.approvalsReviewer || sandbox.type !== "readOnly" ||
             sandbox.networkAccess !== false || !Array.isArray(value.instructionSources) || value.instructionSources.length) return fail();
+        checkCodexSelection("interpret", thread.environments, value.runtimeWorkspaceRoots);
         threadId = id(thread.id);
         break;
       }
@@ -192,10 +194,10 @@ export async function openCodexSession(input: CodexAttempt): Promise<HarnessSess
         !cwd.startsWith("/") || cwd.includes("\0") || !Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 3_600_000) {
       throw new Error("invalid_attempt");
     }
-    await call(1, "initialize", { clientInfo: { name: "jit_h16", title: "Jit", version: "0.1.0" } });
+    await call(1, "initialize", { clientInfo: { name: "jit_h16", title: "Jit", version: "0.1.0" }, capabilities: { experimentalApi: true } });
     send({ method: "initialized" });
     await call(2, "account/read", { refreshToken: false });
-    await call(3, "thread/start", { ...policy, cwd, model, modelProvider: "openai", ephemeral: true });
+    await call(3, "thread/start", { ...policy, ...codexIsolationProfile("interpret"), cwd, model, modelProvider: "openai", ephemeral: true });
     if (closed) throw new Error("harness_unavailable");
   } catch {
     await stop(false);
@@ -210,7 +212,7 @@ export async function openCodexSession(input: CodexAttempt): Promise<HarnessSess
         throw new Error("turn_refused");
       }
       dispatched = true;
-      await call(4, "turn/start", { threadId, input: [{ type: "text", text, text_elements: [] }] });
+      await call(4, "turn/start", { threadId, environments: codexEnvironments("interpret"), input: [{ type: "text", text, text_elements: [] }] });
     },
     respond(request, decision) {
       const n = callbacks.get(request);

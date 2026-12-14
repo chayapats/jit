@@ -61,7 +61,7 @@ for (const scenario of ["normal", "early", "failed"]) {
 
 test("bad negotiation fails before the task and never propagates peer text", async () => {
   for (const mode of ["bad-version", "duplicate-reply", "rpc-error", "bad-json", "invalid-utf8", "lost-init",
-    "oversize", "unknown-rpc", "api", "switch", "instructions", "full", "auto", "network"]) {
+    "oversize", "unknown-rpc", "api", "switch", "instructions", "hidden-env", "implicit-env", "extra-root", "full", "auto", "network"]) {
     await expect(open(mode)).rejects.toThrow("harness_unavailable");
   }
   expect(active.size).toBe(0);

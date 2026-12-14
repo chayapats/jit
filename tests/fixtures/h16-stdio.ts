@@ -18,7 +18,7 @@ for await (const line of lines) {
   switch (method) {
     case "initialize":
       check(++phase === 1 && !process.env.OPENAI_API_KEY && !process.env.CODEX_HOME && !process.env.HOME);
-      check(params.clientInfo.name === "jit_h16");
+      check(params.clientInfo.name === "jit_h16" && params.capabilities.experimentalApi === true);
       if (scenario === "hang") continue;
       if (scenario === "bad-json") { process.stdout.write("{invalid-private-payload\n"); continue; }
       if (scenario === "oversize") { process.stdout.write("x".repeat(65537)); continue; }
@@ -41,12 +41,15 @@ for await (const line of lines) {
     case "thread/start":
       check(++phase === 3 && params.ephemeral && params.approvalPolicy === "on-request" && params.approvalsReviewer === "user" &&
         params.sandbox === "read-only" && params.model === "fixture-model" && params.cwd === "/sandbox");
-      reply({ ...params, thread: { id: threadId, ephemeral: true }, instructionSources: scenario === "instructions" ? ["extra"] : [],
+      check(params.environments.length === 0 && params.dynamicTools.length === 0 && params.config.features.shell_tool === false);
+      const env = scenario === "hidden-env" ? null : scenario === "implicit-env" ? [{ environmentId: "local" }] : [];
+      reply({ ...params, thread: { id: threadId, ephemeral: true, environments: env },
+        runtimeWorkspaceRoots: scenario === "extra-root" ? ["/sandbox"] : [], instructionSources: scenario === "instructions" ? ["extra"] : [],
         approvalsReviewer: scenario === "auto" ? "auto_review" : "user",
         sandbox: { type: scenario === "full" ? "dangerFullAccess" : "readOnly", networkAccess: scenario === "network" } });
       break;
     case "turn/start": {
-      check(++phase === 4 && params.threadId === threadId && params.input[0].text === "hello");
+      check(++phase === 4 && params.environments.length === 0 && params.threadId === threadId && params.input[0].text === "hello");
       if (scenario === "lost-start") process.exit(2);
       if (scenario === "blocked-start") continue;
       if (scenario === "early") notify("turn/started", { threadId, turn });
