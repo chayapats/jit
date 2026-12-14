@@ -1,5 +1,7 @@
 # Spec S16 — Rakazo-style persistent teammates on Jit
 
+**Proposed amendment for review, 2026-12-14.** [One chat for real work](S16-chat-first-harness.md) covers first-party harnesses, chat-first delivery and Bot groups. [ADR 0134](../adr/0134-s16-first-party-harness.md) and [ADR 0135](../adr/0135-s16-schway-transition.md) describe the proposed changes to engine ownership and the compatibility plan. The implemented baseline below remains in force pending agreement and delivery.
+
 Status: owner-confirmed product direction, 2026-11-05; implementation is in progress, not accepted parity. Parent: [#392](https://github.com/chayapats/jit/issues/392). [Delivery graph](../tickets/S16-rakazo-experience-roadmap.md). [ADR 0074](../adr/0074-rakazo-reuse-and-product-convergence.md).
 
 The [experience handoff](../design/S16-rakazo-experience.md) and [inspected Mobbin references](../design/S16-mobbin-research.md) supply UX16-01's concrete design input. Their proposed operations are not supported runtime contracts until implemented and tested.

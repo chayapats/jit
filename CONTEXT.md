@@ -12,6 +12,10 @@ Jit is a single-owner, self-hosted assistant with a team of persistent Bots, dur
 
 S15/S16 target terms below refine product intent. Definitions explicitly marked S14 retain their versioned implementation meaning until replacement contracts land; existing commands/stores are not reinterpreted by editing this glossary.
 
+**Harness session (S16 draft):** An instance of an official provider's agent operating on a bounded Jit assignment. It can carry native context across authorized turns. Jit retains the Bot identity, authority, conversation, evidence and responsibility. See the [proposed amendment](docs/specs/S16-chat-first-harness.md).
+
+**Bot group (S16 draft):** A conversation shared by the owner and selected Bots. A chosen lead coordinates one reply unless the owner directly addresses a member. Each membership interval determines which group messages and files are eligible for that Bot, subject to current access and explicit history sharing. Direct chats and private memory stay separate.
+
 **Owner:** The authenticated person who configures the installation, accepts obligations and grants execution or external actions. Model output, source content and inferred identity are not an owner.
 
 **Installation:** One owner's local application state, configuration and services. It is not a multi-user tenant.
