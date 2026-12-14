@@ -1,12 +1,13 @@
 import { afterEach, expect, test } from "bun:test";
-import { chatFixture } from "./fixtures/h16-chat";
+import { chatFixture, withPeerRoute, selectPeerRoute } from "./fixtures/h16-chat";
 import type { GroupChange } from "../src/s16/bots/groups";
 
 const clean: (() => Promise<void>)[] = [];
 afterEach(async () => { for (const close of clean.splice(0)) await close(); });
 
-async function setup() {
+async function setup(peer = false) {
   const fixture = await chatFixture(undefined, { tune(options) {
+    if (peer) options = withPeerRoute(options);
     const host = options.codexChat!;
     const parent = { turns: 1, activeMs: 30000, inputBytes: 65536, outputBytes: 32768, tools: 10 };
     return { ...options, bots: {}, conversation: { ...options.conversation, limits: { ...options.conversation.limits, modelCalls: 12 } },
@@ -89,4 +90,13 @@ test("a cancelled member cannot erase its sibling's contribution", async () => {
   expect(JSON.parse(replies[0]!.contentItems[0]!.text!).assignments).toMatchObject([
     { state: "completed", result: config.reply }, { state: "stopped", result: null },
   ]);
+});
+
+test("group peers retain an independent selection on the same account", async () => {
+  const { f, efforts, script, say, replies } = await setup(true);
+  selectPeerRoute(f);
+  script.calls = [{ tool: "delegate", arguments: { assignments: [{ to: "specialist", task: "Check dates" }] } }];
+  expect((await say("Check the date?", "choice")).state).toBe("completed");
+  expect(efforts).toEqual(["low", "low", "high"]);
+  expect(JSON.parse(replies[0]!.contentItems[0]!.text!).assignments[0].state).toBe("completed");
 });

@@ -106,3 +106,60 @@ browserTest.each([1440, 390])("actual S16 Bots: create from the card, chat, dele
     expect(errors).toEqual([]); expect(external).toEqual([]);
   } finally { await context.close(); await f.close(); }
 }, 90000);
+
+browserTest("reviewer shortcut and pending edit preserve the exact draft", async () => {
+  const f = await composedFixture("default", false, undefined, o => ({ ...o, bots: {} }));
+  const page = await browser.newPage({ locale: "en-US" });
+  page.setDefaultTimeout(7000);
+  try {
+    await wire(page, f, []);
+    await page.goto("http://localhost:3099/s16/chat/conversation");
+    await page.locator("#message").fill("add Ledger reviewer");
+    await page.locator("#message").press("Enter");
+    expect(await page.locator("#bot-name").inputValue()).toBe("Ledger");
+    f.service.bots!.proposeEdit(f.owner, "bot", 0, { contract: "s16-bot-draft/v1", name: "Pending",
+      responsibility: "Review the budget", selection: null, excluded: [], assignments: true });
+    await page.goto("http://localhost:3099/s16/bots");
+    await page.getByRole("region", { name: /Pending/ }).getByRole("button", { name: en["s16.bots.edit"], exact: true }).click();
+    expect(await page.locator("#bot-name").inputValue()).toBe("Pending");
+    expect(await page.locator("#bot-responsibility").inputValue()).toBe("Review the budget");
+  } finally { await page.close(); await f.close(); }
+});
+
+browserTest("lost group confirmation reuses the reviewed command and authentication failure clears private views", async () => {
+  const { chatFixture } = await import("./fixtures/h16-chat");
+  const { f } = await chatFixture(undefined, { tune: o => ({ ...o, bots: {} }) });
+  const page = await browser.newPage({ locale: "en-US" });
+  page.setDefaultTimeout(7000);
+  try {
+    await wire(page, f, []);
+    const payloads: string[] = [];
+    await page.route("**/groups/confirm", async route => {
+      const request = route.request();
+      payloads.push(request.postData()!);
+      if (payloads.length > 1) return route.fallback();
+      const result = await f.request(new URL(request.url()).pathname, "POST", request.postDataJSON(), { ...request.headers(), host: "localhost:3099" });
+      expect(result.ok).toBe(true);
+      await route.abort();
+    });
+    await page.goto("http://localhost:3099/s16/bots");
+    const groups = page.getByRole("region", { name: en["s16.groups.title"] });
+    const button = (name: string) => groups.getByRole("button", { name, exact: true });
+    await button(en["s16.groups.new"]).click();
+    await groups.locator("input[maxlength='50']").fill("Private group");
+    await button(en["s16.bots.review"]).click();
+    await button(en["s16.groups.confirm"]).click();
+    await groups.getByRole("alert").waitFor();
+    await button(en["s16.groups.confirm"]).click();
+    await button("Private group").waitFor();
+    expect(payloads).toHaveLength(2);
+    expect(payloads[1]).toBe(payloads[0]);
+    expect(f.service.bots!.groups!.list(f.owner)).toHaveLength(1);
+    await button(en["s16.bots.edit"]).click();
+    await button(en["s16.bots.review"]).click();
+    await page.route("**/groups/confirm", route => route.fulfill({ status: 403, json: { error: "authorization_required" } }));
+    await button(en["s16.groups.confirm"]).click();
+    await groups.waitFor({ state: "hidden" });
+    expect(await page.locator("body").innerText()).not.toContain("Private group");
+  } finally { await page.close(); await f.close(); }
+});

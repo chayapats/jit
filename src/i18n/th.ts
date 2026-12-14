@@ -6503,6 +6503,7 @@ export const th = {
   "s16.bots.importFailed": "ใช้ไฟล์นี้ไม่ได้ ({reason})",
   "s16.bots.name": "ชื่อ",
   "s16.bots.responsibility": "หน้าที่",
+  "s16.bots.roleTooLong": "ย่อหน้าที่ของ Bot เพื่อให้มีพื้นที่สำหรับข้อความสนทนา",
   "s16.bots.responsibilityHint": "สิ่งที่ Bot นี้ดูแล โดยยังทำงานภายใต้กฎของคุณเท่านั้น",
   "s16.bots.model": "โมเดล",
   "s16.bots.modelDefault": "ใช้ค่าเริ่มต้นของเครื่องนี้",

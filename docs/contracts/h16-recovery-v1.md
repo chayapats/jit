@@ -15,7 +15,7 @@ manifest until all required stores open. After rename the new manifest owns
 the ledgers even if a directory sync fails.
 
 Under the maintenance lease, supply the verified executing package SHA-256
-to the protected harnessRecovery port. Retain both digests in independent
+to the protected harnessRecovery port. Retain the original capture time and both digests in independent
 protected custody. Check assertCurrent during preparation and again before
 activation under the same fence. A partial point without its original receipt
 requires a fresh capture. The port checks only selected SQL custody. It has

@@ -8,7 +8,7 @@ import { chatFixture } from "./fixtures/h16-chat";
 const clean: (() => Promise<void>)[] = [];
 afterEach(async () => { for (const close of clean.splice(0)) await close(); });
 
-async function setup() {
+async function setup(instruction = "Read the plan") {
   const { f, config, script } = await chatFixture(undefined, { tune(options) {
     const host = options.codexChat!;
     return { ...options, routines: {}, codexChat: { ...host, current(work, binding) {
@@ -26,7 +26,7 @@ async function setup() {
   config.reply = JSON.stringify({ findings: [{ source: 1, quote: "Before" }], assessment: "Check the date." });
   const service = () => f.service.routines!;
   const proposal = service().propose(f.owner, { contract: "s16-routine-draft/v1", conversationId: "conversation", name: "Review",
-    instruction: "Read the plan", schedule: { kind: "daily", time: "00:01" }, timezone: "UTC", misfire: "coalesce", quiet: false,
+    instruction, schedule: { kind: "daily", time: "00:01" }, timezone: "UTC", misfire: "coalesce", quiet: false,
     limits: { maxRuns: 3, endsAt: 400000 }, scope: { purposeId: "purpose", resourceIds: ["account"], access: "read" } });
   const command = (body: object) => service().command(f.owner, body);
   const routine = command({ kind: "routine.confirm", requestId: "confirm", draft: proposal.draft, proposalHash: proposal.proposalHash }).routine!;
@@ -94,4 +94,37 @@ test("signed and file events only update the pending slot, invalidate stale star
   await f.service.drain();
   expect(config.launches).toBe(0);
   expect(rows()[0]!.state).toBe("refused");
+});
+
+test("the same owner can clarify an ambiguous occurrence without a second start", async () => {
+  const { f, service, rows, config, command, start } = await setup("Fix issue #1 or #2");
+  config.intent = "ambiguous";
+  command(start);
+  await f.service.drain();
+  const row = rows()[0]!;
+  expect(row).toMatchObject({ state: "needs_you", code: "material_ambiguity" });
+  const before = config.launches;
+  const request = f.service.conversation.view(f.owner, row.requestId!);
+  config.intent = "inspect";
+  f.service.conversation.submit(f.owner, { contract: "s15-conversation/v1", conversationId: "conversation",
+    requestId: "clarify", text: "Fix issue #1", continuation: { requestId: row.requestId!, revision: request.revision } });
+  await f.service.drain();
+  // The reply may be insufficient to authorize an issue operation. It still gets its guarded interpretation.
+  expect(config.launches).toBe(before + 1);
+  expect(rows()[0]!.code).not.toBe("owner_start_required");
+  expect(service().routine(start.routineId)!.runsUsed).toBe(1);
+});
+
+test("acknowledging a historical occurrence preserves a newer claimed start", async () => {
+  const { f, rows, config, command, start } = await setup();
+  config.intent = "ambiguous";
+  const first = command(start).routine!;
+  await f.service.drain();
+  expect(rows()[0]!.state).toBe("needs_you");
+  config.intent = "inspect";
+  const next = command({ kind: "routine.run_now", requestId: "next", routineId: first.id, expectedRevision: first.revision }).routine!;
+  command({ kind: "routine.acknowledge", requestId: "ack", routineId: first.id, expectedRevision: next.revision, occurrenceId: start.occurrenceId });
+  await f.service.drain();
+  expect(config.launches).toBe(3);
+  expect(rows().find(row => row.id !== start.occurrenceId)!.code).not.toBe("owner_start_required");
 });

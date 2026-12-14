@@ -97,6 +97,8 @@ export function openCodexChat(options: {
   }
   // Only a live parent awaiting its own tool call may sponsor an assignment.
   const parents = new Map<string, { work: Input["work"]; guard(): void; signal: AbortSignal }>();
+  // Only live, tool-free child cleanup can be awaited. Lost attempts remain fenced by the durable journal.
+  const children = new Map<string, Promise<void>>();
   async function run(input: Input) {
     const { work, request, signal } = input;
     const authority = request.phase === "interpretation" ? request.interpretation!.authority : request.authority!;
@@ -129,7 +131,12 @@ export function openCodexChat(options: {
     }
     const { binding, pin, connection } = resolve(work.authority);
     const { route, instanceId } = binding;
-    if (parent && !equal(binding, resolve(parent.work.authority).binding)) throw new AppError("selection_pinned");
+    if (parent) {
+      const sponsor = resolve(parent.work.authority).binding;
+      if (assignment?.kind === "peer" ? sponsor.instanceId !== binding.instanceId || sponsor.revision !== binding.revision ||
+          !equal(sponsor.route.account, route.account) || !equal(sponsor.route.billing, route.billing) ||
+          !equal(sponsor.route.recipient, route.recipient) : !equal(binding, sponsor)) throw new AppError("selection_pinned");
+    }
     if (authority.id !== work.authority.id || authority.route.model !== route.modelId ||
         authority.route.provider !== route.provider || input.previousPin && input.previousPin !== pin) {
       throw new AppError("selection_pinned");
@@ -163,6 +170,8 @@ export function openCodexChat(options: {
     if (Buffer.byteLength(text) > limit.inputBytes) throw new AppError("harness_input_limit");
     const turn = budget.reserve(actor, { attemptId, child: childId, allocateChild: !!parent, limit,
       signal: parent ? AbortSignal.any([signal, parent.signal]) : signal, guard });
+    const cleanup = childId ? Promise.withResolvers<void>() : undefined;
+    if (cleanup) children.set(attemptId, cleanup.promise);
     let session: HarnessSession | undefined;
     let closed = false, exited = true;
     try {
@@ -237,19 +246,28 @@ export function openCodexChat(options: {
       guard();
       if (!terminal || !result.trim()) throw new AppError("conversation_run_incomplete");
       content(result, limit.outputBytes);
-      return { text: result, pin, publish: (write: () => undefined) => budget.publish(actor, attemptId, guard, write) };
+      return { text: result, pin, async publish(write: () => undefined) {
+        const pending = budget.inspect(workId).attempts.flatMap(other =>
+          other.child && other.state === "unknown" && children.has(other.id) ? [children.get(other.id)!] : []);
+        if (pending.length) await Promise.all(pending);
+        return budget.publish(actor, attemptId, guard, write);
+      } };
     } catch (error) {
       turn.stop();
       if (error instanceof AppError || error instanceof PolicyError) throw error;
       throw new AppError("harness_unavailable");
     } finally {
-      if (!closed) {
-        await session?.close();
-        // No child or confirmed process exit releases concurrency. The turn stays charged even on failure.
-        // Never derive an external outcome from the provider exit.
-        if (exited && budget.inspect(workId).attempts.some(a => a.id === attemptId && a.state === "unknown")) {
-          budget.settle(workId, attemptId, { processExited: true, leaseReleased: true, effectsKnown: tools?.research?.effectsKnown() ?? true, providerTokens: null }, "remote_verified");
+      try {
+        if (!closed) {
+          await session?.close();
+          // No child or confirmed process exit releases concurrency. The turn stays charged even on failure.
+          // Never derive an external outcome from the provider exit.
+          if (exited && budget.inspect(workId).attempts.some(a => a.id === attemptId && a.state === "unknown")) {
+            budget.settle(workId, attemptId, { processExited: true, leaseReleased: true, effectsKnown: tools?.research?.effectsKnown() ?? true, providerTokens: null }, "remote_verified");
+          }
         }
+      } finally {
+        if (cleanup) { children.delete(attemptId); cleanup.resolve(); }
       }
     }
   }

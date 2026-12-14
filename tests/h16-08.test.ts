@@ -129,12 +129,12 @@ test("a held calendar disclosure keeps the report and an exact separate card wit
   expect(f.google.mutationCalls).toBe(0);
 });
 
-async function connected() {
+async function connected(padding = "") {
   const methods: string[] = [];
   const server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch(request) {
     methods.push(request.method);
     if (request.method === "POST") return new Response("not accepted", { status: 422 });
-    return Response.json({ result: "Jasper launches in March" });
+    return Response.json({ result: "Jasper launches in March" + padding });
   } });
   clean.push(async () => { server.stop(true); });
   const { connect } = await import("node:net");
@@ -350,4 +350,23 @@ test("a missing Calendar capability leaves the requested brief downloadable with
   const response = await f.request("/api/s16/client/requests/research/artifacts/" + row.artifacts![0]!.id);
   expect(response.status).toBe(200);
   expect(await response.text()).toContain("Friday");
+});
+
+test("a large connected read keeps its bounded excerpt and read-only assessment", async () => {
+  const { f, config, replies } = await connected("x".repeat(40000) + "hidden suffix");
+  config.reply = JSON.stringify({ findings: [{ source: 1, quote: "Jasper launches in March" }], assessment: "The schedule looks tight." });
+  const row = await f.chat("Search Catalog for Jasper");
+  expect(row.result).toContain("The schedule looks tight.");
+  expect(replies[0]!.contentItems[0]!.text).not.toContain("hidden suffix");
+  expect(JSON.parse(replies[0]!.contentItems[0]!.text!).truncated).toBe(true);
+});
+
+test("a failed browser read leaves a file-only partial report available", async () => {
+  const { script, upload } = await setup();
+  const { file, send } = await upload();
+  script.calls = [file, { tool: "protected_browser", arguments: { kind: "read", generation: 99 } },
+    { tool: "file_create", arguments: { findings: [{ source: 1, quote: "Friday" }], assessment: "" } }];
+  const row = await send("Read the page and create a report");
+  expect(row).toMatchObject({ state: "completed", code: "partial_result" });
+  expect(row.result).toContain("Friday");
 });

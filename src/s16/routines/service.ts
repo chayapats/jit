@@ -237,7 +237,10 @@ export class RoutineService<Actor> {
         const occurrence = this.occurrences(routine.id).find(row => row.id === raw.occurrenceId);
         if (!occurrence || !["unknown", "needs_you"].includes(occurrence.state) || occurrence.acknowledged) bad("occurrence_not_waiting", 409);
         // An owner statement that they handled it; it never certifies the effect outcome.
-        occurrence!.acknowledged = true; this.#saveOccurrence(occurrence!); bump(); return receipt(routine);
+        occurrence!.acknowledged = true; this.#saveOccurrence(occurrence!);
+        // Like seen, this records attention without changing the authority of a different start.
+        if (!this.options.requireOwnerStart) bump();
+        return receipt(routine);
       }
       case "routine.source.create": {
         live(); return this.#createSource(actor, routine, raw.source, bump, receipt);
@@ -429,7 +432,8 @@ export class RoutineService<Actor> {
     const routine = this.routine(pin.routineId);
     const row = this.occurrences(pin.routineId).find(item => item.id === pin.occurrenceId);
     if (!routine || !row?.start || row.start.revision !== routine.revision || row.requestId !== requestId ||
-        !["dispatching", "submitted", "running"].includes(row.state)) return bad("owner_start_required", 409);
+        !(["dispatching", "submitted", "running"].includes(row.state) ||
+          row.state === "needs_you" && row.code === "material_ambiguity" && !row.acknowledged)) return bad("owner_start_required", 409);
     const actor = this.options.owner(routine.owner);
     if (!actor) return bad("owner_changed", 409);
     this.#checkScope(actor, routine);

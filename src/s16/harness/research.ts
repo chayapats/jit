@@ -12,7 +12,7 @@ import type { createFileWorkflow } from "../files/workflow";
 type Work = ConversationPolicyWork;
 type Port = ConversationToolPort<Work>;
 type Source = { resource: Ref; label: string; fence: Ref; port: Port };
-type Evidence = { label: string; text: string; page: boolean; truncated: boolean };
+type Evidence = { label: string; text: string; truncated: boolean };
 type Options = {
   disclosure: DisclosureService;
   sources(work: WorkAuthority): readonly Ref[];
@@ -105,7 +105,6 @@ export function createResearchPort(options: Options): ResearchPort<Work> {
       function render(value: unknown): string {
         exact(value, ["findings", "assessment"]);
         if (!Array.isArray(value.findings) || !value.findings.length || value.findings.length > 8) unavailable();
-        let citedPage = false;
         const lines = value.findings.map(finding => {
           exact(finding, ["source", "quote"]);
           if (!Number.isSafeInteger(finding.source) || typeof finding.quote !== "string") unavailable();
@@ -115,12 +114,12 @@ export function createResearchPort(options: Options): ResearchPort<Work> {
             content(finding.quote, 512);
             if (!source.text.includes(finding.quote)) unavailable();
           } else if (finding.quote !== "") unavailable();
-          citedPage ||= source.page;
           return (finding.quote ? "“" + finding.quote.replace(/\s+/g, " ") + "” " : "") + "[" + finding.source + "] " + source.label;
         });
-        if (site && !citedPage) unavailable();
         if (typeof value.assessment !== "string") unavailable();
-        if (value.assessment.trim() && !actionExpected && !calendarRequested && !connectors.length && !outcomes.length) {
+        // Service status is supplied separately by Jit. Never present a model's completion claim as a receipt.
+        const statusClaim = (calendarRequested || connectors.length > 0) && /\b(?:created|sent|published|deleted|updated|scheduled|booked|completed|succeeded)\b|(?:สร้าง|ส่ง|เผยแพร่|ลบ|อัปเดต|บันทึก)(?:สำเร็จ|แล้ว)/iu.test(value.assessment);
+        if (value.assessment.trim() && !actionExpected && !attempts.size && !statusClaim) {
           content(value.assessment, 2048);
           if (/https?:|www\.|\]\(|\[\d+\]/i.test(value.assessment)) unavailable();
           lines.push(dictionary["s16.research.assessment"] + " — " + value.assessment);
@@ -188,7 +187,7 @@ export function createResearchPort(options: Options): ResearchPort<Work> {
                   bytes.set(image.sha256, data);
                   images.push("data:" + image.mediaType + ";base64," + Buffer.from(data).toString("base64"));
                   const file = request.fileInputs!.find(f => f.id === image.reference)!;
-                  pixels.push({ name: file.name, source: evidence.push({ label: file.name, text: "", page: false, truncated: false }) });
+                  pixels.push({ name: file.name, source: evidence.push({ label: file.name, text: "", truncated: false }) });
                 }
                 if (images.join("").length > 32768) throw new AppError("harness_input_limit");
                 media.hooks.beforeSend(bytes);
@@ -206,15 +205,15 @@ export function createResearchPort(options: Options): ResearchPort<Work> {
                 const link = new URL(url);
                 if (!["http:", "https:"].includes(link.protocol) || link.username || link.password) unavailable();
                 content(text, 32768);
-                source = { text, label: link.href, page: true, truncated };
+                source = { text, label: link.href, truncated };
               } else if (kind === "file") {
                 const chunk = JSON.parse(result.content);
                 const file = request.fileInputs!.find(f => f.id === chunk.id)!;
-                source = { text: chunk.text, label: file.name, page: false, truncated: false };
+                source = { text: chunk.text, label: file.name, truncated: false };
               } else {
-                source = { text: result.content, label: label!, page: false, truncated: result.content.endsWith("[truncated]") };
+                source = { text: result.content, label: label!, truncated: result.content.endsWith("[truncated]") };
               }
-              content(source.text, 32768);
+              content(source.text, kind === "read" ? 65536 : 32768);
               // Bind only what is returned. Never cite a truncated-away suffix.
               const bounded = Buffer.from(source.text).subarray(0, 6144).toString("utf8").replace(/�+$/, "");
               const number = evidence.push({ ...source, text: bounded, truncated: source.truncated || bounded !== source.text });
