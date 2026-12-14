@@ -5,19 +5,24 @@ import type { ClientBot } from "../client/contracts";
 import type { Copy } from "./copy";
 
 /** The owner reviews membership and each earlier message before confirming one group change. */
-export function Groups({ client, t, bots, open, changed }: {
-  client: JitClient; t: Copy; bots: ClientBot[]; open(id: string): void; changed(): void;
+export function Groups({ client, t, bots, open, changed, onFailure }: {
+  client: JitClient; t: Copy; bots: ClientBot[]; open(id: string): void; changed(): void; onFailure(error: unknown): boolean;
 }) {
   const [groups, setGroups] = useState<BotGroup[]>([]);
   const [draft, setDraft] = useState<GroupChange>();
-  const [preview, setPreview] = useState<GroupPreview>();
+  const [preview, setPreview] = useState<GroupPreview & { requestId: string }>();
   const [entries, setEntries] = useState<GroupPreview["material"]>([]);
   const [busy, setBusy] = useState(false), [failed, setFailed] = useState(false);
   const eligible = bots.filter(bot => bot.state === "active");
   const label = (id: string) => eligible.find(bot => bot.id === id)?.name || (eligible.some(bot => bot.main && bot.id === id) ? t("s16.bots.mainName") : id);
+  function failure(error: unknown) {
+    if (onFailure(error)) {
+      setGroups([]); setEntries([]); change();
+    } else setFailed(true);
+  }
   useEffect(() => {
     const abort = new AbortController();
-    void client.groups(abort.signal).then(setGroups, () => { if (!abort.signal.aborted) setFailed(true); });
+    void client.groups(abort.signal).then(setGroups, error => { if (!abort.signal.aborted) failure(error); });
     return () => abort.abort();
   }, [client]);
   function change(next?: GroupChange) { setDraft(next); setPreview(undefined); setFailed(false); }
@@ -29,17 +34,18 @@ export function Groups({ client, t, bots, open, changed }: {
       setEntries(group ? await client.groupHistory(group.id) : []);
       change({ id: group?.id ?? null, revision: group?.revision ?? 0, name: group?.name ?? "", lead,
         members: ids.length ? ids : [lead], archived: false, share: null });
-    } catch { setFailed(true); } finally { setBusy(false); }
+    } catch (error) { failure(error); } finally { setBusy(false); }
   }
   async function review() {
     if (!draft) return;
     setBusy(true); setFailed(false);
     try {
-      if (!preview) return setPreview(await client.previewGroup(draft));
-      const saved = await client.confirmGroup(preview, crypto.randomUUID());
+      if (!preview) return setPreview({ ...await client.previewGroup(draft), requestId: crypto.randomUUID() });
+      const { requestId, ...reviewed } = preview;
+      const saved = await client.confirmGroup(reviewed, requestId);
       setGroups(current => [saved, ...current.filter(item => item.id !== saved.id)]);
       change(); changed();
-    } catch { setPreview(undefined); setFailed(true); } finally { setBusy(false); }
+    } catch (error) { failure(error); } finally { setBusy(false); }
   }
   return <section aria-labelledby="groups-title">
     <h2 id="groups-title">{t("s16.groups.title")}</h2>

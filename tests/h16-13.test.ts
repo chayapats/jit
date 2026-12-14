@@ -113,3 +113,15 @@ test("group files require the current interval or an exact share, and withdrawal
   expect(groups().entries(f.owner, room.id)).toEqual([]);
   await expect(send("withdrawn")).rejects.toThrow();
 });
+
+test("completed derived replies survive a roster edit but disappear when their source is stopped", async () => {
+  const { f, say, update, groups, room } = await setup();
+  await say("Original question?", "original");
+  await say("Dependent question?", "dependent");
+  update({ members: ["bot", "specialist"] });
+  const read = () => f.service.conversation.view(f.owner, "dependent").result;
+  expect(read()).toBeTruthy();
+  f.service.conversation.stop(f.owner, "original");
+  expect(read()).toBeNull();
+  expect(groups().entries(f.owner, room.id)).toEqual([]);
+});

@@ -68,6 +68,7 @@ export class BotDirectory<Owner> {
   groups?: import("./groups").GroupDirectory<Owner>;
   constructor(readonly options: BotDirectoryOptions<Owner>) {
     this.store = new ProtectedDataStore(options.path, options.installationId, options.create, 0x4a494236, BOTS_SCHEMA_V1, false, options.groupContract ? [1, 2] : [1]);
+    this.store.db.exec("CREATE TABLE IF NOT EXISTS pending_profile_edits (request_id TEXT PRIMARY KEY, payload_hash TEXT NOT NULL, generation INTEGER NOT NULL)");
   }
   close(): void { this.store.close(); }
 
@@ -182,7 +183,10 @@ export class BotDirectory<Owner> {
   }
   #responsibility(value: unknown): string {
     if (typeof value !== "string" || [...value].length > botLimits.responsibilityChars) throw new AppError("invalid_bot_responsibility");
-    if (value.trim()) content(value, botLimits.responsibilityChars * 4); return value.trim();
+    if (value.trim()) content(value, botLimits.responsibilityChars * 4);
+    // Leave room for 4 KiB history, the Bot name, instructions and the owner message in an 8 KiB turn.
+    if (this.options.groupContract && Buffer.byteLength(JSON.stringify(value.trim())) > botLimits.harnessRoleBytes) throw new AppError("invalid_bot_responsibility");
+    return value.trim();
   }
   #propose(owner: Owner | null, draft: BotDraft, source: BotSource, missing: string[], resources: BotResourceChoice[], policyRevision: number, edit?: BotProposal["edit"]): BotProposal {
     const value = { draft, source, policyRevision, resources, missing, ...(edit ? { edit } : {}) };
@@ -283,6 +287,8 @@ export class BotDirectory<Owner> {
     const prior = this.store.db.query<{ payload_hash: string; result_json: string }, [string]>("SELECT payload_hash,result_json FROM commands WHERE id=?").get(command.requestId);
     if (prior) { this.#owner(owner); if (prior.payload_hash !== hash) throw new AppError("request_id_conflict", 409); return JSON.parse(prior.result_json) as BotReceipt; }
     this.#owner(owner);
+    const pending = this.store.db.query<{ payload_hash: string }, [string]>("SELECT payload_hash FROM pending_profile_edits WHERE request_id=?").get(command.requestId);
+    if (pending && pending.payload_hash !== hash) throw new AppError("request_id_conflict", 409);
     return this.#execute(owner, command, hash);
   }
   /** Inside the caller's transaction: record the command's receipt with its change. */
@@ -366,16 +372,28 @@ export class BotDirectory<Owner> {
     if (proposal.edit) {
       const { botId, revision, impact, restricts } = proposal.edit;
       const current = this.profile(botId);
+      const pending = this.store.db.query<{ generation: number }, [string]>("SELECT generation FROM pending_profile_edits WHERE request_id=?").get(command.requestId);
+      const live = this.impact(owner, botId);
+      // A previously committed stop can remove a reviewed row. New or changed work always needs review.
+      const unchanged = pending ? restricts && pending.generation === policy.ownerGeneration &&
+        same(live.routines, impact.routines) && live.running.every(row => impact.running.some(original => same(row, original))) : same(live, impact);
       if (!current || current.state !== "active" || current.revision !== revision ||
           policy.revision !== proposal.policyRevision || !same(this.options.resources(owner), proposal.resources) ||
-          !same(this.impact(owner, botId), impact)) throw new AppError("stale_proposal", 409);
+          !unchanged) throw new AppError("stale_proposal", 409);
       const draft = this.#draft(owner, proposal.draft);
       const { picture: _picture, memory: _memory, ...prior } = current;
       const { contract: _contract, ...fields } = draft;
       const next: BotRecord = { ...prior, ...fields, revision: revision + 1, updatedAt: this.options.now() };
       // Finish revocation before committing an edit. A failed stop never widens access.
-      if (restricts) for (const row of impact.running) this.options.conversations.stop(owner, row.requestId);
+      if (restricts && live.running.length) {
+        if (!pending) this.store.transaction(() => {
+          this.store.capacity();
+          this.store.db.query("INSERT INTO pending_profile_edits VALUES (?,?,?)").run(command.requestId, hash, policy.ownerGeneration);
+        });
+        for (const row of live.running) this.options.conversations.stop(owner, row.requestId);
+      }
       return this.store.transaction(() => {
+        this.store.db.query("DELETE FROM pending_profile_edits WHERE request_id=?").run(command.requestId);
         this.#save(next);
         proposal.state = "accepted"; proposal.botId = botId; this.#saveProposal(proposal);
         return this.#done(command, hash, this.#receipt(command, next, proposal, owner, restricts ? impact.running.length : 0));

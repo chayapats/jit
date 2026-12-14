@@ -611,6 +611,17 @@ export class ConversationApplication<OwnerActor, WorkContext> {
   private publication(request: ConversationRequest): void {
     if (request.state !== "completed" || request.result === null || !request.authority) throw new AppError("result_unavailable", 409);
     this.guardSources(request);
+    this.guardGroupHistory(request);
+  }
+  /** Dependencies include transitive answer sources. Revalidate each once without requiring old roster revisions. */
+  private guardGroupHistory(request: ConversationRequest): void {
+    for (const key of request.group?.dependencies ?? []) {
+      const prior = this.store.request(key);
+      if (!prior.group || prior.receipt.conversationId !== request.receipt.conversationId ||
+          !this.options.memory?.allowHistory(key, prior.command.text) || prior.state !== "completed" ||
+          prior.result === null || !prior.authority) throw new AppError("memory_context_stale");
+      this.guardSources(prior);
+    }
   }
   private guardSources(request: ConversationRequest): void {
     const work = this.options.policy.open(request.authority!);
@@ -790,12 +801,7 @@ export class ConversationApplication<OwnerActor, WorkContext> {
       }
       if (current.group) {
         this.options.groups!.guard(current);
-        for (const key of current.group.dependencies) {
-          const prior = this.store.request(key);
-          if (!prior.group || prior.receipt.conversationId !== current.receipt.conversationId ||
-              !this.options.memory?.allowHistory(key, prior.command.text)) throw new AppError("memory_context_stale");
-          this.publication(prior);
-        }
+        this.guardGroupHistory(current);
       }
       if (current.research) this.options.research!.guard(work);
       if (current.phase === "work" && current.skillUses?.length) { if (!this.options.skills) throw new AppError("skills_required", 503); this.options.skills.guard(work, current); }

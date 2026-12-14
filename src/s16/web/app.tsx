@@ -126,7 +126,7 @@ function App() {
     // A lost mutation reply alone does not revoke the established session needed to recover its exact identity.
     // Retain only capabilities in that case; private bootstrap metadata and every view still have to be read again.
     setBoot(current => retainMutationSession && current ? { contract: current.contract, capabilities: current.capabilities, conversations: [], needsYou: [] } : null);
-    setExportOpen(false); setSnapshot(null); setBotsData(null); setConnectionsData(null); setRoutineAttention(null); setConnectionSeed(null); setRoutineSeed(null); setBotsPage(current => current?.kind === "new" ? { kind: "new" } : current);
+    setExportOpen(false); setSnapshot(null); setBotsData(null); setConnectionsData(null); setRoutineAttention(null); setConnectionSeed(null); setRoutineSeed(null); setBotsPage(current => current?.kind === "new" ? { kind: "new" } : current?.kind === "bot" ? { kind: "bot", id: current.id } : current);
     searchSource.current = null; historicalTarget.current = null; historicalFocus.current = null; setHistoricalRow(null); needsYouReturnFocus.current = null; setNeedsYouScreen(null); setPreview(null);
   }
   function hidePrivate(error: unknown, retainMutationSession = false) {
@@ -359,7 +359,7 @@ function App() {
       const localized = t("s16.bots.createPrompt");
       const create = /^(?:create|add) (?:a |an )?(?:bot (?:named |called )?(.{1,60})|(.{1,60}) (?:bot|reviewer))$/iu.exec(text);
       if (create || text.startsWith(localized + " ")) {
-        const name = text.startsWith(localized + " ") ? text.slice(localized.length + 1) : create?.[1] ?? text.replace(/^(?:create|add) (?:a |an )?/iu, "").replace(/ bot$/iu, "");
+        const name = text.startsWith(localized + " ") ? text.slice(localized.length + 1) : create?.[1] ?? create?.[2] ?? "";
         openBots({ kind: "new", seed: { contract: "s16-bot-draft/v1", name, responsibility: "", excluded: [], assignments: true, selection: null } });
         return;
       }
@@ -509,7 +509,7 @@ function App() {
               {/* BOT16-01: a Bot the main Bot proposed in this request waits on its exact card; nothing exists before the owner accepts it. */}
               {botsData?.proposals.filter(item => item.source.kind === "chat" && item.source.requestId === row.requestId).map(item => <BotProposalCard key={item.id} client={client} t={t} proposal={item} choices={botsData}
                 onAccepted={receipt => { setBotsData(current => current ? { ...current, proposals: current.proposals.filter(other => other.id !== item.id) } : current); void bootstrap(); if (receipt.bot) openBots({ kind: "bot", id: receipt.bot.id }); }}
-                onEdit={value => openBots({ kind: "new", seed: value.draft })} onDismissed={() => setBotsData(current => current ? { ...current, proposals: current.proposals.filter(other => other.id !== item.id) } : current)} onFailure={hidePrivate} />)}
+                onEdit={value => openBots(value.edit ? { kind: "bot", id: value.edit.botId, seed: value.draft } : { kind: "new", seed: value.draft })} onDismissed={() => setBotsData(current => current ? { ...current, proposals: current.proposals.filter(other => other.id !== item.id) } : current)} onFailure={hidePrivate} />)}
             </div></article>)}
         </>}
         {needsYouScreen && <ComputerScreen key="needs-you-screen" client={client} t={t} vmId={needsYouScreen.vmId} title={needsYouScreen.title} onClose={() => { needsYouReturnFocus.current = needsYouScreen.cardId; setNeedsYouScreen(null); void refresh(); }} onFailure={hidePrivate} />}

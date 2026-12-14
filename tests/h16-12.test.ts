@@ -60,3 +60,27 @@ test("a restrictive edit stops active work while the reviewed role applies to ne
   await f.chat("Hello again", "fresh");
   expect(prompts.at(-1)).toMatchObject({ history: [], data: { memory: null, profile: { responsibility: "Check totals" } } });
 });
+
+test("an exact restrictive edit survives a crash between a stop and the profile commit", async () => {
+  const { f, hold, edit, accept } = await setup();
+  const gate = hold(), running = f.chat("Hello", "active");
+  await gate.entered.promise;
+  const proposal = edit({ memory: false });
+  const port = f.service.bots!.options.conversations, stop = port.stop;
+  port.stop = (...args) => { stop(...args); throw Error("interrupted"); };
+  expect(() => accept(proposal, "restrict")).toThrow("interrupted");
+  gate.release.resolve();
+  expect((await running).state).toBe("stopped");
+  await f.reopen();
+  expect(() => accept(proposal, "different")).toThrow("stale_proposal");
+  const result = accept(proposal, "restrict");
+  expect(result).toMatchObject({ stopped: 1, bot: { memory: false, revision: 1 } });
+  expect(accept(proposal, "restrict")).toEqual(result);
+});
+
+test("validate the serialized profile before committing an oversized role", async () => {
+  const { edit, accept, f } = await setup();
+  expect(() => edit({ responsibility: "🌙".repeat(2000) })).toThrow("invalid_bot_responsibility");
+  accept(edit({ responsibility: "ก".repeat(1000) }), "ok");
+  expect((await f.chat("Hi")).state).toBe("completed");
+});

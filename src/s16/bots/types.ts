@@ -7,7 +7,7 @@ import type { Ref, Selection } from "../../s15/policy";
  */
 
 /** Owner-visible bounds. A Bot's name and responsibility are owner-confirmed text. */
-export const botLimits = Object.freeze({ nameChars: 60, responsibilityChars: 2000, bots: 32, proposals: 64, exportBytes: 16384, excluded: 32 });
+export const botLimits = Object.freeze({ nameChars: 60, responsibilityChars: 2000, harnessRoleBytes: 3072, bots: 32, proposals: 64, exportBytes: 16384, excluded: 32 });
 
 /** Where a profile came from. `main` is the installation's main Bot; `configured` is a Bot named by the installed policy. */
 export type BotOrigin = "main" | "configured" | "created";
