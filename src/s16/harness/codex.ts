@@ -1,0 +1,234 @@
+import type { ChildProcessWithoutNullStreams } from "node:child_process";
+import type { RequestId } from "../../../third_party/codex/types/RequestId";
+import type { ApprovalsReviewer } from "../../../third_party/codex/types/v2/ApprovalsReviewer";
+import type { AskForApproval } from "../../../third_party/codex/types/v2/AskForApproval";
+import type { SandboxMode } from "../../../third_party/codex/types/v2/SandboxMode";
+import type { PermissionGrantScope } from "../../../third_party/codex/types/v2/PermissionGrantScope";
+import type { TurnInterruptParams } from "../../../third_party/codex/types/v2/TurnInterruptParams";
+import type { TurnStatus } from "../../../third_party/codex/types/v2/TurnStatus";
+import type { HarnessEvent, HarnessObservation, HarnessRequest, HarnessScope, HarnessSession } from "./session";
+import { childLines } from "./stdio";
+
+type RecordValue = Record<string, unknown>;
+const object = (value: unknown): RecordValue => {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) throw new Error("invalid_object");
+  return value as RecordValue;
+};
+const id = (value: unknown) => {
+  if (typeof value !== "string" || !/^[A-Za-z0-9_.:-]{1,160}$/.test(value)) throw new Error("invalid_id");
+  return value;
+};
+const rpcId = (value: unknown): RequestId => typeof value === "number" && Number.isSafeInteger(value) ? value : id(value);
+const policy = {
+  approvalPolicy: "on-request" satisfies AskForApproval,
+  approvalsReviewer: "user" satisfies ApprovalsReviewer,
+  sandbox: "read-only" satisfies SandboxMode,
+};
+const ignored = new Set([
+  "configWarning", "remoteControl/status/changed", "thread/started", "thread/status/changed",
+  "thread/readState/changed", "account/rateLimits/updated", "thread/tokenUsage/updated",
+  "item/reasoning/summaryTextDelta", "item/reasoning/summaryPartAdded", "item/reasoning/textDelta",
+]);
+
+/** Trusted host inputs only. The launcher owns qualification of the binary, account and isolated environment. */
+export interface CodexAttempt extends HarnessScope {
+  readonly child: ChildProcessWithoutNullStreams;
+  readonly model: string;
+  readonly userId: string;
+  readonly cwd: string;
+  readonly timeoutMs: number;
+  readonly signal: AbortSignal;
+}
+
+/**
+ * Take ownership of one freshly isolated process. No ambient launcher or model route is installed here.
+ * This transport checks the negotiated read-only profile. It cannot certify tool isolation or billing.
+ */
+export async function openCodexSession(input: CodexAttempt): Promise<HarnessSession> {
+  const { signal, instanceId, attemptId, model, userId, cwd, timeoutMs } = input;
+  let threadId = "", turnId = "", sequence = 0;
+  let dispatched = false, acknowledged = false, started = false, interrupted = false, closed = false;
+  let expected = 0;
+  let pending: PromiseWithResolvers<void> | undefined;
+  const callbacks = new Map<HarnessRequest, RequestId>();
+  const seen = new Set<RequestId>();
+  let stream!: ReadableStreamDefaultController<HarnessEvent>;
+  const events = new ReadableStream<HarnessEvent>({
+    start(controller) { stream = controller; },
+    cancel() { return stop(false); },
+  }, { highWaterMark: 64 });
+  const channel = childLines(input.child, receive, fail);
+  const timer = setTimeout(fail, timeoutMs > 0 && timeoutMs <= 3_600_000 ? timeoutMs : 1);
+  signal.addEventListener("abort", fail, { once: true });
+
+  function stop(complete: boolean) {
+    if (!closed) {
+      closed = true;
+      clearTimeout(timer);
+      signal.removeEventListener("abort", fail);
+      callbacks.clear();
+      const error = new Error(dispatched ? "harness_outcome_unknown" : "harness_unavailable");
+      pending?.reject(error);
+      pending = undefined;
+      if (complete) stream.close();
+      else stream.error(error);
+    }
+    return channel.close();
+  }
+  function fail() { void stop(false); }
+  function send(frame: unknown) {
+    try { channel.write(frame); }
+    catch { fail(); }
+  }
+  function call(n: number, method: string, params: object): Promise<void> {
+    if (closed || pending) throw new Error("harness_unavailable");
+    const response = Promise.withResolvers<void>();
+    pending = response;
+    expected = n;
+    send({ id: n, method, params });
+    return response.promise;
+  }
+  function emit(data: HarnessObservation) {
+    if ((stream.desiredSize ?? 0) < 1) throw new Error("overflow");
+    stream.enqueue({ ...data, instanceId, attemptId, sequence: ++sequence, threadId, turnId });
+  }
+  function bindTurn(turn: RecordValue) {
+    const nativeId = id(turn.id);
+    if (!dispatched || (turnId && turnId !== nativeId) || turn.status !== "inProgress") throw new Error("wrong_turn");
+    turnId = nativeId;
+  }
+  function reply(frame: RecordValue) {
+    if (!pending || frame.id !== expected || "error" in frame) return fail();
+    const value = object(frame.result);
+    switch (expected) {
+      case 1:
+        if (typeof value.userAgent !== "string" || !value.userAgent.startsWith("jit_h16/0.177.4 ")) return fail();
+        break;
+      case 2:
+        if (object(value.account).type !== "chatgpt" || value.userId !== userId || value.requiresOpenaiAuth !== true) return fail();
+        break;
+      case 3: {
+        const thread = object(value.thread), sandbox = object(value.sandbox);
+        if (thread.ephemeral !== true || value.model !== model || value.modelProvider !== "openai" ||
+            value.cwd !== cwd || value.approvalPolicy !== policy.approvalPolicy ||
+            value.approvalsReviewer !== policy.approvalsReviewer || sandbox.type !== "readOnly" ||
+            sandbox.networkAccess !== false || !Array.isArray(value.instructionSources) || value.instructionSources.length) return fail();
+        threadId = id(thread.id);
+        break;
+      }
+      case 4:
+        bindTurn(object(value.turn));
+        acknowledged = true;
+        break;
+      case 5:
+        if (Object.keys(value).length) return fail();
+        break;
+      default: return fail();
+    }
+    pending.resolve();
+    pending = undefined;
+  }
+  function receive(raw: unknown) {
+    if (closed) return;
+    const frame = object(raw);
+    if (!("method" in frame)) return reply(frame);
+    if (typeof frame.method !== "string" || "result" in frame || "error" in frame) return fail();
+    const params = object(frame.params);
+    if (!("id" in frame) && ignored.has(frame.method)) return;
+    if (!threadId || params.threadId !== threadId) return fail();
+
+    if ("id" in frame) {
+      const kind = frame.method === "item/commandExecution/requestApproval" ? "command" :
+        frame.method === "item/fileChange/requestApproval" ? "file" :
+        frame.method === "item/permissions/requestApproval" ? "permissions" : null;
+      const requestId = rpcId(frame.id);
+      if (!kind || !started || interrupted || params.turnId !== turnId || seen.has(requestId) || seen.size >= 64) return fail();
+      seen.add(requestId);
+      const request: HarnessRequest = Object.freeze({
+        kind, itemId: id(params.itemId), callbackId: params.approvalId == null ? null : id(params.approvalId),
+      });
+      callbacks.set(request, requestId);
+      emit({ type: "request", request });
+      return;
+    }
+    switch (frame.method) {
+      case "turn/started":
+        if (started) return fail();
+        bindTurn(object(params.turn));
+        started = true;
+        emit({ type: "started" });
+        return;
+      case "serverRequest/resolved": {
+        const resolved = rpcId(params.requestId);
+        if (!seen.has(resolved)) return fail();
+        for (const [request, n] of callbacks) if (n === resolved) callbacks.delete(request);
+        return;
+      }
+      case "item/started":
+      case "item/completed":
+        if (!started || params.turnId !== turnId || !["userMessage", "agentMessage", "reasoning"].includes(id(object(params.item).type))) return fail();
+        return;
+      case "item/agentMessage/delta":
+        if (!started || params.turnId !== turnId || typeof params.delta !== "string") return fail();
+        if (!interrupted) emit({ type: "text", itemId: id(params.itemId), delta: params.delta });
+        return;
+      case "turn/completed": {
+        const turn = object(params.turn);
+        if (!started || !acknowledged || turn.id !== turnId || callbacks.size) return fail();
+        const status = turn.status;
+        if (status !== "completed" && status !== "failed" && status !== "interrupted") return fail();
+        if (status === "completed" && (interrupted || turn.error != null)) return fail();
+        emit({ type: "terminal", status: status satisfies TurnStatus });
+        void stop(true);
+        return;
+      }
+      default: fail();
+    }
+  }
+
+  try {
+    id(instanceId); id(attemptId); id(model); id(userId);
+    if (signal.aborted ||
+        !cwd.startsWith("/") || cwd.includes("\0") || !Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 3_600_000) {
+      throw new Error("invalid_attempt");
+    }
+    await call(1, "initialize", { clientInfo: { name: "jit_h16", title: "Jit", version: "0.1.0" } });
+    send({ method: "initialized" });
+    await call(2, "account/read", { refreshToken: false });
+    await call(3, "thread/start", { ...policy, cwd, model, modelProvider: "openai", ephemeral: true });
+    if (closed) throw new Error("harness_unavailable");
+  } catch {
+    await stop(false);
+    throw new Error("harness_unavailable");
+  }
+
+  return {
+    capabilities: { interrupt: true, decisions: ["decline"] },
+    events,
+    async startTurn(text) {
+      if (closed || dispatched || typeof text !== "string" || !text.trim() || Buffer.byteLength(text) > 8192) {
+        throw new Error("turn_refused");
+      }
+      dispatched = true;
+      await call(4, "turn/start", { threadId, input: [{ type: "text", text, text_elements: [] }] });
+    },
+    respond(request, decision) {
+      const n = callbacks.get(request);
+      if (closed || interrupted || decision !== "decline" || n === undefined) throw new Error("decision_refused");
+      callbacks.delete(request);
+      send({ id: n, result: request.kind === "permissions" ? { permissions: {}, scope: "turn" satisfies PermissionGrantScope } : { decision } });
+      if (closed) throw new Error("harness_outcome_unknown");
+    },
+    async interrupt() {
+      if (closed || !dispatched || interrupted) throw new Error("interrupt_refused");
+      interrupted = true;
+      callbacks.clear();
+      if (!acknowledged) {
+        await stop(false);
+        throw new Error("harness_outcome_unknown");
+      }
+      await call(5, "turn/interrupt", { threadId, turnId } satisfies TurnInterruptParams);
+    },
+    close() { return stop(false); },
+  };
+}
