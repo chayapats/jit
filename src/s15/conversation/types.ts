@@ -291,6 +291,7 @@ export interface ConversationOptions<OwnerActor, WorkContext> {
    * no running ordinary request (a waiting parent included) may hold; with none free a new assignment is refused. */
   delegationSessions?: () => number;
   /** BOT16-01 ingress fence: throws when the conversation's Bot is archived or unavailable. Called for every new request. */
+  useMemory?: (conversationId: string) => boolean;
   admitConversation?: (conversationId: string) => void;
   /** Commit-fault seam for deterministic rollback tests; production leaves it absent. */
   beforeCommit?: () => void;

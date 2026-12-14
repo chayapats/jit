@@ -2,7 +2,7 @@ import { AppError } from "../../errors";
 import { ProtectedDataStore } from "../../s15/team/store";
 import { canonical, content, digest, exact, identity, integer } from "../../s15/conversation/validation";
 import type { PolicyInput, Ref, Rule, S15PolicyService, Selection, StandingPolicy, WorkAuthority } from "../../s15/policy";
-import { botLimits, type BotCommand, type BotDetail, type BotDraft, type BotExport, type BotImpact, type BotProposal, type BotReceipt, type BotRecord, type BotResourceChoice, type BotSelectionChoice, type BotSource, type BotView, type BotsView } from "./types";
+import { botPictures, botLimits, type BotPreferences, type BotCommand, type BotDetail, type BotDraft, type BotExport, type BotImpact, type BotProposal, type BotReceipt, type BotRecord, type BotResourceChoice, type BotSelectionChoice, type BotSource, type BotView, type BotsView } from "./types";
 
 /** BOTS schema v1: profiles, proposals, immutable conversation bindings and command identities. */
 const BOTS_SCHEMA_V1 = `
@@ -13,6 +13,14 @@ CREATE TABLE commands (id TEXT PRIMARY KEY, payload_hash TEXT NOT NULL, result_j
 CREATE TRIGGER immutable_binding_update BEFORE UPDATE ON bindings BEGIN SELECT RAISE(ABORT,'binding_immutable'); END;
 CREATE TRIGGER immutable_binding_delete BEFORE DELETE ON bindings BEGIN SELECT RAISE(ABORT,'binding_immutable'); END;
 `;
+function preferences(value: BotPreferences): BotPreferences {
+  if (value.picture !== undefined && !botPictures.includes(value.picture) ||
+      value.memory !== undefined && typeof value.memory !== "boolean") throw new AppError("invalid_bot");
+  return { ...(value.picture ? { picture: value.picture } : {}), ...(value.memory === false ? { memory: false } : {}) };
+}
+function optionalKeys(value: unknown) {
+  return ["picture", "memory"].filter(key => value && typeof value === "object" && Object.hasOwn(value, key));
+}
 const same = (a: unknown, b: unknown) => canonical(a) === canonical(b);
 /** Rules that carry the team defaults to another Bot. Personal GitHub rules and recurring payments were approved for named Bots. */
 const teamRule = (rule: Rule) => !["personal_github_publish", "personal_github_merge", "recurring_payment"].includes(rule.mode);
@@ -126,7 +134,7 @@ export class BotDirectory<Owner> {
   }
   #view(record: BotRecord, selections: readonly BotSelectionChoice[]): BotView {
     const chosen = record.selection ? selections.find(choice => same(choice.selection, record.selection)) ?? null : null;
-    return { id: record.id, revision: record.revision, origin: record.origin, main: this.isMain(record.id), name: record.name, responsibility: record.responsibility,
+    return { ...preferences(record), id: record.id, revision: record.revision, origin: record.origin, main: this.isMain(record.id), name: record.name, responsibility: record.responsibility,
       selection: record.selection ? structuredClone(record.selection) : null, selectionLabel: chosen?.label ?? null, selectionUnavailable: !!record.selection && !chosen,
       excluded: [...record.excluded], assignments: record.assignments, state: record.state, createdAt: record.createdAt, archivedAt: record.archivedAt };
   }
@@ -152,7 +160,7 @@ export class BotDirectory<Owner> {
   }
 
   #draft(owner: Owner, value: unknown): BotDraft {
-    canonical(value); exact(value, ["contract", "name", "responsibility", "selection", "excluded", "assignments"]);
+    canonical(value); exact(value, ["contract", "name", "responsibility", "selection", "excluded", "assignments", ...optionalKeys(value)]);
     if (value.contract !== "s16-bot-draft/v1" || typeof value.assignments !== "boolean") throw new AppError("invalid_bot");
     const name = this.#name(value.name), responsibility = this.#responsibility(value.responsibility);
     if (!Array.isArray(value.excluded) || value.excluded.length > botLimits.excluded || new Set(value.excluded).size !== value.excluded.length) throw new AppError("invalid_bot");
@@ -160,7 +168,7 @@ export class BotDirectory<Owner> {
     const resources = this.options.resources(owner);
     if ((value.excluded as string[]).some(id => !resources.some(r => r.id === id))) throw new AppError("outside_scope", 409);
     if (value.selection !== null && !this.options.selections(owner).some(choice => same(choice.selection, value.selection))) throw new AppError("selection_unavailable", 409);
-    return { contract: "s16-bot-draft/v1", name, responsibility, selection: value.selection === null ? null : structuredClone(value.selection as Selection), excluded: [...(value.excluded as string[])].sort(), assignments: value.assignments };
+    return { ...preferences(value as BotPreferences), contract: "s16-bot-draft/v1", name, responsibility, selection: value.selection === null ? null : structuredClone(value.selection as Selection), excluded: [...(value.excluded as string[])].sort(), assignments: value.assignments };
   }
   #name(value: unknown): string {
     if (typeof value !== "string" || !value.trim() || [...value].length > botLimits.nameChars || /[\n\r\t]/.test(value)) throw new AppError("invalid_bot_name");
@@ -170,8 +178,8 @@ export class BotDirectory<Owner> {
     if (typeof value !== "string" || [...value].length > botLimits.responsibilityChars) throw new AppError("invalid_bot_responsibility");
     if (value.trim()) content(value, botLimits.responsibilityChars * 4); return value.trim();
   }
-  #propose(owner: Owner | null, draft: BotDraft, source: BotSource, missing: string[], resources: BotResourceChoice[], policyRevision: number): BotProposal {
-    const value = { draft, source, policyRevision, resources, missing };
+  #propose(owner: Owner | null, draft: BotDraft, source: BotSource, missing: string[], resources: BotResourceChoice[], policyRevision: number, edit?: BotProposal["edit"]): BotProposal {
+    const value = { draft, source, policyRevision, resources, missing, ...(edit ? { edit } : {}) };
     const proposalHash = digest(`s16.bot.proposal.v1\n${canonical(value)}`);
     return this.store.transaction(() => {
       if (owner) this.#owner(owner);
@@ -184,6 +192,18 @@ export class BotDirectory<Owner> {
       this.#saveProposal(proposal); return proposal;
     });
   }
+  /** Bind profile changes to the exact identity, current access and visible unfinished work. */
+  proposeEdit(owner: Owner, botId: string, revision: number, raw: unknown): BotProposal {
+    identity(botId); integer(revision, 0);
+    const policy = this.#policy(owner), current = this.detail(owner, botId);
+    if (!policy || current.bot.revision !== revision || current.bot.state !== "active") throw new AppError("stale_revision", 409);
+    const draft = this.#draft(owner, raw);
+    const restricts = draft.excluded.some(id => !current.bot.excluded.includes(id)) ||
+      current.bot.assignments && !draft.assignments || current.bot.memory !== false && draft.memory === false;
+    return this.#propose(owner, draft, { kind: "owner" }, [], this.options.resources(owner), policy.revision,
+      { botId, revision, impact: current.impact, restricts });
+  }
+
   /** Owner form or edited card: a new exact proposal. Nothing is created until the owner accepts this hash. */
   propose(owner: Owner, raw: unknown, source: BotSource = { kind: "owner" }): BotProposal {
     const policy = this.#policy(owner); if (!policy) throw new AppError("policy_required", 409);
@@ -205,7 +225,7 @@ export class BotDirectory<Owner> {
     const policy = this.#policy(owner); if (!policy) throw new AppError("policy_required", 409);
     const resources = this.options.resources(owner), selections = this.options.selections(owner);
     const missing = [...record.excluded.filter(id => !resources.some(r => r.id === id)), ...(record.selection && !selections.some(s => same(s.selection, record.selection)) ? ["model"] : [])];
-    const draft: BotDraft = { contract: "s16-bot-draft/v1", name: this.#name(name), responsibility: record.responsibility, selection: record.selection && selections.some(s => same(s.selection, record.selection)) ? structuredClone(record.selection) : null,
+    const draft: BotDraft = { contract: "s16-bot-draft/v1", ...preferences(record), name: this.#name(name), responsibility: record.responsibility, selection: record.selection && selections.some(s => same(s.selection, record.selection)) ? structuredClone(record.selection) : null,
       excluded: record.excluded.filter(id => resources.some(r => r.id === id)), assignments: record.assignments };
     return this.#propose(owner, draft, { kind: "duplicate", botId }, missing, resources, policy.revision);
   }
@@ -214,13 +234,13 @@ export class BotDirectory<Owner> {
     this.#owner(owner); const record = this.profile(botId); if (!record) throw new AppError("not_found", 404);
     const route = record.selection ? this.options.routes().find(r => same(r.selection, record.selection)) : undefined, labels = new Map(this.options.resources(owner).map(r => [r.id, r.label] as const));
     // The main Bot's default name is localized by the client; an export always carries a usable name.
-    return { contract: "s16-bot-export/v1", name: record.name || (this.isMain(record.id) ? "Jit" : record.id), responsibility: record.responsibility, model: route ? { provider: route.provider, modelId: route.modelId, effort: route.selection.effort } : null,
+    return { ...preferences(record), contract: "s16-bot-export/v1", name: record.name || (this.isMain(record.id) ? "Jit" : record.id), responsibility: record.responsibility, model: route ? { provider: route.provider, modelId: route.modelId, effort: route.selection.effort } : null,
       excluded: record.excluded.map(id => ({ id, label: labels.get(id) ?? id })), assignments: record.assignments, exportedAt: this.options.now() };
   }
   /** Import validates a bounded export and turns it into a new proposal; unknown references are listed, never guessed. */
   importBot(owner: Owner, raw: unknown): BotProposal {
     if (Buffer.byteLength(canonical(raw)) > botLimits.exportBytes) throw new AppError("body_too_large", 413);
-    exact(raw, ["contract", "name", "responsibility", "model", "excluded", "assignments", "exportedAt"]);
+    exact(raw, ["contract", "name", "responsibility", "model", "excluded", "assignments", "exportedAt", ...optionalKeys(raw)]);
     if (raw.contract !== "s16-bot-export/v1" || typeof raw.assignments !== "boolean" || !Array.isArray(raw.excluded) || raw.excluded.length > botLimits.excluded) throw new AppError("invalid_bot_export");
     integer(raw.exportedAt, 0, Number.MAX_SAFE_INTEGER);
     const policy = this.#policy(owner); if (!policy) throw new AppError("policy_required", 409);
@@ -236,7 +256,7 @@ export class BotDirectory<Owner> {
       const route = this.options.routes().find(r => r.provider === model.provider && r.modelId === model.modelId && r.selection.effort === model.effort && selections.some(s => same(s.selection, r.selection)));
       if (route) selection = structuredClone(route.selection); else missing.push(`${model.provider} · ${model.modelId}`);
     }
-    const draft: BotDraft = { contract: "s16-bot-draft/v1", name: this.#name(raw.name), responsibility: this.#responsibility(raw.responsibility), selection, excluded: [...new Set(excluded)].sort(), assignments: raw.assignments };
+    const draft: BotDraft = { contract: "s16-bot-draft/v1", ...preferences(raw as BotPreferences), name: this.#name(raw.name), responsibility: this.#responsibility(raw.responsibility), selection, excluded: [...new Set(excluded)].sort(), assignments: raw.assignments };
     return this.#propose(owner, draft, { kind: "import" }, missing, resources, policy.revision);
   }
 
@@ -336,6 +356,24 @@ export class BotDirectory<Owner> {
     if (!proposal) throw new AppError("not_found", 404);
     if (proposal.state !== "pending" || proposal.proposalHash !== command.proposalHash) throw new AppError("stale_proposal", 409);
     const policy = this.#policy(owner); if (!policy) throw new AppError("policy_required", 409);
+    if (proposal.edit) {
+      const { botId, revision, impact, restricts } = proposal.edit;
+      const current = this.profile(botId);
+      if (!current || current.state !== "active" || current.revision !== revision ||
+          policy.revision !== proposal.policyRevision || !same(this.options.resources(owner), proposal.resources) ||
+          !same(this.impact(owner, botId), impact)) throw new AppError("stale_proposal", 409);
+      const draft = this.#draft(owner, proposal.draft);
+      const { picture: _picture, memory: _memory, ...prior } = current;
+      const { contract: _contract, ...fields } = draft;
+      const next: BotRecord = { ...prior, ...fields, revision: revision + 1, updatedAt: this.options.now() };
+      // Finish revocation before committing an edit. A failed stop never widens access.
+      if (restricts) for (const row of impact.running) this.options.conversations.stop(owner, row.requestId);
+      return this.store.transaction(() => {
+        this.#save(next);
+        proposal.state = "accepted"; proposal.botId = botId; this.#saveProposal(proposal);
+        return this.#done(command, hash, this.#receipt(command, next, proposal, owner, restricts ? impact.running.length : 0));
+      });
+    }
     const id = `bot_${digest(command.requestId).slice(0, 24)}`, ref: Ref = { id, revision: 1, generation: 1 };
     if (this.#record(id) || this.options.configured(id) || this.isMain(id)) throw new AppError("request_id_conflict", 409);
     // This exact command already installed the Bot when the process stopped before recording it.
@@ -350,7 +388,7 @@ export class BotDirectory<Owner> {
     // after a crash between this install and the record below finds the Bot already installed and only records it.
     if (!installed) this.#install(owner, command.requestId, input => ({ ...input, bots: [...input.bots, ref], rules: input.rules.map(rule => teamRule(rule) && rule.bots.some(b => b.id === main.id) ? { ...rule, bots: [...rule.bots, ref] } : rule) }));
     const now = this.options.now();
-    const record: BotRecord = { contract: "s16-bot/v1", id, revision: 1, origin: "created", ref, name: proposal.draft.name, responsibility: proposal.draft.responsibility, selection: proposal.draft.selection, excluded: [...proposal.draft.excluded], assignments: proposal.draft.assignments,
+    const record: BotRecord = { ...preferences(proposal.draft), contract: "s16-bot/v1", id, revision: 1, origin: "created", ref, name: proposal.draft.name, responsibility: proposal.draft.responsibility, selection: proposal.draft.selection, excluded: [...proposal.draft.excluded], assignments: proposal.draft.assignments,
       state: "active", source: structuredClone(proposal.source), createdAt: now, updatedAt: now, archivedAt: null };
     return this.store.transaction(() => {
       const current = this.#proposal(proposal.id)!; if (current.state !== "pending") throw new AppError("stale_proposal", 409);

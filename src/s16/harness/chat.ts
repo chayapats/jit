@@ -30,7 +30,7 @@ export interface CodexChatHost {
   launch: CodexLoginHost["launch"];
 }
 
-function prompt(input: Input, capabilities: unknown) {
+function prompt(input: Input, capabilities: unknown, profile?: { name: string; responsibility: string }) {
   const { request, history } = input;
   const interpretation = request.phase === "interpretation";
   const instruction = interpretation ?
@@ -45,7 +45,7 @@ function prompt(input: Input, capabilities: unknown) {
         access: request.githubTarget.mode === "pr" ? "effect" : "read",
         resourceIds: [request.githubTarget.repository.resource.id, ...(request.githubTarget.mode === "pr" ? [request.githubTarget.vm] : [])],
       } } : {}) } :
-    { memory: input.memory ?? null, ...(input.tools ? { report: request.research!.report } : {}) };
+    { ...(profile ? { profile } : {}), memory: input.memory ?? null, ...(input.tools ? { report: request.research!.report } : {}) };
   const text = JSON.stringify({ instruction, data, history, owner: request.interpretationRequest.text });
   if (Buffer.byteLength(text) > 8192) throw new AppError("harness_input_limit");
   content(text, 8192);
@@ -56,6 +56,7 @@ function prompt(input: Input, capabilities: unknown) {
 export function openCodexChat(options: {
   path: string; create: boolean; installationId: string; now(): number;
   policy: Pick<WorkPort, "guard">; host: CodexChatHost; account: CodexAccount | undefined;
+  profile?(botId: string): { name: string; responsibility: string } | undefined;
   capabilities?(resources: readonly string[]): unknown;
   disclose(work: ConversationPolicyWork, route: ApprovedModelRoute, text: string): void;
 }) {
@@ -98,7 +99,8 @@ export function openCodexChat(options: {
     if (tools && !input.previousPin) throw new AppError("selection_pinned");
     const catalog = tools?.definitions.map(({ name, description, inputSchema }) => ({ name, description, inputSchema }));
     const text = prompt(input, request.phase === "interpretation" && !request.githubTarget ?
-      options.capabilities?.(request.interpretation!.resources) : undefined);
+      options.capabilities?.(request.interpretation!.resources) : undefined,
+      request.phase === "work" ? options.profile?.(work.authority.request.bot.id) : undefined);
     input.guard(text);
     if (account?.view().state === "expired") {
       await account.command({ action: "refresh", revision: account.view().revision }, () => input.guard(text));

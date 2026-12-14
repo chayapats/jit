@@ -360,7 +360,13 @@ export function createS16ClientHandler<Actor, Work>(app: ConversationApplication
         if (request.method === "GET" && bot[1] && !fixed && !bot[2]) return json(options.bots.detail(currentOwner(), bot[1]));
         if (request.method === "GET" && bot[1] && !fixed && bot[2] === "export") return json(options.bots.exportBot(currentOwner(), bot[1]));
         // Body streaming is an async boundary: owner/session and CSRF are checked again after it.
-        if (request.method === "POST" && bot[1] === "proposals" && !bot[2]) { const input = await body(request); exact(input, ["draft"]); return json(options.bots.propose(currentOwner(), input.draft), 201); }
+        if (request.method === "POST" && bot[1] === "proposals" && !bot[2]) { const input = await body(request);
+          if (input && typeof input === "object" && "botId" in input && "expectedRevision" in input && "draft" in input) {
+            exact(input, ["botId", "expectedRevision", "draft"]);
+            if (typeof input.botId !== "string" || typeof input.expectedRevision !== "number") throw new AppError("invalid_bot");
+            return json(options.bots.proposeEdit(currentOwner(), input.botId, input.expectedRevision, input.draft), 201);
+          }
+          exact(input, ["draft"]); return json(options.bots.propose(currentOwner(), input.draft), 201); }
         if (request.method === "POST" && bot[1] === "imports" && !bot[2]) { const input = await body(request); exact(input, ["export"]); return json(options.bots.importBot(currentOwner(), input.export), 201); }
         if (request.method === "POST" && bot[1] && !fixed && bot[2] === "duplicate") { const input = await body(request); exact(input, ["name"]); return json(options.bots.duplicate(currentOwner(), bot[1], input.name), 201); }
         if (request.method === "POST" && bot[1] === "commands" && !bot[2]) { const input = await body(request); const receipt = options.bots.command(currentOwner(), input); return json(receipt); }
@@ -420,7 +426,7 @@ export function createS16ClientHandler<Actor, Work>(app: ConversationApplication
         const caps = await capabilities(), current = options.authentication.authenticate(cookies[0]!.slice(options.cookieName.length + 1)); app.options.policy.requireOwner(current.actor);
         const bound = options.bots, conversations = conversationList(app, current.actor, 64).map(entry => bound ? { ...entry, botId: bound.conversationBot(entry.conversationId) } : entry);
         const sessionScope = createHash("sha256").update(JSON.stringify(["s16-client-session-scope/v1", cookies[0], current.csrf])).digest("hex");
-        return json({ contract: "s16-client-bootstrap/v1", csrf: current.csrf, sessionScope, capabilities: caps, conversations, ...(bound ? { bots: bound.view(current.actor).bots.map(item => ({ id: item.id, name: item.name, main: item.main, state: item.state })) } : {}), needsYou: conversationPendingNeeds(app, current.actor), ...(options.routines ? { routines: { attention: options.routines.list(current.actor).attention } } : {}), ...(options.policyUpdate?.(current.actor) ? { policyUpdate: true } : {}) } satisfies ClientBootstrap);
+        return json({ contract: "s16-client-bootstrap/v1", csrf: current.csrf, sessionScope, capabilities: caps, conversations, ...(bound ? { bots: bound.view(current.actor).bots.map(item => ({ id: item.id, name: item.name, main: item.main, state: item.state, ...(item.picture ? { picture: item.picture } : {}) })) } : {}), needsYou: conversationPendingNeeds(app, current.actor), ...(options.routines ? { routines: { attention: options.routines.list(current.actor).attention } } : {}), ...(options.policyUpdate?.(current.actor) ? { policyUpdate: true } : {}) } satisfies ClientBootstrap);
       }
       const conversation = /^\/api\/s16\/client\/conversations\/([A-Za-z0-9_-]{1,128})(?:\/(messages|events|decisions|steers))?$/.exec(url.pathname);
       if (conversation) {

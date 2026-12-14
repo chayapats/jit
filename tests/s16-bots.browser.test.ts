@@ -60,6 +60,14 @@ browserTest.each([1440, 390])("actual S16 Bots: create from the card, chat, dele
     expect(created.excluded).toEqual(["repo"]);
     expect(f.service.policy.owner.current(f.owner)!.bots.map(b => b.id)).toContain(created.id);
 
+    await page.getByLabel(copy["s16.bots.picture"], { exact: true }).selectOption("🌙");
+    await page.getByRole("button", { name: copy["s16.bots.review"], exact: true }).press("Enter");
+    const edit = page.getByRole("region", { name: fill("s16.bots.editTitle", { name: "Ledger" }) });
+    await edit.getByRole("button", { name: copy["s16.bots.save"], exact: true }).press("Enter");
+    await edit.waitFor({ state: "hidden" });
+    expect(f.service.bots!.profile(created.id)?.picture).toBe("🌙");
+    expect(await noOverflow()).toBe(true);
+
     // Start a chat: the conversation is bound to Ledger on its first message and its replies carry Ledger's name.
     await page.getByRole("button", { name: copy["s16.bots.chat"], exact: true }).click();
     await page.getByRole("heading", { name: "Ledger", level: 1 }).waitFor();

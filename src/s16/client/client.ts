@@ -593,6 +593,9 @@ export class JitClient {
     return data as unknown as ClientBotExport;
   }
   /** A new exact proposal from the owner's form or an edited card. Nothing is created until it is accepted. */
+  async proposeBotEdit(botId: string, expectedRevision: number, draft: ClientBotDraft): Promise<ClientBotProposal> {
+    return this.proposal(await this.call("/bots/proposals", "POST", { botId, expectedRevision, draft }));
+  }
   async proposeBot(draft: ClientBotDraft, signal?: AbortSignal): Promise<ClientBotProposal> { return this.proposal(await this.call("/bots/proposals", "POST", { draft: structuredClone(draft) }, signal)); }
   /** Duplicate copies configuration only, as a new proposal. */
   async duplicateBot(botId: string, name: string, signal?: AbortSignal): Promise<ClientBotProposal> { return this.proposal(await this.call(`/bots/${id(botId)}/duplicate`, "POST", { name }, signal)); }

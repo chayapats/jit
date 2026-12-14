@@ -816,7 +816,8 @@ export class ConversationApplication<OwnerActor, WorkContext> {
         this.options.beforeCommit?.(); return request;
       });
       timer = setTimeout(() => abort.abort(), request.interpretation!.authority.limits.activeMs);
-      const interpretationContext = this.interpretationContext(request, work!);
+      const interpretationContext = this.options.useMemory?.(request.receipt.conversationId) === false
+        ? { messages: [], fragments: [] } : this.interpretationContext(request, work!);
       let interpreted: { text: string };
       if (harness) {
         history = interpretationContext.messages;
@@ -904,10 +905,11 @@ export class ConversationApplication<OwnerActor, WorkContext> {
       if (request.fileInputs?.length && !request.fileMemory) history = [];
       // Persist continuity dependency before MEM can retain/withdraw anything. A later boot without
       // that protected service must refuse rather than replay raw owner/history or publish old data.
-      if (this.options.memory && !request.delegation && (!request.fileInputs?.length || request.fileMemory)) this.store.transaction(() => { const current = this.store.request(id); current.memory = { retained: [] }; this.store.save(current); });
+      const useMemory = this.options.useMemory?.(request.receipt.conversationId) !== false;
+      if (useMemory && this.options.memory && !request.delegation && (!request.fileInputs?.length || request.fileMemory)) this.store.transaction(() => { const current = this.store.request(id); current.memory = { retained: [] }; this.store.save(current); });
       const ingress = this.store.db.query<{ receipt_json: string }, [string]>("SELECT receipt_json FROM commands WHERE id=?").get(request.interpretationRequest.requestId)!;
       // A delegated child works from its assignment only: no sourced memory is retrieved or retained for it.
-      const memory = request.delegation || request.fileInputs?.length && !request.fileMemory ? undefined : this.options.memory?.prepare(work!, request, { receivedAt: (JSON.parse(ingress.receipt_json) as ConversationReceipt).receivedAt, ...(request.computerContinuation ? { priorRequests: request.computerContinuation.evidenceRequests.map(id => this.store.request(id)) } : harness ? { priorRequests: prior } : {}) });
+      const memory = !useMemory || request.delegation || request.fileInputs?.length && !request.fileMemory ? undefined : this.options.memory?.prepare(work!, request, { receivedAt: (JSON.parse(ingress.receipt_json) as ConversationReceipt).receivedAt, ...(request.computerContinuation ? { priorRequests: request.computerContinuation.evidenceRequests.map(id => this.store.request(id)) } : harness ? { priorRequests: prior } : {}) });
       if (memory) {
         this.store.transaction(() => { const current = this.store.request(id); current.memory = { retained: memory.retained }; this.store.save(current); });
         request = this.store.request(id); guard("model");

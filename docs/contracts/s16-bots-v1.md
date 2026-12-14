@@ -64,3 +64,15 @@ All routes are under `/api/s16/client`, authenticated, no-store, with CSRF reche
 Commands: `bot.accept {proposalId, proposalHash}`, `bot.dismiss {proposalId}`, `bot.update {botId, expectedRevision, name, responsibility, selection, assignments}`, `bot.archive {botId, expectedRevision}` (`bot_main_required` for the main Bot), `bot.restore {botId, expectedRevision}`, `conversation.bind {conversationId, botId}` (`conversation_bot_fixed` once started or bound elsewhere).
 
 Bootstrap adds `bots [{id, name, main, state}]` and `conversations[].botId`; the conversation snapshot adds `botId`.
+
+### H16-12 · Reviewed profile edits
+
+Posting a draft with `botId` and `expectedRevision` proposes an edit. Its
+hash includes the target, affected requests, routines, resource catalog,
+draft and policy revision. Accepting the exact card keeps the Bot identity.
+Restrictions stop unfinished requests before saving. The older authenticated
+`bot.update` command remains compatible with existing clients.
+Optional local pictures use a closed symbol palette. Remote URLs, arbitrary
+files and active markup are rejected. Disabling memory excludes earlier chat
+context and prevents subsequent memory preparation. It does not erase history.
+Tools and computer access follow the selected team resources and policy.
