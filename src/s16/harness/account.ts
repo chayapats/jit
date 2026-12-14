@@ -59,6 +59,7 @@ export async function openCodexAccount(options: CodexAccountOptions) {
   db.run("INSERT OR IGNORE INTO h16_accounts VALUES(?,?,NULL,0)", [instanceId, randomUUID()]);
   const read = () => db.query<Row, [string]>("SELECT revision,digest,generation FROM h16_accounts WHERE instance=?").get(instanceId)!;
   let binding = read();
+  let verified: ReturnType<typeof identity> = null;
   let state: CodexAccountState = binding.digest ? "expired" : "signedOut";
   let email: string | null = null, busy = false, closed = false, epoch = 0;
   let starting = false, earlyCompletion: Frame | undefined, foreignAuth = false;
@@ -67,7 +68,7 @@ export async function openCodexAccount(options: CodexAccountOptions) {
     login?.cancelTimer();
     login = null;
   }
-  function invalidate(next: CodexAccountState) { epoch++; email = null; state = next; }
+  function invalidate(next: CodexAccountState) { verified = null; epoch++; email = null; state = next; }
   function save(digest: string | null, generation: number) {
     const revision = randomUUID();
     const result = db.run("UPDATE h16_accounts SET revision=?,digest=?,generation=? WHERE instance=? AND revision=?",
@@ -140,6 +141,7 @@ export async function openCodexAccount(options: CodexAccountOptions) {
     if (epoch !== start || closed || binding.digest !== digest) return;
     const result = entitlement(limits, account);
     state = result === "connected" && options.includedOnly(account) !== true ? "billing" : result;
+    if (state === "connected") verified = account;
     if (state !== "changed" && record(raw.account) && typeof raw.account.email === "string" &&
         accountView({ revision: binding.revision, state, email: raw.account.email }, false)) email = raw.account.email;
   }
@@ -205,7 +207,16 @@ export async function openCodexAccount(options: CodexAccountOptions) {
       throw new AppError("codex_login_unavailable", 503);
     } finally { busy = false; }
   }
-  return { view, command, close: channel.close };
+  // Protected session binding only. The settings projection never contains these identifiers.
+  function connection() {
+    const { state, revision } = view();
+    if (state === "quota") throw new AppError("quota_exceeded");
+    if (state === "billing") throw new AppError("harness_billing_unproven");
+    if (state !== "connected" || !verified || busy || closed || !binding.digest) throw new AppError("route_needs_login");
+    if (options.includedOnly({ ...verified }) !== true) throw new AppError("harness_billing_unproven");
+    return { ...verified, instanceId, revision, home: host.home };
+  }
+  return { view, command, connection, close: channel.close };
 }
 
 /** Only the authenticated settings handler may invoke this port. */

@@ -131,6 +131,9 @@ p.result{white-space:pre-wrap}
 .message-actions{display:flex;gap:2px;margin:4px 0 0 -8px}
 .message-actions .icon-button{width:32px;height:32px;color:var(--fg3)}
 .message-actions .icon{width:16px;height:16px}
+.harness-detail{margin:4px 0;color:var(--fg2);overflow-wrap:anywhere}
+.harness-detail>summary{display:list-item;width:fit-content;min-height:44px;padding-block:11px;cursor:pointer}
+.harness-detail p{margin:0 0 8px}
 .stop-work{display:inline-flex;align-items:center;gap:6px;margin-top:8px;border-radius:999px;font-size:13px;padding:6px 14px 6px 10px}
 .source-chip{font-size:13px;display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 0 0;flex-wrap:wrap}
 .source-chip button{font-size:12px;padding:4px 10px;border-radius:999px}

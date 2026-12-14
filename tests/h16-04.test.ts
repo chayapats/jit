@@ -99,11 +99,16 @@ test("empty setup, private handoff, verified restart and durable logout with no 
   expect((await command(service, "refresh")).state).toBe("pending");
   f.complete();
   expect(await command(service, "refresh")).toMatchObject({ state: "connected", email: "owner@example.test" });
+  expect(service.connection()).toMatchObject({ userId: "person", accountId: "personal", plan: "plus", home: "/providers/test" });
+  f.config.included = false;
+  expect(() => service.connection()).toThrow("harness_billing_unproven");
+  f.config.included = true;
   const stored = JSON.stringify(f.db.query("SELECT * FROM h16_accounts").all());
   for (const privateValue of ["TEST-0000", "flow", "owner@example.test", '"person"']) expect(stored).not.toContain(privateValue);
   await service.close();
   const restored = await f.open();
   expect(restored.view().state).toBe("expired");
+  expect(() => restored.connection()).toThrow("route_needs_login");
   expect((await command(restored, "refresh")).state).toBe("connected");
   expect(f.methods.filter(m => m === "account/login/start")).toHaveLength(1);
   const previous = restored.view().revision;

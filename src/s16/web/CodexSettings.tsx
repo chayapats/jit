@@ -38,7 +38,7 @@ export function CodexSettings({ client, t, onFailure }: { client: JitClient; t: 
       if (controller === request.current) { request.current = null; setBusy(false); }
     }
   }
-  return <details className="desktop-panel" onToggle={event => {
+  return <details id="codex-settings" className="desktop-panel" onToggle={event => {
     if (event.currentTarget.open) void run();
     else { request.current?.abort(); request.current = null; setView(null); setBusy(false); }
   }}>

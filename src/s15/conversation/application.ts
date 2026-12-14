@@ -12,6 +12,8 @@ import { canonical, command, content, digest, exact, identity, integer } from ".
 import type { ConversationAuthority, ConversationCommand, ConversationDecisionCommand, ConversationEvent, ConversationIntent, ConversationOptions, ConversationReceipt, ConversationDelegationPin, ConversationRequest, ConversationRoutinePin, ConversationSteerCommand, ConversationSteerReceipt, ConversationSteerState, ConversationTools } from "./types";
 
 const safeCodes = new Set(["skill_private_computer_required", "skill_computer_use_disabled", "skill_computer_unavailable", "skill_session_conflict", "skill_staging_failed", "skill_unit_user_only", "skill_resource_unavailable", "skill_resource_binary", "data_lineage_required", "skills_required", "skill_unavailable", "skill_review_required", "skill_dependency_unavailable", "skill_dependency_outside_scope", "skill_unit_unavailable", "skill_runtime_unavailable", "skill_execution_unsupported", "computer_continuation_unavailable", "computer_needs_you", "computer_yielded", "bot_archived", "bot_unavailable", "delegation_unavailable", "private_context", "context_lost", "parent_unavailable", "material_ambiguity", "owner_start_required", "outside_scope", "authority_revoked", "stale_authority", "expired", "lineage_withdrawn", "selection_pinned", "budget_exhausted", "finite_budget_required", "cost_unknown", "route_unavailable", "capacity_busy", "approval_required", "recipient_approval_required", "merge_authority_required", "production_approval_required", "owner_direction_required", "policy_match_required", "adapter_unproven", "aborted", "tool_unavailable", "result_unavailable", "conversation_run_incomplete", "credential_content_refused", "authentication_required", "output_limit", "context_lost", "conversation_unavailable", "settlement_pending", "approval_reference_required", "stale_action", "already_claimed", "action_denied", "reconciliation_required", "payload_withdrawn", "read_bound_exhausted", "read_operation_unavailable", "recipient_unapproved", "classification_unknown", "recipient_unknown", "disclosure_changed", "disclosure_nonreleasable", "opaque_egress_unavailable", "memory_context_stale", "resource_busy", "stale_lease",
+  "harness_adoption_required", "harness_fenced", "harness_billing_unproven", "harness_budget_exhausted",
+  "harness_input_limit", "harness_permission_blocked", "harness_unavailable",
   // MODEL15-02: honest route status and per-send dispatch outcomes.
   "route_needs_login", "route_store_unavailable", "route_store_invalid", "route_rejected", "route_integration_unavailable", "route_renewal_timeout", "route_choice_refused", "quota_exceeded", "auth_retry_refused",
   "images_unsupported", "images_unavailable", "file_validation_failed", "file_extraction_incomplete", "sanitizer_unavailable", "sanitizer_busy", "sanitizer_cleanup_failed", "effort_unsupported", "effort_unproven", "cost_bound_unknown", "route_control_refused", "dispatch_refused", "usage_invalid", "file_unavailable", "file_integrity_failed", "file_read_required", "artifact_required", "file_work_required"]);
@@ -686,6 +688,15 @@ export class ConversationApplication<OwnerActor, WorkContext> {
     abort.signal.addEventListener("abort", cancelTools, { once: true });
     try {
       let request: ConversationRequest;
+      const harness = this.options.harness;
+      let history: readonly { role: "owner" | "assistant"; text: string }[] = [];
+      let prior: ConversationRequest[] = [];
+      let previousPin: string | undefined;
+      if (harness) {
+        const queued = this.store.request(id);
+        if (queued.routine) throw new AppError("owner_start_required");
+        if (queued.delegation || queued.computerContinuation || queued.fileInputs) throw new AppError("tool_unavailable");
+      }
       // DELEG16-01: a delegated child has no interpretation call; its pin already fixes the narrowed scope.
       if (this.store.request(id).computerContinuation) request = this.store.transaction(() => {
         const current = this.store.request(id), actor = registration?.actor;
@@ -710,7 +721,26 @@ export class ConversationApplication<OwnerActor, WorkContext> {
       });
       timer = setTimeout(() => abort.abort(), request.interpretation!.authority.limits.activeMs);
       const interpretationContext = this.interpretationContext(request, work!);
-      const interpreted = await runConversation({ directory: this.options.nativeDirectory, request, definitions: [], signal: abort.signal, clock: this.clock, scripted: this.options.interpreterModel ?? this.options.model, ...(this.options.routeAuth ? { routeAuth: this.options.routeAuth } : {}),
+      let interpreted: { text: string };
+      if (harness) {
+        history = interpretationContext.messages;
+        prior = interpretationContext.fragments.map(fragment => this.store.request(fragment.id));
+        const { purposes } = request.interpretation!;
+        // A directly grounded question with one eligible purpose needs no extra classification turn.
+        if (request.intent.kind === "answer" && !request.intent.subject && purposes.length === 1) {
+          interpreted = { text: JSON.stringify({ intent: "answer", purposeId: purposes[0], resourceIds: [], access: "read", subject: null }) };
+        } else {
+          const result = await harness.run({ work: work!, request, signal: abort.signal, history, guard: payload => {
+            guard("model");
+            const files = this.options.memory?.guardHistory?.(work!, interpretationContext.fragments) ?? [];
+            const data = this.options.memory?.guardDataHistory?.(work!, interpretationContext.fragments) ?? [];
+            if (!this.options.guardInterpretation) throw new AppError("disclosure_changed");
+            this.options.guardInterpretation(work!, payload, files, data);
+          } });
+          previousPin = result.pin;
+          interpreted = result;
+        }
+      } else interpreted = await runConversation({ directory: this.options.nativeDirectory, request, definitions: [], signal: abort.signal, clock: this.clock, scripted: this.options.interpreterModel ?? this.options.model, ...(this.options.routeAuth ? { routeAuth: this.options.routeAuth } : {}),
         interpretation: { ...request.interpretation!, context: interpretationContext.messages }, guard: () => { guard("model"); this.options.memory?.guardHistory?.(work!, interpretationContext.fragments); },
         onUsage: usage => this.store.transaction(() => { const current = this.store.request(id); current.interpretationUsage = usage; this.store.save(current); }),
         ...(this.options.guardInterpretation ? { guardContext: (payload: unknown) => { const pins = this.options.memory?.guardHistory?.(work!, interpretationContext.fragments) ?? []; const data = this.options.memory?.guardDataHistory?.(work!, interpretationContext.fragments) ?? []; this.options.guardInterpretation!(work!, payload, pins, data); } } : {}),
@@ -731,6 +761,7 @@ export class ConversationApplication<OwnerActor, WorkContext> {
         const resources = pin ? current.interpretation!.resources.filter(resource => pin.resourceIds.includes(resource)) : current.interpretation!.resources;
         if (pin && (!purposes.length || !resources.length)) throw new AppError("outside_scope");
         current.intent = freezeInterpretation(interpreted.text, current.intent, { purposes, resources, selectedSubjects, fileOutput: current.command.contract === "s16-conversation/v2" });
+        if (harness && current.intent.kind === "answer" && current.intent.scope?.resourceIds.length) throw new AppError("outside_scope");
         if (pin && current.intent.scope && accessRank[current.intent.scope.access] > accessRank[pin.access]) throw new AppError("outside_scope");
         if (current.fileInputs && current.intent.kind === "answer") throw new AppError("file_work_required");
         if (current.intent.kind === "ambiguous" || current.intent.kind === "accept") {
@@ -753,13 +784,15 @@ export class ConversationApplication<OwnerActor, WorkContext> {
       }
       if (request.state !== "running") return;
       work = this.options.policy.open(request.authority!); guard("model");
+      // The first profile has no tool capability. Refuse before opening legacy tools or acquiring a VM.
+      if (harness && request.intent.kind !== "answer") throw new AppError("tool_unavailable");
       clearTimeout(timer); startedAt = this.clock.now(); timer = setTimeout(() => abort.abort(), request.authority!.limits.activeMs);
       // Persist continuity dependency before MEM can retain/withdraw anything. A later boot without
       // that protected service must refuse rather than replay raw owner/history or publish old data.
       if (this.options.memory && !request.delegation && (!request.fileInputs || request.fileMemory)) this.store.transaction(() => { const current = this.store.request(id); current.memory = { retained: [] }; this.store.save(current); });
       const ingress = this.store.db.query<{ receipt_json: string }, [string]>("SELECT receipt_json FROM commands WHERE id=?").get(request.interpretationRequest.requestId)!;
       // A delegated child works from its assignment only: no sourced memory is retrieved or retained for it.
-      const memory = request.delegation || request.fileInputs && !request.fileMemory ? undefined : this.options.memory?.prepare(work!, request, { receivedAt: (JSON.parse(ingress.receipt_json) as ConversationReceipt).receivedAt, ...(request.computerContinuation ? { priorRequests: request.computerContinuation.evidenceRequests.map(id => this.store.request(id)) } : {}) });
+      const memory = request.delegation || request.fileInputs && !request.fileMemory ? undefined : this.options.memory?.prepare(work!, request, { receivedAt: (JSON.parse(ingress.receipt_json) as ConversationReceipt).receivedAt, ...(request.computerContinuation ? { priorRequests: request.computerContinuation.evidenceRequests.map(id => this.store.request(id)) } : harness ? { priorRequests: prior } : {}) });
       if (memory) {
         this.store.transaction(() => { const current = this.store.request(id); current.memory = { retained: memory.retained }; this.store.save(current); });
         request = this.store.request(id); guard("model");
@@ -844,7 +877,9 @@ export class ConversationApplication<OwnerActor, WorkContext> {
         current.inputEvidence ??= []; if (current.inputEvidence.some(row => row.id === evidence.id)) return;
         if (current.inputEvidence.length >= 64) throw new AppError("output_limit"); current.inputEvidence.push(evidence); this.store.save(current); this.store.event(current, "evidence", this.clock.now());
       });
-      const output = this.options.runWork ? await this.options.runWork({ work: work!, request, definitions, memorySection: memory?.section, continuationSection, screenOutcomes, signal: abort.signal, guard: () => guard("model"), countModelCall, observeInput, steering }) : await runConversation({ directory: this.options.nativeDirectory, request, definitions, memorySection: memory?.section, continuationSection, screenOutcomes, signal: abort.signal, clock: this.clock, scripted: this.options.model, steering, ...(this.options.routeAuth ? { routeAuth: this.options.routeAuth } : {}),
+      const answer = harness ? await harness.run({ work: work!, request, history, memory: memory?.section,
+        signal: abort.signal, previousPin, guard: () => guard("model") }) : null;
+      const output = harness ? { text: answer!.text, usage: null } : this.options.runWork ? await this.options.runWork({ work: work!, request, definitions, memorySection: memory?.section, continuationSection, screenOutcomes, signal: abort.signal, guard: () => guard("model"), countModelCall, observeInput, steering }) : await runConversation({ directory: this.options.nativeDirectory, request, definitions, memorySection: memory?.section, continuationSection, screenOutcomes, signal: abort.signal, clock: this.clock, scripted: this.options.model, steering, ...(this.options.routeAuth ? { routeAuth: this.options.routeAuth } : {}),
         guard: () => guard("model"),
         // Usage evidence is kept on a failed run too; publication below still requires completion.
         onUsage: usage => this.store.transaction(() => { const current = this.store.request(id); current.usage = usage; this.store.save(current); }),
@@ -856,7 +891,7 @@ export class ConversationApplication<OwnerActor, WorkContext> {
         }), correlated: (sessionId, branchId) => {
           this.store.db.query("INSERT INTO native_sessions VALUES (?,?,?,?)").run(id, "work", sessionId, branchId);
         } });
-      this.store.transaction(() => {
+      const publish = (): undefined => this.store.transaction(() => {
         guard("publication"); const current = this.store.request(id), evidence = this.store.evidence(id);
         if (current.code) throw new AppError(current.code);
         const completionHold = tools?.completionHold?.(); if (completionHold) throw new AppError(completionHold);
@@ -868,11 +903,14 @@ export class ConversationApplication<OwnerActor, WorkContext> {
         this.store.save(current); this.options.screenOutcomes?.delivered(current); this.store.event(current, "result", this.clock.now());
         if (current.code) this.store.event(current, "needs_me", this.clock.now(), current.code);
         this.options.beforeCommit?.();
+        return undefined;
       });
+      if (harness) await answer!.publish(publish);
+      else publish();
     } catch (error) {
       this.store.transaction(() => {
         const current = this.store.request(id);
-        if (current.state === "stopped") return;
+        if (current.state === "stopped" || current.state === "completed") return;
         current.state = "held"; current.code = current.code ?? safeCode(error); current.revision++;
         this.store.save(current); this.store.event(current, "needs_me", this.clock.now(), current.code);
       });
@@ -926,6 +964,8 @@ export class ConversationApplication<OwnerActor, WorkContext> {
       // Older file commands keep their frozen memory/history fence. New file-aware history is admitted
       // only with an existing current packet, precise ancestry and a final per-send disclosure check.
       if (value.fileInputs && (!value.fileMemory || !this.options.memory?.fileContract)) continue;
+      // A fresh harness answer may consume only history whose original memory dependency we can carry.
+      if (this.options.harness && (!value.memory || !this.options.memory?.guardHistory || value.fileInputs)) continue;
       const ownerCommand = JSON.parse(row.command_json) as ConversationCommand;
       if (this.options.memory && (!this.options.memory.allowHistory(ownerCommand.requestId, ownerCommand.text) || !this.options.memory.allowHistory(row.id, ownerCommand.text))) continue;
       if (value.memory && this.options.memory?.history && !this.options.memory.history(work, row.id, ownerCommand.text)) continue;
@@ -937,7 +977,9 @@ export class ConversationApplication<OwnerActor, WorkContext> {
         try { this.publication(value); next.push({ role: "assistant", text: value.result }); }
         catch { /* Withdrawn/unpublishable retained answers are not interpretation context. */ }
       }
-      const size = Buffer.byteLength(JSON.stringify(next)); if (bytes + size > 16384) continue;
+      const size = Buffer.byteLength(JSON.stringify(next));
+      // Leave room for the owner message and sourced memory in a bounded stdio prompt.
+      if (bytes + size > (this.options.harness ? 4096 : 16384)) continue;
       bytes += size; context.unshift(...next);
       if (value.memory && this.options.memory?.guardHistory) fragments.push({ id: row.id, text: ownerCommand.text });
     }

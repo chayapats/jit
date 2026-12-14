@@ -337,6 +337,7 @@ export function openHarnessBudget(options: Options) {
       });
     },
     /** Protected accounting projection. Never serializes prompts, outputs, native handles or credentials. */
+    maintenanceSource: () => journal.db,
     inspect(workId: string) { return journal.get<Root>(workId); },
     close() {
       try { for (const run of [...active.values()]) run.stop(); }

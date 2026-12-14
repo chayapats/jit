@@ -37,6 +37,8 @@ export interface CodexAttempt extends HarnessScope {
   readonly child: ChildProcessWithoutNullStreams;
   readonly model: string;
   readonly userId: string;
+  /** Required by connected chat. Offline protocol canaries may have no workspace binding. */
+  readonly connection?: { accountId: string; plan: string; home: string; effort: string };
   readonly cwd: string;
   readonly timeoutMs: number;
   readonly signal: AbortSignal;
@@ -106,14 +108,21 @@ export async function openCodexSession(input: CodexAttempt): Promise<HarnessSess
     const value = object(frame.result);
     switch (expected) {
       case 1:
+        if (input.connection && value.codexHome !== input.connection.home) return fail();
         if (typeof value.userAgent !== "string" || !value.userAgent.startsWith("jit_h16/0.177.4 ")) return fail();
         break;
       case 2:
+        if (input.connection) {
+          const routing = object(value.workspaceRouting);
+          if (routing.backendOrigin !== "https://chatgpt.com" || routing.accountRoutingOverride !== "NO_CONSTRAINT" ||
+              routing.chatgptAccountId !== input.connection.accountId || object(value.account).planType !== input.connection.plan) return fail();
+        }
         if (object(value.account).type !== "chatgpt" || value.userId !== userId || value.requiresOpenaiAuth !== true) return fail();
         break;
       case 3: {
         const thread = object(value.thread), sandbox = object(value.sandbox);
         decisions.select(thread.environments, value.runtimeWorkspaceRoots);
+        if (input.connection && value.reasoningEffort !== input.connection.effort) return fail();
         if (thread.ephemeral !== true || value.model !== model || value.modelProvider !== "openai" ||
             value.cwd !== cwd || value.approvalPolicy !== policy.approvalPolicy ||
             value.approvalsReviewer !== policy.approvalsReviewer || sandbox.type !== "readOnly" ||
@@ -209,7 +218,9 @@ export async function openCodexSession(input: CodexAttempt): Promise<HarnessSess
     await call(1, "initialize", { clientInfo: { name: "jit_h16", title: "Jit", version: "0.1.0" }, capabilities: { experimentalApi: true } });
     send({ method: "initialized" });
     await call(2, "account/read", { refreshToken: false });
-    await call(3, "thread/start", { ...policy, ...codexIsolationProfile("interpret"), cwd, model, modelProvider: "openai", ephemeral: true });
+    const profile = codexIsolationProfile("interpret");
+    await call(3, "thread/start", { ...policy, ...profile, cwd, model, modelProvider: "openai", ephemeral: true,
+      ...(input.connection ? { config: { ...profile.config, model_reasoning_effort: input.connection.effort } } : {}) });
     if (closed) throw new Error("harness_unavailable");
   } catch {
     await stop(false);
