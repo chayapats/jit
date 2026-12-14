@@ -56,6 +56,6 @@ export function JitMark({ className }: { className?: string }) {
 }
 
 /** A Bot's avatar: the Jit mark for the main Bot, otherwise the first letter of its name on a quiet tile. */
-export function BotAvatar({ name, main, className }: { name: string; main?: boolean; className?: string }) {
-  return <span className={`bot-avatar${main ? " bot-avatar-main" : ""}${className ? " " + className : ""}`} aria-hidden="true">{main ? <JitMark /> : [...name.trim()][0]?.toUpperCase() ?? "•"}</span>;
+export function BotAvatar({ name, main, className, picture }: { picture?: string | undefined; name: string; main?: boolean; className?: string }) {
+  return <span className={`bot-avatar${main ? " bot-avatar-main" : ""}${className ? " " + className : ""}`} aria-hidden="true">{picture ?? (main ? <JitMark /> : [...name.trim()][0]?.toUpperCase() ?? "•")}</span>;
 }

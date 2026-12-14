@@ -18,8 +18,12 @@ export type BotSource =
   | { kind: "duplicate"; botId: string }
   | { kind: "import" };
 
+/** Local avatar artwork only. No remote image loads, uploaded bytes or active markup. */
+export const botPictures = ["🌱", "🌙", "🪐", "🦉", "🐳", "🧭"] as const;
+/** Optional on historical profiles. False disables retrieval and retention for subsequent turns. */
+export interface BotPreferences { picture?: typeof botPictures[number]; memory?: boolean }
 /** The exact configuration the owner reviews. `selection: null` uses the installation's default route. */
-export interface BotDraft {
+export interface BotDraft extends BotPreferences {
   contract: "s16-bot-draft/v1";
   name: string; responsibility: string;
   selection: Selection | null;
@@ -30,7 +34,7 @@ export interface BotDraft {
 }
 
 /** One stored Bot profile. `ref` is the POLICY catalog identity for Bots this directory owns; restore bumps its generation. */
-export interface BotRecord {
+export interface BotRecord extends BotPreferences {
   contract: "s16-bot/v1";
   id: string; revision: number; origin: BotOrigin;
   ref: Ref | null;
@@ -53,6 +57,7 @@ export interface BotResourceChoice { id: string; label: string; kind: string }
  */
 export interface BotProposal {
   contract: "s16-bot-proposal/v1";
+  edit?: { botId: string; revision: number; impact: BotImpact; restricts: boolean };
   id: string; draft: BotDraft; source: BotSource;
   policyRevision: number;
   resources: BotResourceChoice[];
@@ -66,7 +71,7 @@ export interface BotProposal {
 }
 
 /** Owner projection of one Bot. Labels come from the owner's own text; `main` is the installation's main Bot. */
-export interface BotView {
+export interface BotView extends BotPreferences {
   id: string; revision: number; origin: BotOrigin; main: boolean;
   name: string; responsibility: string;
   selection: Selection | null; selectionLabel: string | null;
@@ -96,7 +101,7 @@ export interface BotDetail {
 }
 
 /** `s16-bot-export/v1`: credential-free configuration only; no history, memory, files, computer or account data. */
-export interface BotExport {
+export interface BotExport extends BotPreferences {
   contract: "s16-bot-export/v1";
   name: string; responsibility: string;
   model: { provider: string; modelId: string; effort: string } | null;

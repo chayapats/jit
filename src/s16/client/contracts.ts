@@ -59,7 +59,7 @@ export interface ClientBootstrap {
   /** With Bots, each entry also names the Bot the conversation talks to. */
   conversations: (ConversationListEntry & { botId?: string })[];
   /** Additive (BOT16-01): the roster for navigation; names are the owner's own text (empty = the main Bot's default name). */
-  bots?: { id: string; name: string; main: boolean; state: "active" | "archived" }[];
+  bots?: { id: string; name: string; picture?: string; main: boolean; state: "active" | "archived" }[];
   needsYou: { conversationId: string; entry: ConversationNeedsYou }[];
   /** Additive: unseen non-quiet routine outcomes. Quiet runs never count. */
   routines?: { attention: number };

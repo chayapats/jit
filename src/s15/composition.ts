@@ -409,7 +409,7 @@ export async function composeS15(options: S15CompositionOptions) {
           unfinished: (owner, botId, conversationIds) => {
             const ids = new Set(conversationIds);
             return store.db.query<{ id: string; conversation_id: string; state: string; bot: string | null }, []>("SELECT id, conversation_id, state, json_extract(record_json,'$.delegation.botId') AS bot FROM requests WHERE state IN ('queued','running','held','proposed') ORDER BY rowid DESC").all()
-              .filter(row => unfinished.has(row.state) && (ids.has(row.conversation_id) || row.bot === botId)).map(row => { conversation.receipt(owner, row.id); return { requestId: row.id, conversationId: row.conversation_id }; });
+              .filter(row => unfinished.has(row.state) && (ids.has(row.conversation_id) || row.bot === botId || bots!.conversationBot(row.conversation_id) === botId)).map(row => { conversation.receipt(owner, row.id); return { requestId: row.id, conversationId: row.conversation_id }; });
           },
           topLevel: () => store.db.query<{ conversation_id: string }, []>("SELECT conversation_id, max(rowid) AS latest FROM requests WHERE json_type(record_json,'$.delegation') IS NULL GROUP BY conversation_id ORDER BY latest DESC LIMIT 64").all().map(row => row.conversation_id),
           recent: (owner, conversationIds) => conversationIds.flatMap(conversationId => {
@@ -591,6 +591,10 @@ export async function composeS15(options: S15CompositionOptions) {
     };
     const harness = options.codexChat ? openCodexChat({
       path: join(root, 'harness-budget.sqlite'), create: options.create, installationId: options.installationId,
+      profile(id) {
+        const record = bots?.profile(id);
+        return record && (record.name || record.responsibility) ? { name: record.name, responsibility: record.responsibility } : undefined;
+      },
       host: options.codexChat, account: options.codexAccount, now: clockNow, policy: policy.work,
       capabilities(resources) {
         const allowed = (id: string | undefined) => id && resources.includes(id) ? id : undefined;
@@ -654,7 +658,7 @@ export async function composeS15(options: S15CompositionOptions) {
         const proof = needsYou.resumption(cardId); if (!proof) return null;
         const source = store.request(proof.requestId); return source.authority && pool.holder(source.authority.id) === proof.vmId ? proof : null;
       } } } : {}), memory: createConversationMemory(memory, options.files?.memory && fileWorkflow && disclosure ? { ...fileWorkflow.memory, disclose(current, pins) { for (const pin of pins) disclosure!.read(current.actor, pin.source); } } : undefined, dataMemory?.conversation), ...(filePort ? { files: filePort } : {}), ...(skillRuntime ? { skills: { guard: skillRuntime.guard } } : {}), nativeDirectory: join(root, 'native-chat'), routeAuth, ...(options.interpreter ? { interpreterModel: options.interpreter } : {}), ...(options.clock ? { clock: options.clock } : {}),
-      ...(bots ? { admitConversation: (conversationId: string) => bots!.admitConversation(conversationId), maxDelegatedRuns: delegationLimits.installationConcurrent, delegationSessions: () => { try { return vmStore.registration(options.vm.id).maxSessions; } catch { return 0; } } } : {}),
+      ...(bots ? { useMemory: (id: string) => bots!.profile(bots!.conversationBot(id))?.memory !== false, admitConversation: (conversationId: string) => bots!.admitConversation(conversationId), maxDelegatedRuns: delegationLimits.installationConcurrent, delegationSessions: () => { try { return vmStore.registration(options.vm.id).maxSessions; } catch { return 0; } } } : {}),
       ...(disclosure && modelDisclosure && options.disclosure ? { guardInterpretation(current: ConversationPolicyWork, payload: unknown, files: readonly import('./file-lineage').FileSourcePin[] = [], data: readonly Ref[] = []) {
         const candidate = chatRegistry.current(current.authority.request.selection); if (!candidate || candidate.availability !== 'available') throw new AppError('route_unavailable');
         const standing = policy.control.policyForWork(current.authority.id);

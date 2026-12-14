@@ -42,23 +42,26 @@ export function BotProposalCard({ client, t, proposal, choices, onAccepted, onEd
   }
   const busy = state.kind === "pending";
   return <section className="action-card bot-proposal" aria-labelledby={`bot-proposal-${proposal.id}`}>
-    <h3 id={`bot-proposal-${proposal.id}`}>{t("s16.bots.proposalTitle", { name: draft.name })}</h3>
+    <h3 id={`bot-proposal-${proposal.id}`}>{t(proposal.edit ? "s16.bots.editTitle" : "s16.bots.proposalTitle", { name: draft.name })}</h3>
     {proposal.source.kind === "chat" && <p className="meta">{t("s16.bots.proposalChat")}</p>}
     {proposal.source.kind === "import" && <p className="meta">{t("s16.bots.proposalImport")}</p>}
     {proposal.source.kind === "duplicate" && <p className="meta">{t("s16.bots.proposalDuplicate")}</p>}
     <dl>
+      <dt>{t("s16.bots.picture")}</dt><dd>{draft.picture ?? t("s16.bots.initial")}</dd>
+      <dt>{t("s16.bots.memory")}</dt><dd>{t(draft.memory === false ? "s16.bots.off" : "s16.bots.on")}</dd>
+      <dt>{t("s16.bots.assignments")}</dt><dd>{t(draft.assignments ? "s16.bots.on" : "s16.bots.off")}</dd>
       {draft.responsibility && <><dt>{t("s16.bots.responsibility")}</dt><dd className="owner-text">{draft.responsibility}</dd></>}
       <dt>{t("s16.bots.model")}</dt><dd>{model ?? t("s16.bots.modelDefault")}</dd>
       <dt>{t("s16.bots.resources")}</dt><dd>{uses.length ? uses.map(resource => resource.label).join(", ") : t("s16.bots.noResources")}</dd>
     </dl>
     {!!proposal.missing.length && <p className="notice warn">{t("s16.bots.missing", { items: proposal.missing.join(", ") })}</p>}
-    <p className="limits">{t("s16.bots.proposalBody")}</p>
+    <p className="limits">{proposal.edit ? t(proposal.edit.restricts ? "s16.bots.stopImpact" : "s16.bots.nextWork", { count: proposal.edit.impact.running.length }) : t("s16.bots.proposalBody")}</p>
     <div role={state.kind === "error" || state.kind === "unknown" ? "alert" : "status"} aria-live="polite">
       {state.kind === "error" && <p className="notice warn">{state.code === "stale_proposal" ? t("s16.bots.stale") : t("s16.bots.failed", { reason: state.code })}</p>}
       {state.kind === "unknown" && <p className="notice warn">{t("s16.bots.unknown")} <button type="button" onClick={() => void accept(state.requestId)}>{t("s16.bots.checkAgain")}</button></p>}
     </div>
     <div className="actions">
-      <button type="button" className="primary" disabled={busy || state.kind === "unknown"} onClick={() => void accept()}>{t("s16.bots.accept")}</button>
+      <button type="button" className="primary" disabled={busy || state.kind === "unknown"} onClick={() => void accept()}>{t(proposal.edit ? "s16.bots.save" : "s16.bots.accept")}</button>
       {onEdit && <button type="button" disabled={busy} onClick={() => onEdit(proposal)}>{t("s16.bots.edit")}</button>}
       <button type="button" disabled={busy} onClick={() => void dismiss()}>{t("s16.bots.dismiss")}</button>
     </div>
