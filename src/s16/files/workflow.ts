@@ -50,7 +50,7 @@ export function createFileWorkflow(options: {
   const collected = new Map<string, { text: string; at: number }>();
   function request(work: WorkAuthority): ConversationRequest {
     const row = options.request(work.id);
-    if (row.authority?.id !== work.id || row.command.contract !== "s16-conversation/v2" || !row.fileInputs?.length || row.owner.generation !== work.ownerGeneration) throw new AppError("outside_scope");
+    if (row.authority?.id !== work.id || (!row.research?.report && (row.command.contract !== "s16-conversation/v2" || !row.fileInputs?.length)) || !row.fileInputs || row.owner.generation !== work.ownerGeneration) throw new AppError("outside_scope");
     return row;
   }
   /** Selected inputs plus every transitive source of an artifact-derived input, without duplicates. */
@@ -132,7 +132,7 @@ export function createFileWorkflow(options: {
       guard({ actor, authority: work }, parsed.row); context.guard();
       options.guardResource({ actor, authority: work }, true);
       // Every selected input (and its ancestry) is an input of the artifact, cited or not.
-      const artifact = files.stageArtifact(actor, { id: action.id, workId: work.id, requestId: parsed.row.receipt.rootRequestId, conversationId: parsed.row.receipt.conversationId, name: parsed.name, text: parsed.text, inputs: parsed.row.fileInputs!.map(refOf) });
+      const artifact = files.stageArtifact(actor, { id: action.id, workId: work.id, requestId: parsed.row.receipt.rootRequestId, conversationId: parsed.row.receipt.conversationId, name: parsed.name, text: parsed.text, inputs: parsed.row.fileInputs!.map(refOf), ...(parsed.row.research?.report ? { report: true } : {}) });
       if (isCollection(action.payload)) collected.delete(`${work.id}:${(action.payload as { sha256: string }).sha256}`);
       options.disclosure()!.derive(actor, { id: artifact.id, revision: 1, generation: work.ownerGeneration }, "artifact");
       return { outcome: "succeeded", transportSettled: true, actual: { ...zero(), steps: 1, outputBytes: artifact.bytes }, evidence: { artifact: artifact.id, sha256: artifact.sha256 } };
@@ -239,7 +239,7 @@ export function createFileWorkflow(options: {
     complete(work, row, evidence): FileArtifact[] {
       guard(work, row); coverage(row, evidence);
       const artifacts = files.candidates(work.actor, row.receipt.rootRequestId, work.authority.id);
-      if (row.intent.kind === "execute" && !artifacts.length) throw new AppError("artifact_required");
+      if ((row.research ? row.research.report : row.intent.kind === "execute") && !artifacts.length) throw new AppError("artifact_required");
       for (const artifact of artifacts) files.artifact(work.actor, artifact.id);
       return artifacts;
     },

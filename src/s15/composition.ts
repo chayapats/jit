@@ -1,5 +1,6 @@
 import { withGithubEditor } from './github/workspace';
 import { githubChat } from '../s16/harness/github';
+import { createResearchPort } from "../s16/harness/research";
 import { openCodexChat, type CodexChatHost } from "../s16/harness/chat";
 import { createOwnerExport } from '../s16/export/owners';
 import { createSearchDirectory } from '../s16/search/owners';
@@ -247,7 +248,7 @@ export async function composeS15(options: S15CompositionOptions) {
     const credentials = createHostCredentialLifecycle(options.credentials?.store ? { store: options.credentials.store } : {});
     cleanup.push(async () => { await closeCredentialLifecycle(credentials); });
     const routeAuth = { lifecycle: credentials, ...(options.credentials?.fetch ? { fetch: options.credentials.fetch } : {}) };
-    const store = new ConversationStore(join(root, 'conversation.sqlite'), options.installationId, options.create, !!options.files, options.files?.memory === true, !!options.skills); cleanup.push(() => store.close());
+    const store = new ConversationStore(join(root, 'conversation.sqlite'), options.installationId, options.create, !!options.files, options.files?.memory === true, !!options.skills, !!options.codexChat); cleanup.push(() => store.close());
     let files: FileStore<OwnerActor | WorkActor> | undefined;
     const vmStore = new VmStore(join(root, 'vm.sqlite')); cleanup.push(() => vmStore.close());
     // POOL15-01: `vm.id` names the team's working-computer pool and its default member; other members are
@@ -296,9 +297,9 @@ export async function composeS15(options: S15CompositionOptions) {
       cleanup.push(() => files!.close());
       await files.parser?.recover();
     }
-    const fileWorkflow = files ? createFileWorkflow({ inheritArtifactData: !!options.skills, store: files, resource: options.vm.resource, policy: () => policy, disclosure: () => disclosure,
+    const fileWorkflow = files ? createFileWorkflow({ inheritArtifactData: !!options.skills || !!options.codexChat, store: files, resource: options.vm.resource, policy: () => policy, disclosure: () => disclosure,
       // FILE16-01C: file work reaches the same placed, TEAM-coordinated working computer as ordinary VM work.
-      ...(options.computers ? { computer: { vm: { openAttempt: (actor, input) => workingVm.openAttempt(actor, input) }, vmId: options.vm.id, resourceId: options.vm.resource.id } } : {}),
+      ...(options.computers && !options.codexChat ? { computer: { vm: { openAttempt: (actor, input) => workingVm.openAttempt(actor, input) }, vmId: options.vm.id, resourceId: options.vm.resource.id } } : {}),
       guardResource(current, write) { team.resource(team.bind(current.actor), options.vm.resource.id, write ? 'write' : 'read'); },
       request(workId) { const row = store.db.query<{ id: string }, [string]>("SELECT id FROM requests WHERE json_extract(record_json,'$.authority.id')=? ORDER BY CASE WHEN state='running' THEN 0 ELSE 1 END,rowid DESC LIMIT 1").get(workId); if (!row) throw new AppError('outside_scope'); return store.request(row.id); } }) : undefined;
     const channelOwner = (snapshot: ResumeOwnerSnapshot, current: () => boolean): OwnerActor | null => {
@@ -584,9 +585,20 @@ export async function composeS15(options: S15CompositionOptions) {
     const modelDisclosure = disclosure && options.disclosure ? disclosure.model(options.disclosure.modelRoute) : undefined;
     const models = openModelService({ runtime: 's15', path: join(root, 'model.sqlite'), create: options.create, installationId: options.installationId, nativeDirectory: join(root, 'native-model'), policy, ...options.model, routeAuth, ...(modelDisclosure ? { disclosure: modelDisclosure } : {}),
       guardWork: workId => { activeGuards.get(workId)?.(); policy.work.guard(policy.control.bindWork(workId)); if (closing) throw new AppError('aborted'); }, ...(options.clock ? { clock: options.clock } : {}) }); cleanup.push(() => models.close());
+    const calendarResource = () => {
+      try { return options.google?.calendarAccount()?.resource; }
+      catch { return undefined; }
+    };
     const harness = options.codexChat ? openCodexChat({
       path: join(root, 'harness-budget.sqlite'), create: options.create, installationId: options.installationId,
       host: options.codexChat, account: options.codexAccount, now: clockNow, policy: policy.work,
+      capabilities(resources) {
+        const allowed = (id: string | undefined) => id && resources.includes(id) ? id : undefined;
+        return { files: allowed(files && options.vm.resource.id), browser: allowed(options.browser?.resource.id),
+          calendar: allowed(calendarResource()?.id),
+          sources: (connections?.reviewed() ?? []).filter(s => s.state === "active" && allowed(s.resource.id))
+            .map(s => ({ resource: s.resource.id, label: s.label })) };
+      },
       disclose(current, route, text) {
         if (!disclosure || !options.disclosure || !modelDisclosure) throw new AppError('disclosure_changed');
         // An answer has no work resources but may contain private conversation history. Use the same
@@ -628,7 +640,16 @@ export async function composeS15(options: S15CompositionOptions) {
         return { tools: [...fixed, ...sourced.slice(0, Math.max(0, 64 - fixed.length))], completionHold: () => opened.map(port => port.completionHold?.()).find(Boolean) ?? null, async cancel() { await Promise.all(opened.map(port => port.cancel())); }, async close() { await Promise.all(opened.map(port => port.close())); } };
       } catch (error) { await Promise.allSettled(opened.map(port => port.cancel())); await Promise.allSettled(opened.map(port => port.close())); throw error; }
     } } : fileWorkflow?.port;
-    conversation = new ConversationApplication(store, { policy: conversationPolicy, ...(harness ? { harness } : {}),
+    const research = harness && disclosure && options.disclosure ? createResearchPort({
+      disclosure, sources: options.disclosure.workSources,
+      resource(current, id, operation) { team.resource(team.bind(current.actor), id, operation); },
+      files: fileWorkflow, browser: options.browser?.resource, calendar: calendarResource,
+      effects: effects.tools,
+      reviewed: () => connections && sourceRuntime ? connections.reviewed().filter(s => s.state === "active").map(s => ({
+        resource: s.resource, label: s.label, fence: connections!.fence(s), port: sourceRuntime!.port(s.resource.id),
+      })) : [],
+    }) : undefined;
+    conversation = new ConversationApplication(store, { policy: conversationPolicy, ...(harness ? { harness } : {}), ...(research ? { research } : {}),
       ...(harness && options.codexChat?.coding && github ? { coding: githubChat(github, harness, options.vm.resource.id) } : {}), ...(needsYou ? { screenOutcomes: { prepare: (request: import('./conversation/types').ConversationRequest) => needsYou.prepare(request), delivered: (request: import('./conversation/types').ConversationRequest) => needsYou.delivered(request), resumption(cardId: string) {
         const proof = needsYou.resumption(cardId); if (!proof) return null;
         const source = store.request(proof.requestId); return source.authority && pool.holder(source.authority.id) === proof.vmId ? proof : null;
@@ -935,7 +956,15 @@ export async function composeS15(options: S15CompositionOptions) {
     }, ...(files ? { files } : {}), ...(routines ? { routines } : {}), ...(bots ? { bots } : {}) });
     const ownerExport = createOwnerExport(conversation, { search, memory, now: clockNow, ...(files ? { files } : {}), ...(bots ? { bots } : {}), ...(routines ? { routines } : {}), ...(connections ? { connections } : {}), ...(skills ? { skills } : {}) });
     if (options.codexAccount) cleanup.push(() => options.codexAccount!.close());
-    const clientHandler = createS16ClientHandler(conversation, { ...(options.codexAccount ? { codexAccount: options.codexAccount } : {}), ownerExport, origin: options.origin, cookieName, authentication, ...(nativeNotifications ? { nativeNotifications } : {}), memory, policyUpdate, search, ...(voice ? { voice } : {}), models: createS16ModelsPort(models, chatRegistry, policy), ...(routines ? { routines } : {}), ...((routines || computerContinuations) ? { wake: () => { void composed.drain().catch(() => {}); } } : {}), ...(notifications ? { notifications } : {}), ...(computers ? { computers } : {}), ...(workingState ? { workingState } : {}), ...(screen ? { screen } : {}), ...(browser ? { protectedBrowser: createProtectedBrowserPort({ browser, signIn: !!options.browser!.site.loginDocuments.length, owner: (actor: OwnerActor) => { requireOwner(actor); return actor; } }) } : {}), ...(browserCards ? { browserCards } : {}), ...(needsYou ? { needsYou } : {}), ...(bots ? { bots } : {}), ...(connections ? { connections } : {}), ...(skills ? { skills } : {}), ...(files ? { files, imageAvailable: () => { const route = options.model.registry.current(options.conversation.selection); return !!route && route.availability === "available" && !!options.files?.imageProbes?.some(probe => probe.verdict === "pass" && probe.route === route.provider && probe.model === route.modelId); } } : {}) });
+    const clientHandler = createS16ClientHandler(conversation, { ...(options.codexAccount ? { codexAccount: options.codexAccount } : {}), ownerExport, origin: options.origin, cookieName, authentication, ...(nativeNotifications ? { nativeNotifications } : {}), memory, policyUpdate, search, ...(voice ? { voice } : {}), models: createS16ModelsPort(models, chatRegistry, policy), ...(routines ? { routines } : {}), ...((routines || computerContinuations) ? { wake: () => { void composed.drain().catch(() => {}); } } : {}), ...(notifications ? { notifications } : {}), ...(computers ? { computers } : {}), ...(workingState ? { workingState } : {}), ...(screen ? { screen } : {}), ...(browser ? { protectedBrowser: createProtectedBrowserPort({ browser, signIn: !!options.browser!.site.loginDocuments.length, owner: (actor: OwnerActor) => { requireOwner(actor); return actor; } }) } : {}), ...(browserCards ? { browserCards } : {}), ...(needsYou ? { needsYou } : {}), ...(bots ? { bots } : {}), ...(connections ? { connections } : {}), ...(skills ? { skills } : {}), ...(files ? { files, imageAvailable: () => {
+        const route = chatRegistry.current(options.conversation.selection);
+        if (!route || route.availability !== "available") return false;
+        if (options.codexChat) {
+          try { return !!options.codexAccount && !!options.codexChat.images?.(options.codexAccount.connection().instanceId, route); }
+          catch { return false; }
+        }
+        return !!options.files?.imageProbes?.some(probe => probe.verdict === "pass" && probe.route === route.provider && probe.model === route.modelId);
+      } } : {}) });
     const s16Web = await createS16WebHandler(clientHandler, { origin: options.origin });
     const vmHandler = createVmApi(enrollment, async request => authenticate(request), { service: vm, ...(managers instanceof VmManagers ? { managers } : {}) });
     const modelHandler = createModelProjectionHandler(models, authenticate), workHandler = createResponsibilityProjectionHandler(work, authenticate);

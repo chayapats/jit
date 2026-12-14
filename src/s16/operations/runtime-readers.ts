@@ -4,7 +4,7 @@ import type { S16LedgerSource } from './ledger-set';
 
 /** Reviewed binary reader bounds; owning composition must also enable each format's feature dependencies. */
 export const s16RuntimeReaders: Readonly<Record<string, Readonly<{ applicationId: number; formats: readonly number[] }>>> = Object.freeze(Object.fromEntries(Object.entries({
-  'conversation.sqlite': { applicationId: 0x4a495435, formats: [1, 2, 3, 4, 5] },
+  'conversation.sqlite': { applicationId: 0x4a495435, formats: [1, 2, 3, 4, 5, 6] },
   'policy.sqlite': { applicationId: 0x4a503135, formats: [1] },
   'model.sqlite': { applicationId: 0x4a4d5135, formats: [1] },
   'harness-budget.sqlite': { applicationId: 0x48423136, formats: [1] },

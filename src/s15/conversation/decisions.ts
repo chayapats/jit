@@ -47,6 +47,7 @@ export function applyOwnerDecision<Owner, Work>(app: ConversationApplication<Own
     const source = app.store.request(seen.sourceRequestId);
     if (source.receipt.conversationId !== request.receipt.conversationId || source.owner.id !== principal.id || source.owner.generation !== principal.generation) throw new AppError("authentication_required", 401);
     if (source.phase !== "work" || !source.authority || !currentActions(app, source).some(action => sameAction(action, seen.action))) throw new AppError("approval_reference_required", 409);
+    if (decision.decision === "approve") app.guardResearchActions(source);
     return source;
   };
   let seen: Presentation | null, original: ConversationRequest;

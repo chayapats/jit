@@ -7,6 +7,13 @@ import { s14CodingTh } from "./s14-coding-th";
 import { s15WebTh } from "./s15-web-th";
 
 export const th = {
+  "s16.research.assessment": "ข้อสรุปจากข้อมูล",
+  "s16.research.truncated": "อ่านได้เพียงบางส่วนของแหล่งข้อมูล",
+  "s16.research.succeeded": "ดำเนินการสำเร็จ",
+  "s16.research.pending": "รอให้คุณตรวจสอบและอนุมัติ",
+  "s16.research.failed": "ดำเนินการไม่สำเร็จ",
+  "s16.research.missing": "ยังไม่ได้ดำเนินการกับบริการที่เชื่อมต่อ",
+  "s16.research.incomplete": "อ่านข้อมูลได้ไม่ครบทุกแหล่ง",
   "s16.export.title": "ส่งออกข้อมูลของคุณ",
   "s16.export.lead": "ดาวน์โหลดเนื้อหาปัจจุบันและการตั้งค่าที่ใช้ซ้ำได้ในไฟล์ JSON เดียว",
   "s16.export.filesNote": "รวมสำเนาข้อความและรูปภาพที่ผ่านการตรวจสอบ โดยเนื้อหาต้องยังเปิดให้คุณเข้าถึงได้ขณะจัดทำไฟล์",

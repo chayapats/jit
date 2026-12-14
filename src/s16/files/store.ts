@@ -309,15 +309,16 @@ export class FileStore<Actor> {
     this.journal.tx(() => { for (const ref of references) { const row = this.upload(ref.id); this.owner(actor, row); row.retained = true; row.receipt!.expiresAt = null; this.journal.put(row.id, row); } });
   }
   /** Internal artifact staging: publication/download must additionally check the committed CHAT association. */
-  stageArtifact(actor: Actor, input: { id: string; requestId: string; workId: string; conversationId: string; name: string; text: string; inputs: FileReference[] }): FileArtifact {
+  stageArtifact(actor: Actor, input: { id: string; requestId: string; workId: string; conversationId: string; name: string; text: string; inputs: FileReference[]; report?: true }): FileArtifact {
     this.current(actor); identity(input.id); identity(input.requestId); identity(input.workId); identity(input.conversationId);
     const { name, mime, bytes } = this.validateArtifact(input);
-    this.inputs(actor, input.conversationId, input.inputs);
+    // A protected research report can be based entirely on DATA15 observations.
+    if (!input.report || input.inputs.length) this.inputs(actor, input.conversationId, input.inputs);
     let created: string | undefined;
     try { return this.journal.tx(() => {
       const owner = this.current(actor), fingerprint = digest(canonical({ owner, input }));
       const saved = this.journal.once(`artifact_${input.id}`, fingerprint, () => {
-        this.retain(actor, input.conversationId, input.inputs);
+        if (input.inputs.length) this.retain(actor, input.conversationId, input.inputs);
         this.capacity(bytes.length);
         const id = `artifact_${crypto.randomUUID().replaceAll("-", "")}`;
         created = id;
@@ -378,7 +379,7 @@ export class FileStore<Actor> {
   artifact(actor: Actor, id: string): { artifact: FileArtifact; bytes: Uint8Array; inputs: FileReference[] } {
     identity(id); const row = this.journal.get<ArtifactRecord>(id); this.owner(actor, row);
     if (row.kind !== "artifact") throw new AppError("file_not_found", 404);
-    this.inputs(actor, row.conversationId, row.inputs);
+    if (row.inputs.length) this.inputs(actor, row.conversationId, row.inputs);
     const bytes = this.readPath(this.path(id), row.bytes); if (hash(bytes) !== row.sha256) throw new AppError("file_integrity_failed", 409);
     return { artifact: this.publicArtifact(row), bytes, inputs: structuredClone(row.inputs) };
   }

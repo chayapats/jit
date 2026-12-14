@@ -39,6 +39,8 @@ export interface CodexAttempt extends HarnessScope {
   readonly model: string;
   /** Protected host registrations only. Native execution environments remain empty. */
   readonly tools?: readonly { name: string; description: string; inputSchema: object }[];
+  /** Revalidate tool metadata after asynchronous account negotiation, immediately before registration. */
+  readonly beforeRegister?: () => void;
   readonly userId: string;
   /** Required by connected chat. Offline protocol canaries may have no workspace binding. */
   readonly connection?: { accountId: string; plan: string; home: string; effort: string };
@@ -242,6 +244,7 @@ export async function openCodexSession(input: CodexAttempt): Promise<HarnessSess
     await call(2, "account/read", { refreshToken: false });
     if (tools.size > 32 || tools.size !== (input.tools?.length ?? 0) || tools.size && !input.connection) throw new Error("invalid_tools");
     const profile = codexIsolationProfile("interpret");
+    input.beforeRegister?.();
     await call(3, "thread/start", { ...policy, ...profile, dynamicTools: (input.tools ?? []).map(tool => ({
       type: "function", name: id(tool.name), description: tool.description, inputSchema: tool.inputSchema,
     })), cwd, model, modelProvider: "openai", ephemeral: true,
@@ -262,10 +265,13 @@ export async function openCodexSession(input: CodexAttempt): Promise<HarnessSess
       dispatched = true;
       await call(4, "turn/start", { threadId, environments: codexEnvironments("interpret"), input: [{ type: "text", text, text_elements: [] }] });
     },
-    toolResult(call, text, success) {
+    toolResult(call, text, success, images = []) {
       if (closed || interrupted || signal.aborted || !awaiting || awaiting.call !== call ||
           typeof text !== "string" || Buffer.byteLength(text) > 16384) throw new Error("tool_reply_refused");
-      const response: DynamicToolCallResponse = { success, contentItems: [{ type: "inputText", text }] };
+      if (images.length > 8 || images.some(url => !/^data:image\/(png|jpeg);base64,[a-zA-Z0-9+/]+=*$/.test(url)) ||
+          images.join("").length > 32768) throw new Error("tool_reply_refused");
+      const response: DynamicToolCallResponse = { success, contentItems: [{ type: "inputText", text },
+        ...images.map(imageUrl => ({ type: "inputImage" as const, imageUrl }))] };
       const request = awaiting;
       awaiting = undefined;
       send({ id: request.id, result: response });
