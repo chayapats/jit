@@ -255,6 +255,11 @@ export function openPolicyService(options: T.PolicyOptions): T.S15PolicyService 
       }
       // A production consequence is a gate even if an adapter omitted the production class.
       if (a.github && a.github.production !== 'none' && a.github.production !== 'protected_gate' && !approved) return { state: 'hold', code: 'production_approval_required' };
+      const review = adapters.get(a.adapter)?.ownerReview;
+      if (review) {
+        if (review(clone(a)) !== 'required') return { state: 'hold', code: 'owner_direction_required' };
+        if (!approved) return { state: 'hold', code: 'approval_required' };
+      }
       return { state: 'allow', rules: [...selected].sort(), approval: approved?.id ?? null };
     } catch (error) {
       if (!(error instanceof v.PolicyError)) throw error;
@@ -452,6 +457,10 @@ export function openPolicyService(options: T.PolicyOptions): T.S15PolicyService 
       if (input.expiresAt > a.expiresAt || input.expiresAt <= time()) v.fail('expired');
       // Denial only narrows authority: the owner may veto any unclaimed revision, even one that cannot be approved.
       const evaluated = input.decision === 'deny' ? null : evaluate(w, a); if (evaluated && (evaluated.state === 'deny' || evaluated.state === 'unsupported' || (evaluated.state === 'hold' && ['policy_match_required', 'snapshot_required', 'cost_unknown', 'finite_budget_required', 'production_impact_required', 'github_evidence_required'].includes(evaluated.code)))) v.fail(evaluated.code);
+      if (adapters.get(a.adapter)?.ownerReview) {
+        if (ledger.get('SELECT id FROM approvals WHERE action_id=? AND revision=?', a.id, a.revision)) v.fail('stale_action');
+        if (evaluated && (evaluated.state !== 'hold' || evaluated.code !== 'approval_required')) v.fail('stale_action');
+      }
       const approved = { ...clone(input), id: uid(), ownerGeneration: w.ownerGeneration, policyHash: w.policyHash };
       ledger.run('INSERT INTO approvals VALUES (?,?,?,?)', approved.id, a.id, a.revision, v.canonical(approved)); return { recorded: true };
     }); }); },

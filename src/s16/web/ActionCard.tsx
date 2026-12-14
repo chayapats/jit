@@ -31,7 +31,7 @@ export function ActionCard({ slip, conversationId, client, t, onDecided }: { sli
   const headingId = `card-${a.id}-${a.revision}`;
   return <section className={`action-card action-${facts.kind}`} aria-labelledby={headingId}>
     <h3 id={headingId}>{t(`s16.card.title.${facts.kind}`)}</h3>
-    <p className="card-why">{t(slip.reasonCode === "production_approval_required" ? "s16.card.why.production" : slip.reasonCode === "egress_approval_required" ? "s16.card.why.egress" : facts.firstShare.length ? "s16.card.why.firstShare" : facts.kind === "email" || facts.kind === "message" || facts.kind === "calendar" ? "s16.card.why.message" : "s16.card.why.required")}</p>
+    <p className="card-why">{t(facts.kind === "harness" ? (slip.canApprove ? "s16.card.why.harness" : "s16.card.why.harnessBlocked") : slip.reasonCode === "production_approval_required" ? "s16.card.why.production" : slip.reasonCode === "egress_approval_required" ? "s16.card.why.egress" : facts.firstShare.length ? "s16.card.why.firstShare" : facts.kind === "email" || facts.kind === "message" || facts.kind === "calendar" ? "s16.card.why.message" : "s16.card.why.required")}</p>
     <dl className="card-facts">
       {field(t("s16.card.to"), facts.to.join(", ") || null)}{field(t("s16.card.cc"), facts.cc.join(", ") || null)}{field(t("s16.card.bcc"), facts.bcc.join(", ") || null)}
       {field(t("s16.card.subject"), facts.subject)}{field(t("s16.card.amount"), facts.amount)}{field(t("s16.card.target"), facts.target)}{field(t("s16.card.request"), facts.request)}
@@ -45,7 +45,7 @@ export function ActionCard({ slip, conversationId, client, t, onDecided }: { sli
     {!!facts.firstShare.length && <p className="card-note">{t("s16.card.remembered")}</p>}
     <p className="card-note">{t("s16.card.once")} <a href={`/actions/${encodeURIComponent(a.id)}?r=${a.revision}`}>{t("s16.card.fullReview")}</a></p>
     <div className="card-actions" role="group" aria-label={t(`s16.card.title.${facts.kind}`)}>
-      {slip.canApprove ? <button type="button" className="primary" disabled={busy} onClick={() => void decide("approve")}>{phase.state === "sending" && phase.decision === "approve" ? t("s16.card.working") : t("s16.card.approve")}</button> : <p className="card-note">{t("s16.card.cannotApprove")}</p>}
+      {slip.canApprove ? <button type="button" className="primary" disabled={busy} onClick={() => void decide("approve")}>{phase.state === "sending" && phase.decision === "approve" ? t("s16.card.working") : t(facts.kind === "harness" ? "s16.card.approveOnce" : "s16.card.approve")}</button> : <p className="card-note">{t("s16.card.cannotApprove")}</p>}
       <button type="button" disabled={busy} onClick={() => void decide("deny")}>{phase.state === "sending" && phase.decision === "deny" ? t("s16.card.working") : t("s16.card.decline")}</button>
     </div>
     <div aria-live="polite">
