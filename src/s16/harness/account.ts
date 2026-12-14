@@ -10,6 +10,8 @@ export interface CodexAccountOptions {
   instanceId: string;
   host: CodexLoginHost;
   ownerGeneration(): number;
+  /** Host clock hook for deterministic expiration. Returns a cancellation function. */
+  scheduleExpiry?(ms: number, expire: () => Promise<void>): () => void;
   includedOnly(account: { userId: string; accountId: string; plan: string }): boolean;
 }
 
@@ -60,9 +62,9 @@ export async function openCodexAccount(options: CodexAccountOptions) {
   let state: CodexAccountState = binding.digest ? "expired" : "signedOut";
   let email: string | null = null, busy = false, closed = false, epoch = 0;
   let starting = false, earlyCompletion: Frame | undefined, foreignAuth = false;
-  let login: { id: string; generation: number; result: boolean | null; timer: ReturnType<typeof setTimeout> } | null = null;
+  let login: { id: string; generation: number; result: boolean | null; cancelTimer: () => void } | null = null;
   function clearLogin() {
-    if (login) clearTimeout(login.timer);
+    login?.cancelTimer();
     login = null;
   }
   function invalidate(next: CodexAccountState) { epoch++; email = null; state = next; }
@@ -74,7 +76,8 @@ export async function openCodexAccount(options: CodexAccountOptions) {
     binding = { revision, digest, generation };
   }
   function complete(value: Frame) {
-    if (!login || login.id !== value.loginId || login.result !== null) { invalidate("expired"); clearLogin(); return; }
+    if (!login || login.id !== value.loginId) return;
+    if (login.result !== null) { invalidate("expired"); clearLogin(); return; }
     login.result = value.success === true && value.error === null;
   }
   const channel = await openAccountChannel(host, (method, value) => {
@@ -92,6 +95,25 @@ export async function openCodexAccount(options: CodexAccountOptions) {
       invalidate(method === "account/updated" ? "expired" : "billing");
     }
   });
+  const schedule = options.scheduleExpiry ?? ((ms, expire) => {
+    const timer = setTimeout(() => { void expire(); }, ms);
+    timer.unref();
+    return () => clearTimeout(timer);
+  });
+  async function expire(loginId: string, revision: string) {
+    if (closed || !login || login.id !== loginId || binding.revision !== revision) return;
+    busy = true;
+    clearLogin();
+    invalidate("expired");
+    try {
+      save(null, binding.generation);
+      const result = await channel.request({ method: "account/login/cancel", params: { loginId } });
+      if (!closed && result.status === "canceled") invalidate("signedOut");
+      // A login that already completed cannot be adopted after the handoff expired.
+      else if (!closed) invalidate("expired");
+    } catch { invalidate("unavailable"); }
+    finally { busy = false; }
+  }
   function view(): CodexAccountView {
     if (read().revision !== binding.revision || binding.digest && binding.generation !== options.ownerGeneration()) invalidate("changed");
     return { revision: binding.revision, state, email };
@@ -151,9 +173,9 @@ export async function openCodexAccount(options: CodexAccountOptions) {
         if (!result || !result.code || !id(reply.loginId) || reply.type !== "chatgptDeviceCode" ||
             reply.verificationUrl !== "https://auth.openai.com/codex/device") throw new Error();
         state = "pending";
-        const timer = setTimeout(() => { clearLogin(); invalidate("expired"); void channel.close(); }, 10 * 60_000);
-        timer.unref();
-        login = { id: reply.loginId, generation, result: null, timer };
+        const loginId = reply.loginId, revision = binding.revision;
+        const cancelTimer = schedule(10 * 60_000, () => expire(loginId, revision));
+        login = { id: loginId, generation, result: null, cancelTimer };
         if (earlyCompletion) { complete(earlyCompletion); earlyCompletion = undefined; }
         return login ? result : view();
       }

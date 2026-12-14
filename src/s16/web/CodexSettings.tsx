@@ -9,6 +9,15 @@ export function CodexSettings({ client, t, onFailure }: { client: JitClient; t: 
   const [busy, setBusy] = useState(false);
   const request = useRef<AbortController | null>(null);
   useEffect(() => () => request.current?.abort(), []);
+  useEffect(() => {
+    if (!view?.code) return;
+    const timer = setTimeout(() => {
+      setView(current => current?.revision === view.revision ?
+        { state: "expired", revision: current.revision, email: null } : current);
+      void run();
+    }, 10 * 60_000);
+    return () => clearTimeout(timer);
+  }, [view?.code, view?.revision]);
   async function run(action?: CodexAccountCommand) {
     if (request.current) return;
     const controller = request.current = new AbortController();

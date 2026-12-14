@@ -27,6 +27,7 @@ function fixture() {
     browser: false, mixedOrigin: false, revoked: false, platform: "linux", quotaUnknown: false,
   };
   const methods: string[] = [];
+  const expiries: (() => Promise<void>)[] = [];
   let notify!: (method: string, params: object) => void;
   const host: CodexLoginHost = {
     sha256: "3a06dba71debee8e224a2456767df20081b94478eae5341af05a8ba5f132885f", home: "/providers/test",
@@ -74,6 +75,7 @@ function fixture() {
   };
   async function open(launcher = host) {
     const service = await openCodexAccount({ db, host: launcher, instanceId: "personal",
+      scheduleExpiry(ms, fire) { expect(ms).toBe(600000); expiries.push(fire); return () => {}; },
       ownerGeneration: () => config.generation, includedOnly: () => config.included });
     accounts.push(service);
     return service;
@@ -83,7 +85,7 @@ function fixture() {
     notify("account/login/completed", { loginId, success, error: success ? null : "private-peer-message" });
     notify("account/updated", { authMode: success ? "chatgpt" : null });
   }
-  return { config, open, host, db, complete, methods, external() { notify("account/updated", { authMode: "chatgptAuthTokens" }); }, revoke() { config.revoked = true; notify("account/updated", { authMode: null }); } };
+  return { config, open, host, db, complete, methods, expiries, external() { notify("account/updated", { authMode: "chatgptAuthTokens" }); }, revoke() { config.revoked = true; notify("account/updated", { authMode: null }); } };
 }
 const command = (service: CodexAccount, action: CodexAccountCommand) =>
   service.command({ action, revision: service.view().revision }, () => {});
@@ -230,4 +232,22 @@ test("a late owner change withholds the handoff and a parallel command cannot re
   await expect(attempt).rejects.toMatchObject({ code: "codex_login_unavailable" });
   expect(f.methods).not.toContain("account/login/start");
   expect(service.view().email).toBeNull();
+});
+
+
+test("an expired device handoff cancels only its own login and the same service can retry", async () => {
+  const f = fixture(), service = await f.open();
+  const first = await command(service, "start");
+  await f.expiries[0]!();
+  expect(service.view().state).toBe("signedOut");
+  expect(f.methods.filter(x => x === "account/login/cancel")).toHaveLength(1);
+  const next = await command(service, "start");
+  expect(next.state).toBe("pending");
+  expect(next.revision).not.toBe(first.revision);
+  await f.expiries[0]!();
+  expect(service.view().state).toBe("pending");
+  f.complete();
+  expect((await command(service, "refresh")).state).toBe("connected");
+  await f.expiries[1]!();
+  expect(service.view().state).toBe("connected");
 });
