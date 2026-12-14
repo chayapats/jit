@@ -1,3 +1,4 @@
+import { accountView, type CodexAccountCommand, type CodexAccountView } from "./codex-account";
 import { ownerExportLimits, ownerExportSections, parseOwnerExportRequest, validateOwnerExport, type OwnerExport, type OwnerExportRequest } from './owner-export';
 import { workingStateManifest, workingStateImport, workingStateView, type WorkingStateManifest, type WorkingStateImport, type WorkingStateView } from "./working-state";
 import { isVmBackendDescriptor } from "./computer-backend";
@@ -161,6 +162,12 @@ export class JitClient {
     if (session !== this.#sessionGeneration) throw new JitClientError('client_response_stale', response.status, 'response');
     if (blob.size < 33 || blob.size > 8 * 1048576) return invalid(); return new Blob([blob], { type: 'image/png' });
   }
+  /** Ephemeral owner settings. Never put these responses into conversation or offline state. */
+  async codexAccount(input?: { action: CodexAccountCommand; revision: string }, signal?: AbortSignal): Promise<CodexAccountView> {
+    const data = await this.call("/codex-account", input ? "POST" : "GET", input, signal);
+    return accountView(data, input?.action === "start") ?? invalid();
+  }
+
   async models(signal?: AbortSignal): Promise<ClientModelsView> {
     const data = await this.call("/models", "GET", undefined, signal);
     if (!record(data) || data.contract !== "s16-client-models/v1" || !Array.isArray(data.routes) || data.routes.length > 64 || !record(data.budget) || !Array.isArray(data.budget.ceilings)) return invalid();
