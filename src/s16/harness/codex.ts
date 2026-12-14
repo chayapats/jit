@@ -1,3 +1,4 @@
+import type { DynamicToolCallResponse } from "../../../third_party/codex/types/v2/DynamicToolCallResponse";
 import { codexDecisionChannel } from "./decision-channel";
 import type { ChildProcessWithoutNullStreams } from "node:child_process";
 import type { RequestId } from "../../../third_party/codex/types/RequestId";
@@ -7,7 +8,7 @@ import type { SandboxMode } from "../../../third_party/codex/types/v2/SandboxMod
 import type { PermissionGrantScope } from "../../../third_party/codex/types/v2/PermissionGrantScope";
 import type { TurnInterruptParams } from "../../../third_party/codex/types/v2/TurnInterruptParams";
 import type { TurnStatus } from "../../../third_party/codex/types/v2/TurnStatus";
-import type { HarnessEvent, HarnessObservation, HarnessRequest, HarnessScope, HarnessSession } from "./session";
+import type { HarnessEvent, HarnessObservation, HarnessRequest, HarnessScope, HarnessSession, HarnessToolCall } from "./session";
 import { checkCodexSelection, codexEnvironments, codexIsolationProfile } from "./isolation";
 import { childLines } from "./stdio";
 
@@ -36,6 +37,8 @@ const ignored = new Set([
 export interface CodexAttempt extends HarnessScope {
   readonly child: ChildProcessWithoutNullStreams;
   readonly model: string;
+  /** Protected host registrations only. Native execution environments remain empty. */
+  readonly tools?: readonly { name: string; description: string; inputSchema: object }[];
   readonly userId: string;
   /** Required by connected chat. Offline protocol canaries may have no workspace binding. */
   readonly connection?: { accountId: string; plan: string; home: string; effort: string };
@@ -56,6 +59,9 @@ export async function openCodexSession(input: CodexAttempt): Promise<HarnessSess
   let pending: PromiseWithResolvers<void> | undefined;
   const callbacks = new Map<HarnessRequest, RequestId>();
   const seen = new Set<RequestId>();
+  const tools = new Set(input.tools?.map(tool => tool.name));
+  const calls = new Set<string>();
+  let awaiting: { call: HarnessToolCall; id: RequestId } | undefined;
   const decisions = codexDecisionChannel({ instanceId, attemptId }, send);
   let stream!: ReadableStreamDefaultController<HarnessEvent>;
   const events = new ReadableStream<HarnessEvent>({
@@ -157,7 +163,18 @@ export async function openCodexSession(input: CodexAttempt): Promise<HarnessSess
         frame.method === "item/fileChange/requestApproval" ? "file" :
         frame.method === "item/permissions/requestApproval" ? "permissions" : null;
       const requestId = rpcId(frame.id);
-      if (!kind || !started || interrupted || params.turnId !== turnId || seen.has(requestId) || seen.size >= 64) return fail();
+      if (!started || interrupted || params.turnId !== turnId || seen.has(requestId) || seen.size >= 64 || awaiting) return fail();
+      if (frame.method === "item/tool/call") {
+        const name = id(params.tool), callId = id(params.callId);
+        if (params.namespace !== null || !tools.has(name) || calls.has(callId)) return fail();
+        seen.add(requestId);
+        calls.add(callId);
+        const call = Object.freeze({ name, arguments: object(params.arguments) });
+        awaiting = { call, id: requestId };
+        emit({ type: "tool", call });
+        return;
+      }
+      if (!kind) return fail();
       seen.add(requestId);
       const request: HarnessRequest = Object.freeze({
         kind, itemId: id(params.itemId), callbackId: params.approvalId == null ? null : id(params.approvalId),
@@ -177,13 +194,18 @@ export async function openCodexSession(input: CodexAttempt): Promise<HarnessSess
         return;
       case "serverRequest/resolved": {
         const resolved = rpcId(params.requestId);
-        if (!seen.has(resolved)) return fail();
+        if (!seen.has(resolved) || awaiting?.id === resolved) return fail();
         decisions.resolved(resolved);
         for (const [request, n] of callbacks) if (n === resolved) callbacks.delete(request);
         return;
       }
       case "item/started":
       case "item/completed":
+        if (object(params.item).type === "dynamicToolCall") {
+          const item = object(params.item);
+          if (!started || params.turnId !== turnId || item.namespace !== null || !tools.has(id(item.tool))) return fail();
+          return;
+        }
         if (!started || params.turnId !== turnId || !["userMessage", "agentMessage", "reasoning"].includes(id(object(params.item).type))) return fail();
         return;
       case "item/agentMessage/delta":
@@ -192,7 +214,7 @@ export async function openCodexSession(input: CodexAttempt): Promise<HarnessSess
         return;
       case "turn/completed": {
         const turn = object(params.turn);
-        if (!started || !acknowledged || turn.id !== turnId || callbacks.size) return fail();
+        if (!started || !acknowledged || turn.id !== turnId || callbacks.size || awaiting) return fail();
         const status = turn.status;
         if (status !== "completed" && status !== "failed" && status !== "interrupted") return fail();
         if (status === "completed" && (interrupted || turn.error != null)) return fail();
@@ -218,8 +240,11 @@ export async function openCodexSession(input: CodexAttempt): Promise<HarnessSess
     await call(1, "initialize", { clientInfo: { name: "jit_h16", title: "Jit", version: "0.1.0" }, capabilities: { experimentalApi: true } });
     send({ method: "initialized" });
     await call(2, "account/read", { refreshToken: false });
+    if (tools.size > 32 || tools.size !== (input.tools?.length ?? 0) || tools.size && !input.connection) throw new Error("invalid_tools");
     const profile = codexIsolationProfile("interpret");
-    await call(3, "thread/start", { ...policy, ...profile, cwd, model, modelProvider: "openai", ephemeral: true,
+    await call(3, "thread/start", { ...policy, ...profile, dynamicTools: (input.tools ?? []).map(tool => ({
+      type: "function", name: id(tool.name), description: tool.description, inputSchema: tool.inputSchema,
+    })), cwd, model, modelProvider: "openai", ephemeral: true,
       ...(input.connection ? { config: { ...profile.config, model_reasoning_effort: input.connection.effort } } : {}) });
     if (closed) throw new Error("harness_unavailable");
   } catch {
@@ -236,6 +261,14 @@ export async function openCodexSession(input: CodexAttempt): Promise<HarnessSess
       }
       dispatched = true;
       await call(4, "turn/start", { threadId, environments: codexEnvironments("interpret"), input: [{ type: "text", text, text_elements: [] }] });
+    },
+    toolResult(call, text, success) {
+      if (closed || interrupted || signal.aborted || !awaiting || awaiting.call !== call ||
+          typeof text !== "string" || Buffer.byteLength(text) > 16384) throw new Error("tool_reply_refused");
+      const response: DynamicToolCallResponse = { success, contentItems: [{ type: "inputText", text }] };
+      const request = awaiting;
+      awaiting = undefined;
+      send({ id: request.id, result: response });
     },
     respond(request, decision) {
       const n = callbacks.get(request);

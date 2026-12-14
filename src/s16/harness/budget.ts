@@ -42,6 +42,7 @@ type Root = {
   children: Slice[]; attempts: Attempt[]; concurrency: number;
 };
 type Options = {
+  binding?(work: WorkAuthority): string;
   path: string; create: boolean; installationId: string;
   policy: Pick<WorkPort, "guard">;
   /** Recheck the original account, no-overage proof, membership, disclosure and owner receipt synchronously. */
@@ -92,7 +93,7 @@ export function openHarnessBudget(options: Options) {
     charge({ ...current.limits }, current.parentReserve);
     const expires = Math.min(work.expiresAt, current.expiresAt);
     if (clock() >= expires) fail("expired");
-    return { work, current, expires, pin: digest("h16.adoption.v1", { work, current }) };
+    return { work, current, expires, pin: digest("h16.adoption.v1", { work, current, ...(options.binding ? { binding: options.binding(work) } : {}) }) };
   }
   function guarded(actor: WorkActor) {
     const { work, pin, expires } = authority(actor);
@@ -210,6 +211,8 @@ export function openHarnessBudget(options: Options) {
         catch (error) { stop(); throw error; }
       },
       output(text: string) { change("running", a => bytes(a, "outputBytes", text)); },
+      /** Charge a mediated result before returning it to the provider. */
+      toolInput(text: string) { change("running", a => bytes(a, "inputBytes", text)); },
       async tool<T>(invoke: () => Promise<T>): Promise<T> {
         change("running", a => { if (++a.tools > a.limit.tools) fail("harness_budget_exhausted"); });
         try {
@@ -256,6 +259,8 @@ export function openHarnessBudget(options: Options) {
       });
     },
     reserve,
+    /** Recheck the same adoption between the last VM event and a protected publication. */
+    guard(actor: WorkActor) { guarded(actor); },
     /** Trusted control-plane stop. The durable root fence precedes every interruption, including children. */
     stop(workId: string) {
       journal.tx(() => {

@@ -13,6 +13,8 @@ import type { ConversationAuthority, ConversationCommand, ConversationDecisionCo
 
 const safeCodes = new Set(["skill_private_computer_required", "skill_computer_use_disabled", "skill_computer_unavailable", "skill_session_conflict", "skill_staging_failed", "skill_unit_user_only", "skill_resource_unavailable", "skill_resource_binary", "data_lineage_required", "skills_required", "skill_unavailable", "skill_review_required", "skill_dependency_unavailable", "skill_dependency_outside_scope", "skill_unit_unavailable", "skill_runtime_unavailable", "skill_execution_unsupported", "computer_continuation_unavailable", "computer_needs_you", "computer_yielded", "bot_archived", "bot_unavailable", "delegation_unavailable", "private_context", "context_lost", "parent_unavailable", "material_ambiguity", "owner_start_required", "outside_scope", "authority_revoked", "stale_authority", "expired", "lineage_withdrawn", "selection_pinned", "budget_exhausted", "finite_budget_required", "cost_unknown", "route_unavailable", "capacity_busy", "approval_required", "recipient_approval_required", "merge_authority_required", "production_approval_required", "owner_direction_required", "policy_match_required", "adapter_unproven", "aborted", "tool_unavailable", "result_unavailable", "conversation_run_incomplete", "credential_content_refused", "authentication_required", "output_limit", "context_lost", "conversation_unavailable", "settlement_pending", "approval_reference_required", "stale_action", "already_claimed", "action_denied", "reconciliation_required", "payload_withdrawn", "read_bound_exhausted", "read_operation_unavailable", "recipient_unapproved", "classification_unknown", "recipient_unknown", "disclosure_changed", "disclosure_nonreleasable", "opaque_egress_unavailable", "memory_context_stale", "resource_busy", "stale_lease",
   "harness_adoption_required", "harness_fenced", "harness_billing_unproven", "harness_budget_exhausted",
+  "github_issue_not_ready", "github_selection_changed", "github_changed_during_tests", "github_evidence_required",
+  "github_pull_changed", "github_issue_already_selected", "github_reconciliation_required", "github_follow_unavailable",
   "harness_input_limit", "harness_permission_blocked", "harness_unavailable",
   // MODEL15-02: honest route status and per-send dispatch outcomes.
   "route_needs_login", "route_store_unavailable", "route_store_invalid", "route_rejected", "route_integration_unavailable", "route_renewal_timeout", "route_choice_refused", "quota_exceeded", "auth_retry_refused",
@@ -280,6 +282,15 @@ export class ConversationApplication<OwnerActor, WorkContext> {
       } else {
         request = { receipt, command: input, interpretationRequest: input, owner, revision: 0, intent, state: "held", code: null, authority: null, phase: "interpretation", interpretation: null, interpretationCalls: 0, modelCalls: 0, toolCalls: 0, result: null, usage: null, actions: [], decision: null };
         if (pin) request.routine = pin;
+        if (!pin && !decision && this.options.coding && input.contract === "s15-conversation/v1") {
+          // Only the immediately preceding accepted choice in this owner's room can resolve "that issue".
+          const last = this.store.db.query<{ id: string }, [string]>("SELECT id FROM requests WHERE conversation_id=? ORDER BY rowid DESC LIMIT 1").get(input.conversationId);
+          const previous = last ? this.store.request(last.id) : null;
+          const choice = previous?.state === "accepted" && previous.owner.generation === owner.generation &&
+            previous.githubTarget?.mode === "select" ? previous.githubTarget : undefined;
+          const target = this.options.coding.target(input.text, choice);
+          if (target) request.githubTarget = target;
+        }
         if (input.contract === "s16-conversation/v2") {
           if (!this.options.files) throw new AppError("upload_unavailable", 503);
           this.store.requireFileContract();
@@ -639,6 +650,63 @@ export class ConversationApplication<OwnerActor, WorkContext> {
     return done.promise;
   }
   #wakeDrain(): void { this.#wake?.(); }
+  private async runCoding(owner: OwnerActor, work: WorkContext, request: ConversationRequest, signal: AbortSignal,
+      guard: (stage?: "tool" | "publication") => void, previousPin?: string, approved?: ActionRef) {
+    if (!this.options.coding) throw new AppError("tool_unavailable");
+    const id = request.receipt.rootRequestId;
+    const result = await this.options.coding.run({ owner, work, request, previousPin, signal, guard, ...(approved ? { approved } : {}),
+      onAction: ref => this.store.transaction(() => {
+        guard();
+        const current = this.store.request(id);
+        if (current.actions.length >= 2 || current.actions.some(a => a.id === ref.id)) throw new AppError("already_claimed");
+        current.actions.push(structuredClone(ref)); this.store.save(current);
+      }) });
+    this.store.transaction(() => {
+      guard("publication");
+      const current = this.store.request(id);
+      this.owner(owner, current);
+      content(result.text, current.authority!.limits.outputBytes);
+      current.state = "completed"; current.code = null; current.result = result.text; current.revision++;
+      this.store.save(current); this.store.event(current, "result", this.clock.now());
+      this.options.beforeCommit?.();
+    });
+    // WORK only accepts completed CHAT sources. A scheduling hold preserves the verified PR link.
+    if (result.follow) try { await result.follow(); }
+    catch {
+      this.store.transaction(() => {
+        const current = this.store.request(id);
+        if (current.state !== "completed") return;
+        current.code = "github_follow_unavailable"; current.revision++;
+        this.store.save(current); this.store.event(current, "needs_me", this.clock.now(), current.code);
+      });
+    }
+  }
+  private async continueCoding(owner: OwnerActor, decision: ConversationRequest) {
+    const ref = decision.decision!.action;
+    const row = this.store.db.query<{ id: string }, [string, string]>(
+      "SELECT id FROM requests WHERE conversation_id=? AND state='held' AND json_extract(record_json,'$.authority.id')=? AND json_extract(record_json,'$.githubTarget.mode')='pr'"
+    ).get(decision.receipt.conversationId, decision.authority!.id);
+    if (!row) return;
+    const original = this.store.request(row.id);
+    if (canonical(original.actions.at(-1) ?? null) !== canonical(ref)) return;
+    const work = this.options.policy.open(original.authority!);
+    const signal = AbortSignal.timeout(original.authority!.limits.activeMs);
+    try {
+      await this.runCoding(owner, work, original, signal, (stage = "tool") => {
+        const current = this.store.request(row.id);
+        this.owner(owner, current);
+        if (signal.aborted || current.state !== "held") throw new AppError("aborted");
+        this.options.policy.guard(work, stage);
+      }, undefined, ref);
+    } catch (error) {
+      this.store.transaction(() => {
+        const current = this.store.request(row.id);
+        if (current.state !== "held") return;
+        current.code = safeCode(error); current.revision++;
+        this.store.save(current); this.store.event(current, "needs_me", this.clock.now(), current.code);
+      });
+    }
+  }
   private async runDecision(id: string): Promise<void> {
     try {
       const request = this.store.transaction(() => {
@@ -652,6 +720,10 @@ export class ConversationApplication<OwnerActor, WorkContext> {
         if (current.state !== "stopped") { current.state = observation.outcome === "unknown" ? "reconcile_only" : "accepted"; current.code = observation.code ?? `action_${observation.outcome}`; }
         current.revision++; this.store.save(current); this.store.event(current, "decision", this.clock.now(), current.code);
       });
+      const owner = this.#owners.get(id)?.actor;
+      if (this.options.coding && owner && observation.outcome === "succeeded" && observation.transportSettled) {
+        await this.continueCoding(owner, request);
+      }
     } catch (error) {
       this.store.transaction(() => { const current = this.store.request(id); if (current.state !== "stopped") { current.state = "held"; current.code = safeCode(error); current.revision++; this.store.save(current); this.store.event(current, "needs_me", this.clock.now(), current.code); } });
     } finally { this.#owners.delete(id); }
@@ -756,11 +828,13 @@ export class ConversationApplication<OwnerActor, WorkContext> {
         guard("model"); const current = this.store.request(id), actor = registration!.actor;
         this.owner(actor, current);
         const selectedSubjects = interpretationContext.messages.filter(message => message.role === "owner").map(message => groundConversationIntent(message.text)).filter(intent => intent.kind === "accept" || intent.kind === "execute").flatMap(intent => intent.subject ? [intent.subject] : []);
+        if (current.githubTarget?.issue) selectedSubjects.push("issue:" + current.githubTarget.issue);
         // A routine occurrence may only interpret within its owner-confirmed pin; it can narrow, never broaden.
         const pin = current.routine, purposes = pin ? current.interpretation!.purposes.filter(purpose => purpose === pin.purposeId) : current.interpretation!.purposes;
         const resources = pin ? current.interpretation!.resources.filter(resource => pin.resourceIds.includes(resource)) : current.interpretation!.resources;
         if (pin && (!purposes.length || !resources.length)) throw new AppError("outside_scope");
         current.intent = freezeInterpretation(interpreted.text, current.intent, { purposes, resources, selectedSubjects, fileOutput: current.command.contract === "s16-conversation/v2" });
+        if (current.githubTarget && current.intent.kind === "answer") throw new AppError("material_ambiguity");
         if (harness && current.intent.kind === "answer" && current.intent.scope?.resourceIds.length) throw new AppError("outside_scope");
         if (pin && current.intent.scope && accessRank[current.intent.scope.access] > accessRank[pin.access]) throw new AppError("outside_scope");
         if (current.fileInputs && current.intent.kind === "answer") throw new AppError("file_work_required");
@@ -784,9 +858,13 @@ export class ConversationApplication<OwnerActor, WorkContext> {
       }
       if (request.state !== "running") return;
       work = this.options.policy.open(request.authority!); guard("model");
-      // The first profile has no tool capability. Refuse before opening legacy tools or acquiring a VM.
-      if (harness && request.intent.kind !== "answer") throw new AppError("tool_unavailable");
       clearTimeout(timer); startedAt = this.clock.now(); timer = setTimeout(() => abort.abort(), request.authority!.limits.activeMs);
+      if (harness && request.intent.kind !== "answer") {
+        const owner = registration?.actor;
+        if (!owner) throw new AppError("authentication_required");
+        await this.runCoding(owner, work!, request, abort.signal, guard, previousPin);
+        return;
+      }
       // Persist continuity dependency before MEM can retain/withdraw anything. A later boot without
       // that protected service must refuse rather than replay raw owner/history or publish old data.
       if (this.options.memory && !request.delegation && (!request.fileInputs || request.fileMemory)) this.store.transaction(() => { const current = this.store.request(id); current.memory = { retained: [] }; this.store.save(current); });

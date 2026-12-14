@@ -11,6 +11,14 @@ import { githubEligibility, githubProtectionMatches, githubReadiness } from "./r
 const unknownUsage = () => ({ attempts: null, steps: null, calls: null, reads: null, outputBytes: null, activeMs: null, spendMinor: null });
 const safeCode = (e: unknown): string => e instanceof AppError || e instanceof PolicyError ? e.code : "github_operation_uncertain";
 const actionRef = (p: PreparedResult): ActionRef => ({ id: p.action.id, revision: p.action.revision, actionHash: p.action.actionHash });
+type ChatPublication = { selectionId: string; checks: string[]; needsReview: boolean };
+function outstanding(remote: GithubSnapshot, evidence: GithubCodingEvidence) {
+  const checks = remote.pull?.checks ?? [];
+  return [...new Set([...remote.protection.requiredChecks, ...checks.map(c => c.name)])].filter(name => {
+    const matches = checks.filter(c => c.name === name);
+    return matches.length !== 1 || matches[0]!.head !== evidence.head || matches[0]!.base !== evidence.base || matches[0]!.state !== "success";
+  }).slice(0, 16);
+}
 type Report = { id: string; repository: GithubRepository; snapshot: GithubSnapshot; rows: GithubReadiness[] };
 type ActionFamily = { id: string; selectionId: string; key: string; slot: string; attempt: number; action: ActionRef };
 
@@ -42,6 +50,8 @@ export class GithubService {
     limits: GithubLimits; now?: () => number;
     /** GIT15-04: the live owner selection of a Web-connected GitHub account. When set, `repositories` is ignored. */
     currentRepositories?: () => readonly GithubRepository[];
+    /** Present only in the S16 harness composition. Also required on cold CI wakes. */
+    codingGuard?(actor: WorkActor): void;
     publicationRecipients?: readonly import('../policy').Ref[];
     disclosure?: { beforeRead(work: WorkAuthority, payload: import('../policy').JsonValue): void; recordRead(actor: WorkActor, repository: GithubRepository, snapshot: GithubSnapshot): void };
   }) {
@@ -54,6 +64,8 @@ export class GithubService {
   private guard(actor: WorkActor, repo: GithubRepository, execute = false): WorkAuthority {
     const w = this.options.policy.work.guard(actor);
     if (!w.request.resources.some(r => canonical(r) === canonical(repo.resource))) fail("outside_scope");
+    if (this.options.codingGuard && canonical(this.repo(repo.resource.id)) !== canonical(repo)) fail("github_selection_changed");
+    if (execute) this.options.codingGuard?.(actor);
     if (execute && (w.request.intent !== "execute" || !["reversible_write", "effect"].includes(w.request.access ?? ""))) fail("github_selection_required"); return w;
   }
   private selected(actor: WorkActor, id: string): GithubSelection {
@@ -116,6 +128,75 @@ export class GithubService {
       p.control.settleRead(admitted.claim.id, { outcome: returned ? "failed" : "unknown", basis: returned ? "remote_verified" : "uncertain", code: "github_read_unavailable", actual: unknownUsage(), transportSettled: returned }, null); throw e;
     }
   }
+  /** Resolve only a unique owner-enabled repository, independent of any model recommendation. */
+  chatRepository(name: string | undefined): GithubRepository {
+    const matches = this.repos.filter(r => !name || r.name.toLowerCase() === name.toLowerCase());
+    if (matches.length !== 1) fail("material_ambiguity");
+    return structuredClone(matches[0]!);
+  }
+  private scope(selection: GithubSelection, remote: GithubSnapshot) {
+    if (!this.options.codingGuard) return;
+    const original = this.options.store.get<import("./types").GithubIssue>("issue", selection.id);
+    const issue = remote.issues.find(i => i.number === selection.issue);
+    if (!original || issue?.state !== "open" || issue.version !== selection.issueVersion ||
+        remote.base !== selection.base || canonical(issue.criteria) !== canonical(original.criteria) ||
+        issue.scope !== original.scope) fail("github_selection_changed");
+    if (issue.assignees.length || issue.branches.some(branch => branch !== selection.branch) ||
+        issue.blockers.some(blocker => !blocker.satisfied || !blocker.contract || !blocker.evidence.length)) fail("github_selection_changed");
+    if (remote.production.consequence !== "none") fail("production_approval_required");
+  }
+  /** Check durable approval re-entry against the current selection, account and remote scope. */
+  guardPublication(selection: GithubSelection, latest: GithubSnapshot) {
+    const actor = this.options.policy.control.bindWork(selection.workId);
+    const live = this.selected(actor, selection.id);
+    if (!this.options.codingGuard || canonical(live) !== canonical(selection)) fail("github_selection_changed");
+    this.scope(live, latest);
+  }
+  /** A one-press decision may advance only the exact original selection after a confirmed dispatch. */
+  approvedPublication(actor: WorkActor, ref: ActionRef) {
+    const record = this.recordedAction(ref);
+    if (!record) fail("stale_action");
+    const selection = this.selected(actor, record.selection.id), operation = record.effect.operation;
+    const observed = this.options.policy.control.publishable(actor, ref);
+    if (canonical(selection) !== canonical(record.selection) || observed.outcome !== "succeeded" || !observed.transportSettled ||
+        (operation.kind !== "push" && operation.kind !== "pr_create")) fail("stale_action");
+    return { selection, operation };
+  }
+  /** Recover only the original action receipt. This path never calls mutate a second time. */
+  async publishChat(owner: OwnerActor, actor: WorkActor, id: string, op: GithubOperation, onAction: (ref: ActionRef) => void) {
+    const prepared = await this.prepare(actor, id, op), ref = actionRef(prepared);
+    onAction(ref);
+    if (prepared.decision.state !== "allow") fail(prepared.decision.code);
+    const result = await this.dispatch(actor, ref);
+    const receipt = result.outcome === "unknown" ? await this.options.policy.owner.reconcile(owner, ref, "readback_" + digest(canonical(ref))) : result;
+    if (receipt.outcome !== "succeeded" || !receipt.transportSettled) fail("reconciliation_required");
+  }
+  /** Return a link only after the protected reader observes the exact issue, branch, head and target. */
+  async verifiedPull(actor: WorkActor, id: string) {
+    const s = this.selected(actor, id);
+    const remote = await this.read(actor, s.repository, null, s.issue);
+    this.scope(s, remote);
+    const links = remote.issues.find(i => i.number === s.issue)?.pulls;
+    if (links?.length !== 1) fail("github_pull_changed");
+    const exact = await this.read(actor, s.repository, links[0]!, s.issue);
+    this.scope(s, exact);
+    const p = exact.pull;
+    if (p?.issue !== s.issue || p.state !== "open" || p.branch !== s.branch || p.base !== s.base || p.head !== s.evidence?.head) fail("github_pull_changed");
+    const publication: ChatPublication = { selectionId: s.id, checks: outstanding(exact, s.evidence!),
+      needsReview: !githubEligibility(exact, { head: p.head, acceptance: true, evidence: true }).reviewsPassed };
+    this.options.store.tx(() => this.options.store.put("chat", s.workId, publication));
+    return p.number;
+  }
+  /** A projection of protected observations only. No GitHub I/O or instruction text on a chat read. */
+  chatProgress(workId: string) {
+    const publication = this.options.store.get<ChatPublication>("chat", workId);
+    if (!publication) return null;
+    const row = this.options.store.get<GithubSelection>("selection", publication.selectionId);
+    if (!row || row.workId !== workId) return null;
+    const watch = this.options.store.all<GithubBabysitting>("babysit").find(r => r.selectionId === row.id && r.reviewOnly);
+    return { state: watch?.state ?? "published" as const, checks: watch?.pendingChecks ?? publication.checks, needsReview: watch?.needsReview ?? publication.needsReview, attempts: watch?.attempts ?? 0,
+      tests: row.evidence?.tests.length ?? 0 };
+  }
   /** Inspect-only readiness. No selection, claim, implementation, assignment or GitHub mutation occurs. */
   async discover(actor: WorkActor, repositoryId: string): Promise<{ id: string; rows: GithubReadiness[]; waitingForSelection: true }> {
     const repo = this.repo(repositoryId), s = await this.read(actor, repo, null), id = `report_${digest(canonical(s))}`;
@@ -141,15 +222,16 @@ export class GithubService {
     });
   }
   /** One actual isolated workspace run, with immutable observed diff/tests. Interrupted claims never rerun automatically. */
-  async implement(actor: WorkActor, selectionId: string, findings: readonly import("./types").GithubReview[] = [], attempt?: AttemptHandle): Promise<GithubSelection> {
+  async implement(actor: WorkActor, selectionId: string, findings: readonly import("./types").GithubReview[] = [], attempt?: AttemptHandle, signal?: AbortSignal): Promise<GithubSelection> {
     let s = this.selected(actor, selectionId); if (s.state === "reviewable" && !findings.length) return s;
     if (!["selected", "reviewable"].includes(s.state) || this.active.has(selectionId)) fail("github_reconciliation_required");
     this.active.add(selectionId);
     try {
       const current = await this.read(actor, s.repository, null), issue = current.issues.find(i => i.number === s.issue);
+      this.scope(s, current);
       if (current.base !== s.base || issue?.version !== s.issueVersion) fail("github_selection_changed");
       s.state = "implementing"; this.options.store.tx(() => this.options.store.put("selection", s.id, s));
-      const evidence = await this.options.workspace.implement({ selection: structuredClone(s), issue: structuredClone(issue), authority: this.guard(actor, s.repository, true), findings: structuredClone(findings), ...(attempt === undefined ? {} : { signal: this.options.responsibilities.signal(attempt) }), guard: () => { this.guard(actor, s.repository, true); if (attempt !== undefined) this.options.responsibilities.guard(attempt); } });
+      const evidence = await this.options.workspace.implement({ selection: structuredClone(s), issue: structuredClone(issue), authority: this.guard(actor, s.repository, true), findings: structuredClone(findings), ...(attempt === undefined ? signal ? { signal } : {} : { signal: this.options.responsibilities.signal(attempt) }), guard: () => { this.guard(actor, s.repository, true); if (attempt !== undefined) this.options.responsibilities.guard(attempt); } });
       this.guard(actor, s.repository, true); codingEvidence(evidence, issue.criteria.map(c => c.id), s.base);
       s = { ...s, state: "reviewable", evidence: structuredClone(evidence) }; this.options.store.tx(() => this.options.store.put("selection", s.id, s)); return structuredClone(s);
     } catch (e) { if (s.state === "implementing") { s.state = "reconcile_only"; this.options.store.tx(() => this.options.store.put("selection", s.id, s)); } throw e; }
@@ -160,6 +242,11 @@ export class GithubService {
     operation(op); const s = this.selected(actor, selectionId), e = s.evidence; if (s.state !== "reviewable" || !e) fail("github_evidence_required");
     if (this.guard(actor, s.repository, true).request.access !== "effect") fail("github_publication_scope_required");
     const remote = await this.read(actor, s.repository, "pull" in op ? op.pull : null, s.issue), issue = remote.issues.find(i => i.number === s.issue);
+    this.scope(s, remote);
+    if (this.options.codingGuard) {
+      if (op.kind !== "push" && op.kind !== "pr_create") fail("outside_scope");
+      if (!e.tests.every(t => t.exitCode === 0) || !e.criteria.every(c => c.passed)) fail("github_evidence_required");
+    }
     if (remote.base !== e.base || issue?.version !== s.issueVersion) fail("github_selection_changed");
     if ("pull" in op && (remote.pull?.issue !== s.issue || remote.pull.branch !== s.branch || remote.pull.head !== e.head)) fail("github_pull_changed");
     if (op.kind === "push" && (op.branch !== s.branch || op.branch === s.repository.target)) fail("github_ref_denied");
@@ -243,6 +330,8 @@ export class GithubService {
   async babysit(owner: OwnerActor, actor: WorkActor, input: { requestId: string; sourceRequestId: string; selectionId: string; pull: number; reserveCalls: number }): Promise<GithubBabysitting> {
     identity(input.requestId); integer(input.pull, 1); integer(input.reserveCalls, 1);
     const s = this.selected(actor, input.selectionId), remote = await this.read(actor, s.repository, input.pull, s.issue);
+    this.scope(s, remote);
+    if (this.options.codingGuard && (remote.pull?.head !== s.evidence?.head || remote.pull?.base !== s.base)) fail("github_pull_changed");
     if (remote.pull?.issue !== s.issue || remote.pull.branch !== s.branch) fail("github_pull_changed");
     let assigned: ReturnType<ResponsibilityPort["assign"]>;
     try { assigned = this.options.responsibilities.assign(owner, { requestId: input.requestId, sourceRequestId: input.sourceRequestId, completion: `Review and safely settle ${s.repository.name}#${input.pull} for issue #${s.issue}`, triggers: ["ci", "review", "schedule", "owner"], stallPolicy: { noProgressApproaches: this.options.limits.maxNoProgress, reserveCalls: input.reserveCalls, maxAttempts: this.options.limits.maxAttempts } }); }
@@ -250,13 +339,13 @@ export class GithubService {
     if (assigned.workId !== s.workId) fail("github_responsibility_changed");
     const id = `babysit_${digest(canonical({ selectionId: s.id, pull: input.pull }))}`;
     const old = this.options.store.get<GithubBabysitting>("babysit", id); if (old) return old;
-    const row: GithubBabysitting = { id, responsibilityId: assigned.id, selectionId: s.id, pull: input.pull, state: "active", cursor: null, nextAt: this.now(), lastProgressAt: this.now(), attempts: 0, noProgress: 0, lastEvidenceHash: null, action: null, reasons: [], report: null, attemptEventId: null };
+    const row: GithubBabysitting = { id, ...(this.options.codingGuard ? { reviewOnly: true } : {}), responsibilityId: assigned.id, selectionId: s.id, pull: input.pull, state: "active", cursor: null, nextAt: this.now(), lastProgressAt: this.now(), attempts: 0, noProgress: 0, lastEvidenceHash: null, action: null, reasons: [], report: null, attemptEventId: null };
     this.options.store.tx(() => this.options.store.put("babysit", id, row)); return row;
   }
   /** One durable wake, no polling loop. Pending CI/review closes all VM work before recording the WORK wait. */
   async tick(id: string): Promise<GithubBabysitting> {
     identity(id); const row = this.options.store.get<GithubBabysitting>("babysit", id); if (!row) fail("not_found");
-    if (["stalled", "reconcile_only", "merged", "stopped"].includes(row.state) || row.nextAt > this.now()) return row;
+    if (["stalled", "reconcile_only", "merged", "reviewed", "stopped"].includes(row.state) || row.nextAt > this.now()) return row;
     if (this.active.has(id)) fail("github_tick_busy"); this.active.add(id);
     const save = () => { this.options.store.tx(() => this.options.store.put("babysit", row.id, row)); return structuredClone(row); };
     try {
@@ -268,6 +357,8 @@ export class GithubService {
         if (p.head !== e.head) fail("github_head_changed");
         this.settleObserved(row, this.guard(actor, s.repository, true), remote, true); return save();
       }
+      this.scope(s, remote);
+      if (row.reviewOnly) row.pendingChecks = outstanding(remote, e);
       if (p.state !== "open") { row.state = "stopped"; row.reasons = ["github_pull_closed"]; return save(); }
       if (row.state === "waiting_owner" && row.action) {
         const pending = this.recordedAction(row.action);
@@ -294,6 +385,7 @@ export class GithubService {
       const mergeRule = this.options.policy.control.policyForWork(s.workId).rules.find(r => r.mode === "personal_github_merge" && r.github?.target === s.repository.target && canonical(r.github.repository) === canonical(s.repository.resource));
       const eligibility = githubEligibility(remote, { head: e.head, acceptance: e.criteria.every(c => c.passed), evidence: e.tests.every(t => t.exitCode === 0), ...(mergeRule?.github ? { requirements: mergeRule.github } : {}) });
       row.reasons = eligibility.reasons;
+      if (row.reviewOnly) row.needsReview = !eligibility.reviewsPassed;
       const failed = p.checks.some(c => c.head === e.head && c.base === e.base && ["failure", "flaky"].includes(c.state));
       const findings = p.reviews.filter(r => r.head === e.head && r.base === e.base && r.state === "changes_requested" && !r.resolved);
       const baseAdvanced = p.base !== e.base;
@@ -308,12 +400,27 @@ export class GithubService {
         let captured: GithubCodingEvidence | null = null, uncertainEffect = false, attemptSettled = false;
         try {
           if (baseAdvanced) { this.options.responsibilities.guard(handle); s.base = remote.base; this.options.store.tx(() => this.options.store.put("selection", s.id, s)); }
-          const technicalFindings = [...findings, ...(baseAdvanced || !findings.length ? [{ id: baseAdvanced ? "base_advanced" : "ci_failure", author: "github", head: e.head, base: remote.base, state: "changes_requested" as const, resolved: false, codeOwner: false, body: baseAdvanced ? "The approved target advanced. Rebase the selected issue changes onto the current target, preserve scope/checks, and rerun the configured evidence commands." : "Investigate the observed failing checks within the selected issue; preserve acceptance and required checks.", source: remote.source }] : [])];
+          const failedNames = p.checks.filter(c => c.head === e.head && c.base === e.base && ["failure", "flaky"].includes(c.state)).map(c => c.name);
+          const technicalFindings = [...findings];
+          if (baseAdvanced || !findings.length || row.reviewOnly && failed) {
+            technicalFindings.push({
+              id: baseAdvanced ? "base_advanced" : "ci_failure", author: "github", head: e.head, base: remote.base,
+              state: "changes_requested", resolved: false, codeOwner: false, source: remote.source,
+              body: baseAdvanced ?
+                "The approved target advanced. Rebase the selected issue changes onto the current target, preserve scope/checks, and rerun the configured evidence commands." :
+                "Investigate the observed failing checks within the selected issue and preserve acceptance and required checks." +
+                (row.reviewOnly ? " Check names " + JSON.stringify(failedNames) : ""),
+            });
+          }
           const fixed = await this.implement(actor, s.id, technicalFindings, handle);
           const hash = digest(canonical(fixed.evidence)), progress = fixed.evidence!.head !== e.head;
           captured = fixed.evidence;
           row.noProgress = progress ? 0 : row.noProgress + 1; if (progress) row.lastProgressAt = this.now(); row.lastEvidenceHash = hash;
           row.state = "active";
+          if (row.reviewOnly && progress) {
+            row.pendingChecks = remote.protection.requiredChecks.slice(0, 16);
+            row.needsReview = remote.protection.requiredApprovals > 0 || remote.protection.requireCodeOwners;
+          }
           // A separate exact push action is prepared. Default holds it; personal publication can dispatch.
           if (progress) {
             const prepared = await this.prepare(actor, s.id, { kind: "push", branch: s.branch, previous: e.head }); row.action = actionRef(prepared); save();
@@ -332,6 +439,14 @@ export class GithubService {
         row.nextAt = this.now() + this.options.limits.waitMs; return save();
       }
       if (eligibility.rows.filter(r => r.code !== "github_production").every(r => r.passed)) {
+        if (row.reviewOnly) {
+          if (!observed.readyEventId) fail("github_responsibility_not_ready");
+          const handle = this.options.responsibilities.beginAttempt(row.responsibilityId, { eventId: observed.readyEventId, approach: "github_verified_review" });
+          this.options.responsibilities.settle(handle, { basis: "remote_verified", transportSettled: true, executionSettled: true, effects: "known",
+            progress: "made", evidenceRefs: [this.evidence(remote)], recommendation: "The PR is ready for owner review.", usage: unknownUsage(), complete: true });
+          this.options.responsibilities.publish(handle, () => { row.state = "reviewed"; row.reasons = []; row.action = null; save(); });
+          return row;
+        }
         const prepared = this.reusableMerge(actor, row, s, remote) ?? await this.prepare(actor, s.id, { kind: "merge", pull: row.pull }); row.action = actionRef(prepared);
         if (prepared.decision.state === "allow") {
           if (!observed.readyEventId) fail("github_responsibility_not_ready");
@@ -360,7 +475,7 @@ export class GithubService {
   /** Protected scheduler wake. Reopens only recorded assigned responsibilities whose finite wait elapsed. */
   async drain(): Promise<void> {
     for (const row of this.options.store.all<GithubBabysitting>("babysit")) {
-      if (!this.active.has(row.id) && row.nextAt <= this.now() && !["stalled", "reconcile_only", "merged", "stopped"].includes(row.state)) await this.tick(row.id);
+      if (!this.active.has(row.id) && row.nextAt <= this.now() && !["stalled", "reconcile_only", "merged", "reviewed", "stopped"].includes(row.state)) await this.tick(row.id);
     }
   }
   /** Read-only exact unknown-action recovery. Lost VM execution still requires its owning VM proof; nothing is resent. */

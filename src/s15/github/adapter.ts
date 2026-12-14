@@ -22,6 +22,8 @@ function bound(record: GithubActionRecord, work: WorkAuthority): void {
  * account token or generic API capability enters the working VM. Unknown sends only reconcile.
  */
 export function createGithubActionAdapter(input: {
+  /** Reacquire the protected harness binding even for a decision dispatched through CHAT. */
+  codingGuard?(selection: GithubSelection, current: GithubSnapshot): void;
   store: GithubStore; gateway: ProtectedGithubGateway; limits: GithubLimits; now(): number; policy(): S15PolicyService;
 }): ActionAdapter {
   const load = (payload: JsonValue): GithubActionRecord => {
@@ -55,6 +57,7 @@ export function createGithubActionAdapter(input: {
       if (latest.version !== r.effect.snapshotVersion || latest.base !== r.effect.base) fail("github_remote_changed");
       // commit rechecks current owner/rule/lineage/gate generations synchronously immediately before send.
       return input.gateway.mutate(structuredClone(r.effect), send => {
+        input.codingGuard?.(r.selection, latest);
         input.store.dispatchGuards.get(r.effect.key)?.();
         return context.commit(action.payload, async () => {
         const observed = await send();

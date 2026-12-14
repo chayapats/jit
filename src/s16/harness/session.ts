@@ -22,8 +22,12 @@ export type HarnessEvent = HarnessScope & HarnessObservation & {
 export type HarnessObservation =
   | { type: "started" }
   | { type: "text"; itemId: string; delta: string }
+  | { type: "tool"; call: HarnessToolCall }
   | { type: "request"; request: HarnessRequest }
   | { type: "terminal"; status: "completed" | "interrupted" | "failed" };
+
+/** One exact dynamic callback. The opaque object never crosses the owner projection. */
+export interface HarnessToolCall { readonly name: string; readonly arguments: unknown; }
 
 /** A single bounded turn. Only denial is available until POLICY supplies exact owner decisions. */
 export interface HarnessSession {
@@ -31,6 +35,7 @@ export interface HarnessSession {
   readonly events: AsyncIterable<HarnessEvent>;
   startTurn(text: string): Promise<void>;
   respond(request: HarnessRequest, decision: "decline"): void;
+  toolResult?(call: HarnessToolCall, text: string, success: boolean): void;
   interrupt(): Promise<void>;
   close(): Promise<void>;
 }

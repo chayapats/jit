@@ -48,3 +48,22 @@ test("missing strict protection refuses before any merge send", async () => {
   const f = fixture(), effect = await f.effect(); f.state.strict = false;
   await expect(f.gateway.mutate(effect, dispatch)).rejects.toThrow(); expect(f.state.writes).toHaveLength(0);
 });
+
+test("PR readback requires the same repository, exact payload, branch, head and base", async () => {
+  const f = fixture();
+  const effect: GithubEffect = { ...await f.effect(), operation: { kind: "pr_create", title: "Fix #42", body: "Closes #42" } };
+  expect((await f.gateway.reconcile(effect)).outcome).toBe("succeeded");
+  expect((await f.gateway.reconcile({ ...effect, branch: "other" })).outcome).toBe("unknown");
+  expect((await f.gateway.reconcile({ ...effect, head: nextHead })).outcome).toBe("unknown");
+  expect((await f.gateway.reconcile({ ...effect, base: nextHead })).outcome).toBe("unknown");
+  expect(f.state.writes).toEqual([]);
+});
+
+test("a missing or replaced push ref prevents PR creation at the protected gateway", async () => {
+  const f = fixture(), current = await f.gateway.snapshot(repo, null, 42);
+  const effect: GithubEffect = { ...await f.effect(), snapshotVersion: current.version,
+    operation: { kind: "pr_create", title: "Fix #42", body: "Closes #42" } };
+  let sent = false;
+  await expect(f.gateway.mutate(effect, send => { sent = true; return dispatch(send); })).rejects.toThrow("github_head_changed");
+  expect(sent).toBe(false);
+});
