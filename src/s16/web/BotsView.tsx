@@ -4,12 +4,12 @@ import { JitClientError, type JitClient } from "../client";
 import type { ClientBot, ClientBotCommand, ClientBotDetail, ClientBotDraft, ClientBotProposal, ClientBotReceipt, ClientBotsView } from "../client/contracts";
 import { ModelsPanel } from "./ModelsPanel";
 import { Groups } from "./Groups";
-import { botPictures } from "../bots/types";
+import { botLimits, botPictures } from "../bots/types";
 import { BotProposalCard } from "./BotProposalCard";
 import type { Copy } from "./copy";
 
 /** Which Bots page is open. `new` may carry a proposal to edit (its draft prefills the form). */
-export type BotsPage = { kind: "list" } | { kind: "bot"; id: string } | { kind: "new"; seed?: ClientBotDraft };
+export type BotsPage = { kind: "list" } | { kind: "bot"; id: string; seed?: ClientBotDraft } | { kind: "new"; seed?: ClientBotDraft };
 /** Props for the owner Bots surface (BOT16-01). Data comes only from the protected client. */
 export interface BotsViewProps {
   client: JitClient; t: Copy; locale: Locale;
@@ -101,7 +101,7 @@ export function BotsView({ client, t, locale, available, modelsAvailable, page, 
     {notice?.kind === "error" && <p className="notice warn">{notice.code === "stale_proposal" ? t("s16.bots.stale") : t("s16.bots.failed", { reason: notice.code })}</p>}
     {notice?.kind === "unknown" && <p className="notice warn">{t("s16.bots.unknown")} <button type="button" onClick={() => void send(notice.command, () => t("s16.bots.saved"))}>{t("s16.bots.checkAgain")}</button></p>}
   </div>;
-  const proposalCard = (item: ClientBotProposal) => <BotProposalCard key={item.id} client={client} t={t} proposal={item} choices={data} onAccepted={accepted} onEdit={value => { setProposal(null); onNavigate(value.edit ? { kind: "bot", id: value.edit.botId } : { kind: "new", seed: value.draft }); }} onDismissed={() => { setProposal(null); setReload(value => value + 1); }} onFailure={onFailure} />;
+  const proposalCard = (item: ClientBotProposal) => <BotProposalCard key={item.id} client={client} t={t} proposal={item} choices={data} onAccepted={accepted} onEdit={value => { setProposal(null); onNavigate(value.edit ? { kind: "bot", id: value.edit.botId, seed: value.draft } : { kind: "new", seed: value.draft }); }} onDismissed={() => { setProposal(null); setReload(value => value + 1); }} onFailure={onFailure} />;
   const loading = <>{!data && !loadError && <p role="status">{t("s16.common.loading")}</p>}
     {loadError && <p role="alert">{t("s16.bots.loadFailed", { reason: loadError })} <button type="button" onClick={() => setReload(value => value + 1)}>{t("s16.bots.retry")}</button></p>}</>;
 
@@ -123,7 +123,7 @@ export function BotsView({ client, t, locale, available, modelsAvailable, page, 
       {bot && data && <>
         <p className="meta">{bot.main && <span className="pill ok">{t("s16.bots.mainBadge")}</span>} {bot.state === "archived" && <span className="pill idle">{t("s16.bots.archived")}</span>}</p>
         {bot.selectionUnavailable && <p className="notice warn">{t("s16.bots.modelUnavailable")}</p>}
-        {bot.state === "active" ? <BotForm key={`${bot.id}:${bot.revision}`} t={t} data={data} main={bot.main} onChange={() => setProposal(null)} initial={{ contract: "s16-bot-draft/v1", name: botName(t, bot), responsibility: bot.responsibility, selection: bot.selection, excluded: bot.excluded, assignments: bot.assignments, ...(bot.picture ? { picture: bot.picture } : {}), memory: bot.memory !== false }} busy={busy} submit={t("s16.bots.review")}
+        {bot.state === "active" ? <BotForm key={JSON.stringify([bot.id, bot.revision, page.seed])} t={t} data={data} main={bot.main} onChange={() => setProposal(null)} initial={page.seed ?? { contract: "s16-bot-draft/v1", name: botName(t, bot), responsibility: bot.responsibility, selection: bot.selection, excluded: bot.excluded, assignments: bot.assignments, ...(bot.picture ? { picture: bot.picture } : {}), memory: bot.memory !== false }} busy={busy} submit={t("s16.bots.review")}
           onSubmit={draft => void review(draft, bot)} />
           : bot.responsibility && <p className="owner-text">{bot.responsibility}</p>}
         {proposal?.edit && proposalCard(proposal)}
@@ -165,7 +165,7 @@ export function BotsView({ client, t, locale, available, modelsAvailable, page, 
       </div>
       {proposal && proposalCard(proposal)}
       {!!data.proposals.length && <><h2>{t("s16.bots.pending")}</h2>{data.proposals.filter(item => item.id !== proposal?.id).map(proposalCard)}</>}
-      {data.groupsAvailable && <Groups client={client} t={t} bots={data.bots} open={onOpenConversation} changed={onChanged} />}
+      {data.groupsAvailable && <Groups onFailure={fail} client={client} t={t} bots={data.bots} open={onOpenConversation} changed={onChanged} />}
       <ul className="bot-list" aria-label={t("s16.bots.title")}>{data.bots.map(bot => <li key={bot.id}>
         <button type="button" className="bot-card" onClick={() => onNavigate({ kind: "bot", id: bot.id })}>
           <span className="avatar" aria-hidden="true">{[...botName(t, bot)][0] ?? "?"}</span>
@@ -185,11 +185,12 @@ function BotForm({ t, data, initial, busy, submit, creating = false, main = fals
   const selectionKey = (value: NonNullable<ClientBotDraft["selection"]>) => JSON.stringify([value.route.id, value.route.revision, value.route.generation, value.model.id, value.model.revision, value.model.generation, value.effort]);
   const unavailable = selection !== null && !data.selections.some(choice => selectionKey(choice.selection) === selectionKey(selection));
   const [excluded, setExcluded] = useState<string[]>(initial?.excluded ?? []), [assignments, setAssignments] = useState(initial?.assignments ?? true), [invalid, setInvalid] = useState(false);
+  const roleTooLong = data.groupsAvailable && new TextEncoder().encode(JSON.stringify(responsibility.trim())).length > botLimits.harnessRoleBytes;
   const [picture, setPicture] = useState(initial?.picture);
   const [memory, setMemory] = useState(initial?.memory !== false);
   return <form className="bot-form" onChange={onChange} onSubmit={event => {
     event.preventDefault();
-    if (!name.trim() || unavailable) { setInvalid(true); return; }
+    if (!name.trim() || unavailable || roleTooLong) { setInvalid(true); return; }
     onSubmit({ contract: "s16-bot-draft/v1", name: name.trim(), responsibility: responsibility.trim(), selection, memory, ...(picture ? { picture } : {}), excluded: excluded.filter(id => data.resources.some(resource => resource.id === id)).sort(), assignments });
   }}>
     <label htmlFor="bot-name">{t("s16.bots.name")}</label>
@@ -201,8 +202,8 @@ function BotForm({ t, data, initial, busy, submit, creating = false, main = fals
       {botPictures.map(item => <option key={item} value={item}>{item}</option>)}
     </select>
     <label htmlFor="bot-responsibility">{t("s16.bots.responsibility")}</label>
-    <textarea id="bot-responsibility" rows={4} maxLength={2000} value={responsibility} aria-describedby="bot-responsibility-hint" onChange={event => setResponsibility(event.target.value)} />
-    <p id="bot-responsibility-hint" className="limits">{t("s16.bots.responsibilityHint")}</p>
+    <textarea aria-invalid={!!roleTooLong} id="bot-responsibility" rows={4} maxLength={2000} value={responsibility} aria-describedby="bot-responsibility-hint" onChange={event => setResponsibility(event.target.value)} />
+    <p id="bot-responsibility-hint" className="limits">{t(roleTooLong ? "s16.bots.roleTooLong" : "s16.bots.responsibilityHint")}</p>
     <label htmlFor="bot-model">{t("s16.bots.model")}</label>
     <select id="bot-model" value={selection ? selectionKey(selection) : "default"} onChange={event => {
       if (event.target.value === "default") setSelection(null);

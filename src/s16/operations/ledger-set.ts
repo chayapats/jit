@@ -38,6 +38,8 @@ export interface S16LedgerSetOptions {
   resume?: true;
   /** Existing authenticated publication only: compare current sources and refuse every missing member. */
   verifyOnly?: true;
+  /** Refuse changed recovery metadata before publishing a missing manifest. */
+  expectedManifestSha256?: string;
 }
 
 /**
@@ -107,6 +109,8 @@ export function captureS16LedgerSet(options: S16LedgerSetOptions): Readonly<S16L
     validation: 'sqlite_integrity_and_image_hashes' as const,
     installationId: options.installationId, id: options.id, capturedAt, bytes, images: Object.freeze(images) });
   const text = canonical(manifest);
+  if (options.expectedManifestSha256 !== undefined && createHash('sha256').update(text).digest('hex') !== options.expectedManifestSha256)
+    refuse('s16_ops_inventory_changed');
   if (Buffer.byteLength(text) > 131_072) refuse('s16_ops_capture_bounds');
   const path = join(target, 'manifest.json'); current(); inventory();
   if (lstatSync(path, { throwIfNoEntry: false })) verifyS16PayloadSources([{ name: 'manifest', path, bytes: Buffer.byteLength(text), sha256: createHash('sha256').update(text).digest('hex') }], current);

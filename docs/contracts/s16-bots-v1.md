@@ -70,7 +70,12 @@ Bootstrap adds `bots [{id, name, main, state}]` and `conversations[].botId`; the
 Posting a draft with `botId` and `expectedRevision` proposes an edit. Its
 hash includes the target, affected requests, routines, resource catalog,
 draft and policy revision. Accepting the exact card keeps the Bot identity.
-Restrictions stop unfinished requests before saving. The older authenticated
+Restrictions retain a protected command hash and owner generation before
+stopping unfinished requests. An interrupted save may resume only for the
+same command, unchanged policy, profile revision, resources and routines,
+with no new or changed running work. In the harness composition, a new
+responsibility must also fit 3,072 bytes after trimming and JSON encoding
+so a short owner message and prior context can still fit the turn. The older authenticated
 `bot.update` command remains compatible with existing clients.
 Optional local pictures use a closed symbol palette. Remote URLs, arbitrary
 files and active markup are rejected. Disabling memory excludes earlier chat

@@ -1,12 +1,13 @@
 import { Database } from "bun:sqlite";
 import { afterEach, expect, test } from "bun:test";
-import { chatFixture } from "./fixtures/h16-chat";
+import { chatFixture, withPeerRoute, selectPeerRoute } from "./fixtures/h16-chat";
 
 const clean: (() => Promise<void>)[] = [];
 afterEach(async () => { for (const close of clean.splice(0)) await close(); });
 const target = { contract: "s16-target/v1", kind: "harness" };
-async function setup(assignments: unknown[], turns = 5) {
+async function setup(assignments: unknown[], turns = 5, peer = false) {
   const fixture = await chatFixture(undefined, { tune(options) {
+    if (peer) options = withPeerRoute(options);
     const host = options.codexChat!;
     const parent = { turns: 1, activeMs: 30000, inputBytes: 65536, outputBytes: 32768, tools: 10 };
     return { ...options, bots: {}, conversation: { ...options.conversation, limits: { ...options.conversation.limits, modelCalls: 12 } },
@@ -99,4 +100,33 @@ test("withdrawal while the child is running fences both publications", async () 
   };
   expect(await f.chat("Read the plan")).toMatchObject({ result: null });
   expect(charges(f.directory)).toMatchObject([{ publication: "none" }]);
+});
+
+test("a research peer uses its own approved model and effort", async () => {
+  const { f, efforts, replies } = await setup([{ to: "specialist", task: "Check dates" }], 5, true);
+  selectPeerRoute(f);
+  expect((await f.chat("Read the plan")).state).toBe("completed");
+  expect(efforts).toEqual(["low", "low", "high"]);
+  expect(JSON.parse(replies[2]!.contentItems[0]!.text!).assignments[0].state).toBe("completed");
+});
+
+test("a stopped running child holds the parent until its process exits", async () => {
+  const { f, script, hold, config, replies } = await setup([{ to: target, task: "Pause" }]);
+  const ready = Promise.withResolvers<void>(), exit = Promise.withResolvers<void>();
+  let gate: ReturnType<typeof hold>;
+  script.after = async count => {
+    if (count === 2) { gate = hold(); void gate.entered.promise.then(ready.resolve); }
+  };
+  const pending = f.chat("Read the plan", "parent");
+  await ready.promise;
+  const child = f.service.conversation.store.db.query<{ id: string }, []>("SELECT id FROM requests WHERE json_extract(record_json,'$.delegation.ordinal')=1").get()!;
+  config.delayExit = exit.promise;
+  f.service.conversation.stop(f.owner, child.id);
+  try {
+    await Bun.sleep(75);
+    expect(charges(f.directory)).toMatchObject([{ state: "unknown" }]);
+    expect(replies).toHaveLength(2);
+  } finally { exit.resolve(); gate!.release.resolve(); }
+  expect((await pending).state).toBe("completed");
+  expect(charges(f.directory)).toMatchObject([{ state: "settled", publication: "none" }]);
 });

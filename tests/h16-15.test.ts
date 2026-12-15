@@ -74,6 +74,9 @@ test("partial staging resumes against current bytes and activation refuses accou
   const receipt = point().capture();
   const path = join(directory, id, "manifest.json");
   unlinkSync(path);
+  f.advance(1000);
+  expect(() => point().capture({ ...receipt, capturedAt: f.now })).toThrow();
+  expect(existsSync(path)).toBe(false);
   expect(() => point().assertCurrent(receipt)).toThrow();
   config.connected = false;
   expect(() => point().capture(receipt)).toThrow();

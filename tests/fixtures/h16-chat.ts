@@ -17,7 +17,9 @@ export async function chatFixture(coding?: {
     resources: [], calls: [], access: "read",
   };
   const prompts: { history: { role: string; text: string }[]; owner: string; data: { purposes?: string[]; memory?: string } }[] = [];
+  const efforts: string[] = [];
   const config = {
+    delayExit: null as Promise<void> | null,
     launchFailure: false,
     pinMismatch: false, allowed: true, connected: true, accountId: "personal", effort: "low", revision: "00000000-0000-0000-0000-000000000001",
     intent: "answer", reply: "A concise answer.", launches: 0, exited: 0, surprise: false,
@@ -52,7 +54,12 @@ export async function chatFixture(coding?: {
             env: { HOME: "/empty", CODEX_HOME: "/providers/test" }, cwd: "/empty", isolation: "provider-only" });
           const stdin = new PassThrough(), stdout = new PassThrough(), stderr = new PassThrough();
           const child = Object.assign(new EventEmitter(), { stdin, stdout, stderr, exitCode: null, signalCode: null,
-            kill() { config.exited++; queueMicrotask(() => child.emit("close")); return true; } });
+            kill() {
+              const finish = () => { config.exited++; child.emit("close"); };
+              if (config.delayExit) void config.delayExit.then(finish);
+              else queueMicrotask(finish);
+              return true;
+            } });
           const emit = (frame: object) => { if (!stdout.destroyed) stdout.write(JSON.stringify(frame) + "\n"); };
           let next: (() => void) | undefined;
           stdin.on("data", chunk => {
@@ -72,13 +79,14 @@ export async function chatFixture(coding?: {
               requiresOpenaiAuth: true, workspaceRouting: { chatgptAccountId: config.accountId, backendOrigin: "https://chatgpt.com", accountRoutingOverride: "NO_CONSTRAINT" } });
             const threadId = "thread", turnId = "turn";
             if (method === "thread/start") {
-              expect(params.config.model_reasoning_effort).toBe("low");
+              efforts.push(params.config.model_reasoning_effort);
+              expect(params.config.model_reasoning_effort).toBe(params.model === "peer-model" ? "high" : "low");
               expect(params.environments).toEqual([]);
               if (research) offers.push(params.dynamicTools.map((t: { name: string }) => t.name));
               else if (params.dynamicTools.length && coding) {
                 expect(params.dynamicTools.map((t: { name: string }) => t.name)).toEqual(["jit_list", "jit_read", "jit_write", "jit_test"]);
               } else expect(params.dynamicTools).toEqual([]);
-              return reply({ ...params, reasoningEffort: config.effort, thread: { id: threadId, ephemeral: true, environments: [] },
+              return reply({ ...params, reasoningEffort: params.model === "peer-model" ? "high" : config.effort, thread: { id: threadId, ephemeral: true, environments: [] },
                 sandbox: { type: "readOnly", networkAccess: false }, runtimeWorkspaceRoots: [], instructionSources: [] });
             }
             if (method === "turn/interrupt") return reply({});
@@ -125,5 +133,23 @@ export async function chatFixture(coding?: {
     return (coding ?? research)?.tune(optionsWithChat, options) ?? optionsWithChat;
   });
   const snapshot = async () => (await f.request("/api/s16/client/conversations/conversation")).json();
-  return { f, config, hold, prompts, snapshot, script, offers, replies };
+  return { f, config, hold, prompts, snapshot, script, offers, replies, efforts };
+}
+
+/** Approve a second selection on the same subscription before installing the fixture policy. */
+export function withPeerRoute(options: S15CompositionOptions) {
+  const host = options.codexChat!, registry = host.registry;
+  const base = registry.list()[0]!;
+  const selection = { ...base.selection, effort: "high" };
+  const peer: typeof base = { ...base, selection, modelId: "peer-model", efforts: ["high"] };
+  options.proposedPolicy!.selections.push(selection);
+  options.proposedPolicy!.rules[0]!.selections.push(selection);
+  return { ...options, codexChat: { ...host, registry: { ...registry, list: () => [...registry.list(), peer],
+    current: (value: typeof selection) => value.effort === "high" ? peer : registry.current(value) } } };
+}
+
+export function selectPeerRoute(f: Awaited<ReturnType<typeof composedFixture>>) {
+  f.service.bots!.command(f.owner, { contract: "s16-bot-command/v1", kind: "bot.update", requestId: "selectPeer",
+    expectedRevision: 0, botId: "specialist", name: "Specialist", responsibility: "Check dates", assignments: true,
+    selection: { ...f.choice, effort: "high" } });
 }

@@ -6499,6 +6499,7 @@ export const en: Record<MessageKey, string> = {
   "s16.bots.importFailed": "Could not use that file ({reason}).",
   "s16.bots.name": "Name",
   "s16.bots.responsibility": "Responsibility",
+  "s16.bots.roleTooLong": "Shorten the responsibility to leave room for chat messages.",
   "s16.bots.responsibilityHint": "What this Bot looks after. It still works only within your rules.",
   "s16.bots.model": "Model",
   "s16.bots.modelDefault": "Use installation default",

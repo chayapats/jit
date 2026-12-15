@@ -107,7 +107,10 @@ export function createBotTools(options: BotToolOptions) {
         }
         const stopAll = () => { for (const child of started) { try { conversation.stop(owner, child.requestId); } catch { /* Settled. */ } } };
         try {
-          while (started.some(child => !settled.has(conversation.store.request(child.requestId).state))) {
+          while (started.some(child => {
+            const row = conversation.store.request(child.requestId);
+            return !settled.has(row.state) || options.harness && row.state === "stopped" && conversation.hasScheduledWork(row.receipt.conversationId);
+          })) {
             if (input.signal.aborted) throw new AppError("aborted");
             input.guard();
             await new Promise<void>(resolve => setTimeout(resolve, options.pollMs ?? 25));
