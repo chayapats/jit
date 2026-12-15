@@ -79,7 +79,8 @@ export function qualifyS16MobileSource(checkout: string, directory: string, plat
   return artifact;
 }
 
-function serviceReceipt(sourceRun: string, matrix: S16EvidenceMatrix, source: Awaited<ReturnType<typeof observeS16EvidenceSource>>) {
+/** Recheck a locally captured lifecycle package before and after any packaged code is loaded. */
+export function serviceReceipt(sourceRun: string, matrix: S16EvidenceMatrix, source: Awaited<ReturnType<typeof observeS16EvidenceSource>>) {
   const profile = matrix.profiles.find(row => row.id === 'operations'), suite = 'tests/s16-ops-service-release.test.ts';
   require(profile && profile.suites.filter(row => row === suite).length === 1);
   const index = profile!.suites.indexOf(suite), directory = join(sourceRun, profile!.id, `${index}-service-package`);
@@ -96,7 +97,8 @@ function serviceReceipt(sourceRun: string, matrix: S16EvidenceMatrix, source: Aw
   return { directory, record, receiptSha256: fileHash(receiptPath), manifest: checked.manifest!, dependency: dependency! };
 }
 
-async function publicWeb(service: string, output: string, commit: string, serviceSha256: string) {
+/** Compare the qualified package's public assets, release descriptor and worker with source. */
+export async function publicWeb(service: string, output: string, commit: string, serviceSha256: string) {
   // The caller has verified current source bytes and runtime dependencies before this import.
   const packaged = await import(pathToFileURL(join(service, 'src/s16/web/handler.ts')).href) as typeof import('../../src/s16/web/handler');
   const current = await import('../../src/s16/web/handler');

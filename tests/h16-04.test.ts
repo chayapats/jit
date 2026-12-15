@@ -23,7 +23,7 @@ function fixture() {
   stores.push(db);
   const config = {
     generation: 1, immediate: false, signedIn: false, included: true, user: "person", workspace: "personal",
-    billingWorkspace: "personal", paid: false, quota: false, api: false, failedRenewal: false,
+    billingWorkspace: "personal", paid: false, quota: false, api: false, failedRenewal: false, code: "TEST-0000",
     browser: false, mixedOrigin: false, revoked: false, platform: "linux", quotaUnknown: false,
   };
   const methods: string[] = [];
@@ -55,7 +55,7 @@ function fixture() {
           case "account/login/start":
             expect(params).toEqual({ type: "chatgptDeviceCode" });
             if (config.browser) return reply({ type: "chatgpt", loginId: "flow", authUrl: "https://example.test/private" });
-            reply({ type: "chatgptDeviceCode", userCode: "TEST-0000", loginId: "flow",
+            reply({ type: "chatgptDeviceCode", userCode: config.code, loginId: "flow",
               verificationUrl: config.mixedOrigin ? "https://example.test/device" : "https://auth.openai.com/codex/device" });
             if (config.immediate) complete();
             return;
@@ -85,10 +85,22 @@ function fixture() {
     notify("account/login/completed", { loginId, success, error: success ? null : "private-peer-message" });
     notify("account/updated", { authMode: success ? "chatgpt" : null });
   }
-  return { config, open, host, db, complete, methods, expiries, external() { notify("account/updated", { authMode: "chatgptAuthTokens" }); }, revoke() { config.revoked = true; notify("account/updated", { authMode: null }); } };
+  return { config, open, host, db, complete, methods, expiries,
+    warning(params: object) { notify("configWarning", params); },
+    external() { notify("account/updated", { authMode: "chatgptAuthTokens" }); }, revoke() { config.revoked = true; notify("account/updated", { authMode: null }); } };
 }
 const command = (service: CodexAccount, action: CodexAccountCommand) =>
   service.command({ action, revision: service.view().revision }, () => {});
+
+test("the login-only channel refuses sandbox warnings and unexpected config fields", async () => {
+  const expected = { summary: "Codex's Linux sandbox uses bubblewrap and needs access to create user namespaces.", details: null };
+  for (const warning of [expected, { ...expected, details: "untrusted" }, { ...expected, extra: true }, { ...expected, summary: "other" }]) {
+    const f = fixture(), service = await f.open();
+    f.warning(warning);
+    expect(service.view().state).toBe("unavailable");
+    expect(f.methods).toEqual(["initialize", "initialized"]);
+  }
+});
 
 test("empty setup, private handoff, verified restart and durable logout with no inference", async () => {
   const f = fixture(), service = await f.open();
@@ -182,6 +194,7 @@ test("revocation and renewal failure fence the session and withhold raw peer dat
 
 test("the S16 client requires an owner and CSRF and never places the code in bootstrap or GET", async () => {
   const f = fixture(), service = await f.open(), composition = await composedFixture();
+  f.config.code = "TEST-12ABC";
   const origin = "http://localhost:3099";
   try {
     const handle = createS16ClientHandler(composition.service.conversation, {
@@ -207,7 +220,11 @@ test("the S16 client requires an owner and CSRF and never places the code in boo
     expect((await client.bootstrap()).capabilities.codexAccount?.available).toBe(true);
     const initial = await client.codexAccount();
     const login = await client.codexAccount({ action: "start", revision: initial.revision });
-    expect(login.code).toBe("TEST-0000");
+    expect(login.code).toBe(f.config.code);
+    for (const code of ["TEST-123", "TEST-123456", "TEST-ABCDE\n", "test-12345", "TEST-AB CD"]) {
+      expect(accountView({ ...login, code }, true)).toBeNull();
+    }
+    expect(accountView(login, false)).toBeNull();
     expect(await client.codexAccount()).not.toHaveProperty("code");
     expect(JSON.stringify(await client.bootstrap())).not.toContain(login.code!);
     f.complete();

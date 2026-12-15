@@ -37,3 +37,61 @@ Keep raw records local. Publish only reviewed sanitized verdicts. Missing,
 changed or negative evidence leaves qualification blocked. A future
 independent live review is required before #496. No receipt grants authority
 to activate, adopt, spend, disclose or close broader S16 acceptance.
+
+## Sealed service and optional offline VM
+
+Use a clean checkout with the same browser and parser inputs listed above. The
+candidate driver builds its own packages. It does not consume an earlier result.
+The destination must be a fresh absolute path below the checkout's ignored
+`.local` directory. The lifecycle fixtures need the retained original release
+commit, normal frozen production dependencies and a non-root account.
+
+```sh
+bun ops/evidence/h16-candidate.ts --out "$PWD/.local/evidence/candidate"
+```
+
+With explicit permission to start a new offline guest, append
+`--disposable-vm /absolute/path/to/codex /absolute/path/to/kernel`. Supply the
+[isolation probe](h16-isolation.md) inputs. This runs the packaged login channel
+in a fresh network namespace without credentials, then the four synthetic
+app-server cases against the packaged isolation module and a disposable guest.
+The command checks actual CLI, executor and kernel hashes on both sides of the
+run. It never selects a working computer or connects to a provider account.
+
+The `h16-packaged-fixtures/v1` receipt binds the four service lifecycle tests,
+an independent rebuild, public Web byte comparison and the full H16 fixture
+inventory to the same package. The drivers come from the exact Git archive.
+Product modules and installed runtime dependencies resolve to the retained
+package. The lifecycle processes use synthetic external ports. The optional
+guest exercises a separate offline protocol probe. An absent guest produces
+a null observation. No partial or historical result can complete the run.
+Keep the private output and independent receipt digest separate. The qualification
+verdict remains blocked, including after all of these checks pass.
+
+## Isolated account experiment
+
+On Linux x64 use the pinned standalone Codex layout from the isolation probe.
+The following command performs a local signed-out check with no network.
+
+```sh
+bun ops/evidence/h16-provider.ts --offline "$(command -v codex)"
+```
+
+With separate owner opt-in, `--cancel` starts a real device handoff and immediately
+cancels it without displaying a code. For an owner-present sign-in, use
+`--device` instead in a private interactive terminal without session recording.
+Only the owner enters the one-time code on the official Codex device page.
+Do not paste it in chat or supply an existing OAuth token. No tool, thread,
+model turn, GitHub action, budget approval or installed-state change is offered.
+
+The unmodified app-server uses a fresh temporary provider directory in shared
+memory. A network namespace and a finite CONNECT proxy restrict outbound TLS
+to the account and ChatGPT hosts. The relay passes encrypted bytes. All other
+host state stays outside the mount namespace. The experiment opens a second
+app-server against that temporary directory to check the same account binding,
+then removes the directory on normal exit. A hard kill can leave a temporary
+directory for operator cleanup. The experiment never imports an operator login.
+The account remains held even with ordinary usage available, since the CLI
+snapshot alone cannot verify future paid overage settings. The result describes
+account continuity only. Installation, independent enforcement and end-to-end
+subscription acceptance require separate evidence.

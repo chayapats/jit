@@ -16,7 +16,8 @@ export function accountView(input: unknown, start: boolean): CodexAccountView | 
   if (!codexStates.includes(value.state) || typeof value.revision !== "string" || !/^[0-9a-f-]{36}$/.test(value.revision) ||
       value.email !== null && (typeof value.email !== "string" || !/^[^\s@]{1,100}@[^\s@]{1,150}$/.test(value.email)) ||
       Object.keys(value).some(key => !["state", "revision", "email", "code"].includes(key))) return null;
+  // Device handoffs from the pinned app-server can have a five-character second group.
   if ("code" in value && (!start || value.state !== "pending" || typeof value.code !== "string" ||
-      !/^[A-Z0-9]{4}-[A-Z0-9]{4}$/.test(value.code))) return null;
+      !/^[A-Z0-9]{4}-[A-Z0-9]{4,5}$/.test(value.code))) return null;
   return value;
 }

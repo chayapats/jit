@@ -8,8 +8,9 @@ const root = resolve(import.meta.dir, "../..");
 const hash = (data: string | Buffer) => createHash("sha256").update(data).digest("hex");
 const file = (path: string) => hash(readFileSync(resolve(root, path)));
 const refuse = (): never => { throw Error("h16_evidence_refused"); };
-const suites = [...Array.from({ length: 16 }, (_, i) => `tests/h16-${String(i + 1).padStart(2, "0")}.test.ts`),
-  "tests/h16-07.browser.test.ts", "tests/s16-bots.browser.test.ts"];
+/** The fixed full inventory is shared by source and sealed service observations. */
+export const suites = Object.freeze([...Array.from({ length: 16 }, (_, i) => `tests/h16-${String(i + 1).padStart(2, "0")}.test.ts`),
+  "tests/h16-07.browser.test.ts", "tests/s16-bots.browser.test.ts"]);
 const gaps = [
   "sealed_release_package", "independent_guest_root_and_provider_isolation",
   "owner_opt_in_and_subscription_only_login", "live_research_and_connected_disclosure",
@@ -22,7 +23,8 @@ function git(...args: string[]) {
   if (result.status !== 0 || result.error) refuse();
   return result.stdout.trim();
 }
-function inputs() {
+/** Fingerprint the current clean checkout and the exact tools supplied to the fixture process. */
+export function inputs() {
   if (git("status", "--porcelain", "--untracked-files=all")) refuse();
   return {
     commit: git("rev-parse", "HEAD"), tree: git("rev-parse", "HEAD^{tree}"),
