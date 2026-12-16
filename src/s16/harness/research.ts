@@ -70,6 +70,11 @@ function report(text: string) {
 export function createResearchPort(options: Options): ResearchPort<Work> {
   return {
     report,
+    connected(text) {
+      const words = command(text);
+      return !!options.calendar() && /(?:\bcalendar\b|ปฏิทิน)/iu.test(words) ||
+        options.reviewed().some(item => item.label && words.includes(item.label.toLowerCase()));
+    },
     requiresEvidence(text) {
       return report(text) || /^(?:research\b|search\b|look up\b|ค้นหา|ค้นคว้า)/u.test(command(text));
     },
@@ -86,6 +91,9 @@ export function createResearchPort(options: Options): ResearchPort<Work> {
       const dictionary = dictionaries[/\p{Script=Thai}/u.test(instruction) ? "th" : "en"];
       const opened: ConversationTools[] = [], tools: ConversationTool[] = [], evidence: Evidence[] = [];
       const outcomes: string[] = [];
+      // When only the private file tool is present, an original draft has no research claims or citations.
+      const original = () => !!request.research?.report && !request.fileInputs?.length && tools.length === 1 &&
+        tools[0]!.definition.name === "file_create";
       let generated: string | undefined, partial = false, uncertain = false, acting = false;
       let current: (() => void) | undefined;
       const images: string[] = [];
@@ -151,7 +159,7 @@ export function createResearchPort(options: Options): ResearchPort<Work> {
                 kind: { type: "string", enum: ["state", "navigate", "read", "find"] }, url: { type: "string" },
                 generation: { type: "integer" }, text: { type: "string" },
               } } } : {}),
-            ...(create ? { description: "Collect a private report from exact excerpts of observed sources. Use only returned source numbers.", inputSchema: reportSchema } : {}),
+            ...(create && (request.fileInputs?.length || resources.length !== 1) ? { description: "Collect a private report from exact excerpts of observed sources. Use only returned source numbers.", inputSchema: reportSchema } : {}),
             async execute(value, context) {
               if (!current) throw new AppError("harness_fenced");
               guard();
@@ -163,9 +171,15 @@ export function createResearchPort(options: Options): ResearchPort<Work> {
                 if (attempts.has(name)) return { content: JSON.stringify({ state: "already_claimed" }), isError: true };
                 attempts.add(name);
               }
-              const reportText = create ? render(value) : undefined;
+              const draft = create && original();
+              let reportText: string | undefined;
+              if (draft) {
+                exact(value, ["name", "text"]);
+                content(value.text, 65536);
+                reportText = value.text;
+              } else if (create) reportText = render(value);
               acting = kind === "action";
-              const result = await definition.execute(create ? { name: "report.txt", text: reportText } : value, context);
+              const result = await definition.execute(create && !draft ? { name: "report.txt", text: reportText } : value, context);
               guard();
               if (kind === "action") {
                 const status = JSON.parse(result.content).state;

@@ -11,6 +11,7 @@ import type { TurnStatus } from "../../../third_party/codex/types/v2/TurnStatus"
 import type { HarnessEvent, HarnessObservation, HarnessRequest, HarnessScope, HarnessSession, HarnessToolCall } from "./session";
 import { checkCodexSelection, codexEnvironments, codexIsolationProfile } from "./isolation";
 import { childLines } from "./stdio";
+import { codexInitialization, initialRoutingPlan } from "./account-protocol";
 
 type RecordValue = Record<string, unknown>;
 const object = (value: unknown): RecordValue => {
@@ -32,6 +33,8 @@ const ignored = new Set([
   "thread/readState/changed", "account/rateLimits/updated", "thread/tokenUsage/updated",
   "item/reasoning/summaryTextDelta", "item/reasoning/summaryPartAdded", "item/reasoning/textDelta",
 ]);
+// Codex 0.177.4 reports this even for a tool-free turn. The isolated launcher intentionally omits that binary.
+const absentCodeHost = "Code Mode is unavailable because failed to spawn code-mode host /bin/codex-code-mode-host: host executable was not found. Code mode will fail closed; enable `features.code_mode_host` and install `codex-code-mode-host`.";
 
 /** Trusted host inputs only. The launcher owns qualification of the binary, account and isolated environment. */
 export interface CodexAttempt extends HarnessScope {
@@ -41,6 +44,8 @@ export interface CodexAttempt extends HarnessScope {
   readonly tools?: readonly { name: string; description: string; inputSchema: object }[];
   /** Revalidate tool metadata after asynchronous account negotiation, immediately before registration. */
   readonly beforeRegister?: () => void;
+  /** Check the same child before each turn. A later account or usage change fences that session. */
+  readonly verifyUsage?: (snapshot: RecordValue, rolling: boolean) => void;
   readonly userId: string;
   /** Required by connected chat. Offline protocol canaries may have no workspace binding. */
   readonly connection?: { accountId: string; plan: string; home: string; effort: string };
@@ -57,7 +62,7 @@ export async function openCodexSession(input: CodexAttempt): Promise<HarnessSess
   const { signal, instanceId, attemptId, model, userId, cwd, timeoutMs } = input;
   let threadId = "", turnId = "", sequence = 0;
   let dispatched = false, acknowledged = false, started = false, interrupted = false, closed = false;
-  let expected = 0;
+  let expected = 0, routingReady = false, hostNotice = false;
   let pending: PromiseWithResolvers<void> | undefined;
   const callbacks = new Map<HarnessRequest, RequestId>();
   const seen = new Set<RequestId>();
@@ -127,9 +132,14 @@ export async function openCodexSession(input: CodexAttempt): Promise<HarnessSess
         }
         if (object(value.account).type !== "chatgpt" || value.userId !== userId || value.requiresOpenaiAuth !== true) return fail();
         break;
+      case 6:
+        if (!input.verifyUsage) return fail();
+        input.verifyUsage(value, false);
+        break;
       case 3: {
         const thread = object(value.thread), sandbox = object(value.sandbox);
         decisions.select(thread.environments, value.runtimeWorkspaceRoots);
+        if (input.verifyUsage && value.serviceTier !== null) return fail();
         if (input.connection && value.reasoningEffort !== input.connection.effort) return fail();
         if (thread.ephemeral !== true || value.model !== model || value.modelProvider !== "openai" ||
             value.cwd !== cwd || value.approvalPolicy !== policy.approvalPolicy ||
@@ -157,7 +167,18 @@ export async function openCodexSession(input: CodexAttempt): Promise<HarnessSess
     if (!("method" in frame)) return reply(frame);
     if (typeof frame.method !== "string" || "result" in frame || "error" in frame) return fail();
     const params = object(frame.params);
+    if (input.verifyUsage && frame.method === "account/rateLimits/updated") {
+      if ("id" in frame || !dispatched) return fail();
+      // Updates within a turn are informational only if they still describe included usage.
+      input.verifyUsage(params, true);
+      return;
+    }
     if (!("id" in frame) && ignored.has(frame.method)) return;
+    if (!("id" in frame) && frame.method === "account/updated" && !routingReady && input.connection &&
+        (expected === 1 || expected === 2 && pending) && initialRoutingPlan(params) === input.connection.plan) {
+      routingReady = true;
+      return; // The account reply must still prove the exact user, workspace, plan and origin.
+    }
     if (!threadId || params.threadId !== threadId) return fail();
 
     if ("id" in frame) {
@@ -188,6 +209,12 @@ export async function openCodexSession(input: CodexAttempt): Promise<HarnessSess
       return;
     }
     switch (frame.method) {
+      case "warning":
+        // Never suppress an unrelated warning or accept a request as a notification.
+        if (hostNotice || !input.verifyUsage || !dispatched || started || interrupted ||
+            Object.keys(params).length !== 2 || params.message !== absentCodeHost) return fail();
+        hostNotice = true;
+        return;
       case "turn/started":
         if (started) return fail();
         bindTurn(object(params.turn));
@@ -214,6 +241,10 @@ export async function openCodexSession(input: CodexAttempt): Promise<HarnessSess
         if (!started || params.turnId !== turnId || typeof params.delta !== "string") return fail();
         if (!interrupted) emit({ type: "text", itemId: id(params.itemId), delta: params.delta });
         return;
+      case "turn/moderationMetadata":
+        // Provider metadata can follow the last delta. Only turn/completed decides the outcome.
+        if (!started || params.turnId !== turnId || Object.keys(params).length !== 3 || !("metadata" in params)) return fail();
+        return;
       case "turn/completed": {
         const turn = object(params.turn);
         if (!started || !acknowledged || turn.id !== turnId || callbacks.size || awaiting) return fail();
@@ -239,7 +270,7 @@ export async function openCodexSession(input: CodexAttempt): Promise<HarnessSess
         !cwd.startsWith("/") || cwd.includes("\0") || !Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 3_600_000) {
       throw new Error("invalid_attempt");
     }
-    await call(1, "initialize", { clientInfo: { name: "jit_h16", title: "Jit", version: "0.1.0" }, capabilities: { experimentalApi: true } });
+    await call(1, "initialize", codexInitialization());
     send({ method: "initialized" });
     await call(2, "account/read", { refreshToken: false });
     if (tools.size > 32 || tools.size !== (input.tools?.length ?? 0) || tools.size && !input.connection) throw new Error("invalid_tools");
@@ -249,6 +280,7 @@ export async function openCodexSession(input: CodexAttempt): Promise<HarnessSess
       type: "function", name: id(tool.name), description: tool.description, inputSchema: tool.inputSchema,
     })), cwd, model, modelProvider: "openai", ephemeral: true,
       ...(input.connection ? { config: { ...profile.config, model_reasoning_effort: input.connection.effort } } : {}) });
+    if (input.verifyUsage) await call(6, "account/rateLimits/read", {});
     if (closed) throw new Error("harness_unavailable");
   } catch {
     await stop(false);

@@ -1,4 +1,6 @@
 import { expect, test } from "bun:test";
+import { brotliDecompressSync, gunzipSync } from "node:zlib";
+import { dictionaries } from "../src/i18n";
 import { buildDesktopPackage, desktopDocument, desktopLimits } from "../src/s16/desktop/release";
 import { createS16WebHandler, s16PublicAssetCount } from "../src/s16/web/handler";
 import { desktopLaunchUrl, desktopService } from "../src/s16/desktop/boundary";
@@ -18,6 +20,8 @@ test("public package identity covers every byte and retains the exact neutral de
   for (const key of ["protocol_handlers", "file_handlers", "share_target", "scope_extensions"]) expect(manifest[key]).toBeUndefined();
   for (const lang of ["en", "th"] as const) {
     const html = new TextDecoder().decode(a.bodies.get(a.release.shells[lang]));
+    expect(html).toContain(`<span role="status">${dictionaries[lang]["s16.common.loading"]}</span>`);
+    expect(html).toContain(`<a href="">${dictionaries[lang]["s16.common.refresh"]}</a>`);
     expect(html).toContain(`lang="${lang}"`); expect(html).toContain(a.release.manifest); expect(html).not.toContain("csrf");
   }
   expect(buildDesktopPackage({ ...input, script: input.script + "// revision" }).release.id).not.toBe(a.release.id);
@@ -77,4 +81,38 @@ test("actual bundle ships public immutable inventory but keeps session, legacy a
   expect((await request("/s16/assets/" + "a".repeat(64) + "/client.js")).status).toBe(404);
   const worker = await request("/s16/sw.js"); expect(worker.headers.get("content-security-policy")).toContain("connect-src 'self'");
   expect(await worker.text()).toContain(release.id);
+});
+
+test("the phone downloads a small public bundle whose decoded bytes match the desktop inventory", async () => {
+  const handler = await createS16WebHandler(async () => new Response("", { status: 401 }));
+  const get = (path: string, accept: string) => handler(new Request("https://jit.example.test" + path, { headers: { "Accept-Encoding": accept } }));
+  const release = await (await get("/s16/desktop-release.json", "br")).json();
+  for (const asset of release.assets) {
+    if (!/\/(client\.js|style\.css)$/.test(asset.path)) continue;
+    const raw = await get(asset.path, "identity");
+    expect(raw.headers.get("content-encoding")).toBeNull();
+    expect(raw.headers.get("vary")).toBe("Accept-Encoding");
+    const expected = await raw.bytes();
+    if (asset.path.endsWith("client.js")) {
+      const script = new TextDecoder().decode(expected);
+      expect(script).toContain("s15.nav.work");
+      expect(script).toContain("s15.library.evidence_count");
+      expect(script).not.toContain("s14.login.submit");
+    }
+    for (const [accept, coding] of [["gzip, deflate, br", "br"], ["br;q=0, gzip", "gzip"], ["gzip;q=1, br;q=0.5", "gzip"]] as const) {
+      const response = await get(asset.path, accept);
+      expect(response.headers.get("content-encoding")).toBe(coding);
+      expect(response.headers.get("vary")).toBe("Accept-Encoding");
+      const compressed = await response.bytes();
+      expect(compressed.length).toBeLessThan(256 * 1024);
+      const decoded = coding === "br" ? brotliDecompressSync(compressed) : gunzipSync(compressed);
+      expect(decoded.length).toBe(expected.length);
+      expect(new Bun.CryptoHasher("sha256").update(decoded).digest("hex")).toBe(asset.sha256);
+    }
+    expect((await get(asset.path, "br;q=0, gzip;q=0")).headers.get("content-encoding")).toBeNull();
+    expect((await get(asset.path, "*;q=0")).status).toBe(406);
+  }
+  const protectedScript = await get("/s16/client.js", "gzip, br");
+  expect(protectedScript.status).toBe(401);
+  expect(protectedScript.headers.get("content-encoding")).toBeNull();
 });

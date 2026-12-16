@@ -23,8 +23,8 @@ function fixture() {
   stores.push(db);
   const config = {
     generation: 1, immediate: false, signedIn: false, included: true, user: "person", workspace: "personal",
-    billingWorkspace: "personal", paid: false, quota: false, api: false, failedRenewal: false,
-    browser: false, mixedOrigin: false, revoked: false, platform: "linux", quotaUnknown: false,
+    billingWorkspace: "personal", paid: false, quota: false, api: false, failedRenewal: false, code: "TEST-0000",
+    browser: false, mixedOrigin: false, revoked: false, platform: "linux", quotaUnknown: false, routingPlan: null as string | null,
   };
   const methods: string[] = [];
   const expiries: (() => Promise<void>)[] = [];
@@ -44,9 +44,12 @@ function fixture() {
         methods.push(method);
         const reply = (result: object) => emit({ id, result });
         switch (method) {
-          case "initialize": return reply({ userAgent: "jit_h16/0.177.4 (fixture)", codexHome: host.home, platformOs: config.platform });
+          case "initialize":
+            expect(params.capabilities).toEqual({ experimentalApi: true, optOutNotificationMethods: ["skills/changed"] });
+            return reply({ userAgent: "jit_h16/0.177.4 (fixture)", codexHome: host.home, platformOs: config.platform });
           case "initialized": return;
           case "account/read":
+            if (config.routingPlan) notify("account/updated", { authMode: "chatgpt", planType: config.routingPlan, reason: "workspaceRoutingReady" });
             if (config.failedRenewal && params.refreshToken) return emit({ id, error: { message: "private-peer-message" } });
             return reply({ account: !config.signedIn || config.revoked ? null : config.api ? { type: "apiKey" } :
               { type: "chatgpt", email: "owner@example.test", planType: "plus" }, userId: config.user,
@@ -55,7 +58,7 @@ function fixture() {
           case "account/login/start":
             expect(params).toEqual({ type: "chatgptDeviceCode" });
             if (config.browser) return reply({ type: "chatgpt", loginId: "flow", authUrl: "https://example.test/private" });
-            reply({ type: "chatgptDeviceCode", userCode: "TEST-0000", loginId: "flow",
+            reply({ type: "chatgptDeviceCode", userCode: config.code, loginId: "flow",
               verificationUrl: config.mixedOrigin ? "https://example.test/device" : "https://auth.openai.com/codex/device" });
             if (config.immediate) complete();
             return;
@@ -85,10 +88,22 @@ function fixture() {
     notify("account/login/completed", { loginId, success, error: success ? null : "private-peer-message" });
     notify("account/updated", { authMode: success ? "chatgpt" : null });
   }
-  return { config, open, host, db, complete, methods, expiries, external() { notify("account/updated", { authMode: "chatgptAuthTokens" }); }, revoke() { config.revoked = true; notify("account/updated", { authMode: null }); } };
+  return { config, open, host, db, complete, methods, expiries, notify: (method: string, params: object) => notify(method, params),
+    warning(params: object) { notify("configWarning", params); },
+    external() { notify("account/updated", { authMode: "chatgptAuthTokens" }); }, revoke() { config.revoked = true; notify("account/updated", { authMode: null }); } };
 }
 const command = (service: CodexAccount, action: CodexAccountCommand) =>
   service.command({ action, revision: service.view().revision }, () => {});
+
+test("the login-only channel refuses sandbox warnings and unexpected config fields", async () => {
+  const expected = { summary: "Codex's Linux sandbox uses bubblewrap and needs access to create user namespaces.", details: null };
+  for (const warning of [expected, { ...expected, details: "untrusted" }, { ...expected, extra: true }, { ...expected, summary: "other" }]) {
+    const f = fixture(), service = await f.open();
+    f.warning(warning);
+    expect(service.view().state).toBe("unavailable");
+    expect(f.methods).toEqual(["initialize", "initialized"]);
+  }
+});
 
 test("empty setup, private handoff, verified restart and durable logout with no inference", async () => {
   const f = fixture(), service = await f.open();
@@ -182,6 +197,7 @@ test("revocation and renewal failure fence the session and withhold raw peer dat
 
 test("the S16 client requires an owner and CSRF and never places the code in bootstrap or GET", async () => {
   const f = fixture(), service = await f.open(), composition = await composedFixture();
+  f.config.code = "TEST-12ABC";
   const origin = "http://localhost:3099";
   try {
     const handle = createS16ClientHandler(composition.service.conversation, {
@@ -197,6 +213,13 @@ test("the S16 client requires an owner and CSRF and never places the code in boo
     const url = origin + "/api/s16/client/codex-account";
     expect((await handle(new Request(url))).status).toBe(401);
     expect((await handle(new Request(url, { method: "POST", headers: { origin, cookie: "owner=owner-session" } }))).status).toBe(403);
+    for (const source of [undefined, "null", "https://other.example.test"]) {
+      const headers = new Headers({ cookie: "owner=owner-session", "x-csrf-token": "test-csrf" });
+      if (source) headers.set("origin", source);
+      const denied = await handle(new Request(url, { method: "POST", headers }));
+      expect(denied.status).toBe(403);
+      expect(await denied.json()).toEqual({ error: "origin_rejected" });
+    }
     const client = new JitClient({ origin, fetch: async request => {
       request.headers.set("cookie", "owner=owner-session");
       request.headers.set("origin", origin);
@@ -204,12 +227,28 @@ test("the S16 client requires an owner and CSRF and never places the code in boo
       expect(result.headers.get("cache-control")).toContain("no-store");
       return result;
     } });
-    expect((await client.bootstrap()).capabilities.codexAccount?.available).toBe(true);
+    expect((await client.bootstrap()).capabilities.codexAccount).toEqual({ available: true, state: "signedOut" });
     const initial = await client.codexAccount();
     const login = await client.codexAccount({ action: "start", revision: initial.revision });
-    expect(login.code).toBe("TEST-0000");
+    expect(login.code).toBe(f.config.code);
+    for (const code of ["TEST-123", "TEST-123456", "TEST-ABCDE\n", "test-12345", "TEST-AB CD"]) {
+      expect(accountView({ ...login, code }, true)).toBeNull();
+    }
+    expect(accountView(login, false)).toBeNull();
     expect(await client.codexAccount()).not.toHaveProperty("code");
-    expect(JSON.stringify(await client.bootstrap())).not.toContain(login.code!);
+    const pending = await client.bootstrap();
+    expect(pending.capabilities.codexAccount).toEqual({ available: true, state: "pending" });
+    expect(JSON.stringify(pending)).not.toContain(login.code!);
+    for (const extra of [{ state: "unknown" }, { email: "private@example.test" }, { code: login.code }, { revision: login.revision }]) {
+      const invalid = new JitClient({ origin, fetch: async request => {
+        request.headers.set("cookie", "owner=owner-session");
+        const response = await handle(request);
+        const body = await response.json();
+        Object.assign(body.capabilities.codexAccount, extra);
+        return Response.json(body);
+      } });
+      await expect(invalid.bootstrap()).rejects.toMatchObject({ code: "client_protocol_invalid" });
+    }
     f.complete();
     expect((await client.codexAccount({ action: "refresh", revision: login.revision })).state).toBe("connected");
     expect(composition.vmCalls).toEqual([]);
@@ -255,4 +294,38 @@ test("an expired device handoff cancels only its own login and the same service 
   expect((await command(service, "refresh")).state).toBe("connected");
   await f.expiries[1]!();
   expect(service.view().state).toBe("connected");
+});
+
+test("the initial routing notice during a cold read cannot replace or invalidate matching account proof", async () => {
+  const f = fixture(), initial = await f.open();
+  await command(initial, "start");
+  f.complete();
+  expect((await command(initial, "refresh")).state).toBe("connected");
+  await initial.close();
+  f.config.routingPlan = "plus";
+  const restored = await f.open();
+  expect((await command(restored, "refresh")).state).toBe("connected");
+  f.notify("account/updated", { authMode: "chatgpt", planType: "plus", reason: "workspaceRoutingReady" });
+  expect(() => restored.connection()).toThrow("route_needs_login");
+  await restored.close();
+  f.config.routingPlan = "pro";
+  expect((await command(await f.open(), "refresh")).state).toBe("changed");
+  expect(f.methods.filter(m => m === "account/login/start")).toHaveLength(1);
+});
+
+test("an initial routing notice cannot adopt a different workspace or grant spending", async () => {
+  const f = fixture(), initial = await f.open();
+  await command(initial, "start");
+  f.complete();
+  f.config.included = false;
+  expect((await command(initial, "refresh")).state).toBe("billing");
+  await initial.close();
+  f.config.routingPlan = "plus";
+  const reopened = await f.open();
+  expect((await command(reopened, "refresh")).state).toBe("billing");
+  expect(() => reopened.connection()).toThrow("harness_billing_unproven");
+  await reopened.close();
+  f.config.workspace = "other";
+  expect((await command(await f.open(), "refresh")).state).toBe("changed");
+  expect(f.methods.filter(name => name === "account/rateLimits/read")).toHaveLength(2);
 });

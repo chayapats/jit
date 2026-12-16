@@ -3,6 +3,7 @@ import { childLines } from "./stdio";
 
 type Frame = Record<string, unknown>;
 type Request = { method: "account/read"; params: { refreshToken: boolean } }
+  | { method: "model/list"; params: { limit: 64; includeHidden: false } }
   | { method: "account/login/start"; params: { type: "chatgptDeviceCode" } }
   | { method: "account/login/cancel"; params: { loginId: string } }
   | { method: "account/logout" | "account/rateLimits/read"; params: Record<string, never> };
@@ -22,6 +23,18 @@ export interface CodexLoginHost {
 function object(value: unknown): Frame {
   if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("invalid_account_frame");
   return value as Frame;
+}
+
+/** The harness supplies its own tools. Decline only upstream skill cache invalidations. */
+export function codexInitialization() {
+  return { clientInfo: { name: "jit_h16", title: "Jit", version: "0.1.0" },
+    capabilities: { experimentalApi: true, optOutNotificationMethods: ["skills/changed"] } };
+}
+
+/** Initial routing discovery is informational. It cannot stand in for the guarded account/read result. */
+export function initialRoutingPlan(value: Frame): string | null {
+  return value.authMode === "chatgpt" && value.reason === "workspaceRoutingReady" &&
+    typeof value.planType === "string" && value.planType.length > 0 && Object.keys(value).length === 3 ? value.planType : null;
 }
 
 /** Dedicated managed-auth channel. No inference, token import, browser callback or external credential RPC. */
@@ -65,9 +78,7 @@ export async function openAccountChannel(host: CodexLoginHost, observe: (method:
     } finally { clearTimeout(timeout); }
   }
   try {
-    const init = await rpc("initialize", {
-      clientInfo: { name: "jit_h16", title: "Jit", version: "0.1.0" }, capabilities: { experimentalApi: true },
-    });
+    const init = await rpc("initialize", codexInitialization());
     if (typeof init.userAgent !== "string" || !init.userAgent.startsWith("jit_h16/0.177.4 ") ||
         init.codexHome !== host.home || init.platformOs !== "linux") throw new Error();
     pipe.write({ method: "initialized" });

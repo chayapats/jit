@@ -544,7 +544,17 @@ export async function composeS15(options: S15CompositionOptions) {
       return auth.actor;
     };
     const subjectIds = new Proxy([] as string[], { get: (_target, key) => { const ids = githubIds(), value = Reflect.get(ids, key); return typeof value === 'function' ? value.bind(ids) : value; } });
-    const conversationPolicy = createConversationPolicy(policy, { ...options.conversation, ...(gh ? { subjectResourceIds: options.github ? options.github.repositories.map(r => r.resource.id) : subjectIds } : {}), ownerGeneration: options.owner.generation,
+    const conversationPolicy = createConversationPolicy(policy, { ...options.conversation,
+      ...(options.codexChat?.selectable ? { select(choice: import('../s16/client/chat-models').ChatChoice, base: import('./policy').Selection) {
+        const original = chatRegistry.current(base);
+        const matches = chatRegistry.list().filter(item => item.modelId === choice.model && item.selection.effort === choice.effort);
+        const picked = matches[0];
+        if (!original || matches.length !== 1 || !picked || picked.charge !== "subscription" || picked.provider !== "codex" ||
+            picked.availability !== "available" || !equal(original.account, picked.account) || !equal(original.billing, picked.billing) ||
+            !equal(original.recipient, picked.recipient) || !equal(original.selection.route, picked.selection.route))
+          throw new AppError("selection_pinned", 409);
+        return { selection: picked.selection, route: { provider: picked.provider, model: picked.modelId } };
+      } } : {}), ...(gh ? { subjectResourceIds: options.github ? options.github.repositories.map(r => r.resource.id) : subjectIds } : {}), ownerGeneration: options.owner.generation,
       ...(options.recipients ? { namedRecipients: (text: string) => options.recipients!.named(text, options.google?.recipients() ?? []), onApproved: (action: import('./policy').PreparedAction) => options.recipients!.remember(action) } : {}),
       ...(bots ? { bots: (() => {
         // A Bot's own route also carries its interpretation send. A missing explicit pin never selects the default.
@@ -552,7 +562,7 @@ export async function composeS15(options: S15CompositionOptions) {
         return { route, resolve: (conversationId: string, selections: readonly import('./policy').Selection[], address: string) => {
           const resolved = bots!.resolve(conversationId, selections, address), found = route(resolved.selection);
           if (!found && resolved.record.selection) throw new AppError('selection_pinned', 409);
-          return found ? { ...resolved, route: found } : { ...resolved, selection: structuredClone(options.conversation.selection), route: { ...options.conversation.route } };
+          return found ? { ...resolved, pinned: !!resolved.record.selection, route: found } : { ...resolved, selection: structuredClone(options.conversation.selection), route: { ...options.conversation.route } };
         } };
       })() } : {}) });
     const effects = createEffectsConversationTools(policy, { ...(google ? { google: google.tools } : {}), ...(browser ? { browser, browserResourceId: options.browser!.resource.id } : {}) }); cleanup.push(() => effects.close());

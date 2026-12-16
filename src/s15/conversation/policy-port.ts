@@ -22,6 +22,7 @@ function mapped(error: unknown): AppError {
  */
 export function createConversationPolicy(host: S15PolicyService, input: {
   ownerId: string;
+  select?(choice: import("../../s16/client/chat-models").ChatChoice, base: Selection): { selection: Selection; route: ConversationAuthority["route"] };
   /** The same protected current-generation source used by PolicyOptions, independent of an old installed policy. */
   ownerGeneration: () => number;
   bot: Ref; selection: Selection;
@@ -38,7 +39,7 @@ export function createConversationPolicy(host: S15PolicyService, input: {
    * BOT16-01 (ADR 0088): the conversation's persistent Bot, its route and the team resources it may not use. Absent,
    * every conversation talks to `bot` with `selection`. An archived Bot throws, refusing interpretation and admission.
    */
-  bots?: { /** Route of an approved selection, for a temporary worker's pinned parent selection. */ route?(selection: Selection): ConversationAuthority["route"] | null; resolve(conversationId: string, selections: readonly Selection[], address: string): { bot: Ref; selection: Selection; route: ConversationAuthority["route"]; excluded: readonly string[] } };
+  bots?: { /** Route of an approved selection, for a temporary worker's pinned parent selection. */ route?(selection: Selection): ConversationAuthority["route"] | null; resolve(conversationId: string, selections: readonly Selection[], address: string): { bot: Ref; selection: Selection; route: ConversationAuthority["route"]; pinned?: boolean; excluded: readonly string[] } };
 }): ConversationPolicy<OwnerActor, ConversationPolicyWork> {
   const config = structuredClone({ ownerId: input.ownerId, bot: input.bot, selection: input.selection, route: input.route, limits: input.limits, modelCallUpperBound: input.modelCallUpperBound });
   const invoke = <T>(call: () => T): T => { try { return call(); } catch (error) { throw mapped(error); } };
@@ -46,7 +47,16 @@ export function createConversationPolicy(host: S15PolicyService, input: {
   // DELEG16-01: a delegated child runs inside the slice its parent was charged for, never above the configured limits.
   const limitsFor = (slice?: { modelCalls: number; toolCalls: number }) => ({ ...config.limits, ...(slice ? { modelCalls: Math.min(config.limits.modelCalls, slice.modelCalls), toolCalls: Math.min(config.limits.toolCalls, slice.toolCalls) } : {}) });
   const snapshot = (work: WorkAuthority, interpretation = false, slice?: { modelCalls: number; toolCalls: number }, route: ConversationAuthority["route"] = config.route): ConversationAuthority => ({ id: work.id, purposeId: work.request.purpose.id, policyRevision: work.policyRevision, resources: work.request.resources.map(resource => resource.id), route: { ...route }, limits: { ...limitsFor(slice), ...(interpretation ? { modelCalls: 1, toolCalls: 0, activeMs: Math.min(config.limits.activeMs, 30000) } : {}) } });
-  const resolve = (request: { conversationId: string; text: string }, policy: { selections: Selection[] }) => input.bots ? invoke(() => input.bots!.resolve(request.conversationId, policy.selections, request.text)) : { bot: config.bot, selection: config.selection, route: config.route, excluded: [] as readonly string[] };
+  function resolve(request: import("./types").ConversationCommand, policy: { selections: Selection[] }) {
+    const bot = input.bots ? invoke(() => input.bots!.resolve(request.conversationId, policy.selections, request.text)) :
+      { bot: config.bot, selection: config.selection, route: config.route, excluded: [] as readonly string[] };
+    if (!("choice" in request) || !request.choice) return bot;
+    if (!input.select || bot.pinned || canonical(bot.bot) !== canonical(config.bot) || canonical(bot.selection) !== canonical(config.selection))
+      throw new AppError("selection_pinned", 409);
+    const picked = input.select(request.choice, bot.selection);
+    if (!policy.selections.some(value => canonical(value) === canonical(picked.selection))) throw new AppError("selection_pinned", 409);
+    return { ...bot, ...picked };
+  }
   return {
     // Reading the owner's own conversations needs an authenticated owner, not a standing policy: a fresh install
     // with no policy yet must still render its pages (POLICY15-02). Admission keeps requiring the policy.

@@ -16,7 +16,7 @@ export interface ClientCapabilities {
   /** CHAT16-02: true when an unfinished request accepts `s16-conversation-steer/v1` and requests of different conversations run concurrently. */
   liveSteering: boolean;
   /** This CHAT profile queues a correction as a separate admitted follow-up. */
-  harnessChat?: { steering: "follow_up" };
+  harnessChat?: { steering: "follow_up"; assistant?: true; workspace?: boolean; textOnly?: true; choices?: import("./chat-models").ChatModel[] };
   /** Fresh current owner content/configuration download; unavailable on older services. */
   dataExport?: { available: true; contract: 's16-owner-export/v1'; sections: import('./owner-export').OwnerExportSection[]; limits: typeof import('./owner-export').ownerExportLimits };
   uploads: { available: false; code: "upload_unavailable" } | { available: true; creationLookup?: "s16-upload-creation/v1"; limits: FileLimits; extensions: string[]; formats?: { extension: string; mime: string; bytes: number }[]; textBytes?: number; unavailableBinary?: "sanitizer_unavailable" | "images_unsupported"; memory: boolean; memoryContract?: "s16-file-memory/v1"; binary?: { limits: typeof import("../files/parser").binaryLimits; images: boolean } };
@@ -41,7 +41,7 @@ export interface ClientCapabilities {
   /** SKILL16-01 explicit pinned package review, bounded preview and original-identity recovery. */
   skills?: { available: false; code: "skills_unavailable" } | { available: true; contract: "s16-client-skills/v1" };
   /** H16-04 protected settings. Separate from model routes and conversations. */
-  codexAccount?: { available: true };
+  codexAccount?: { available: true; state?: import("./codex-account").CodexAccountState };
   /** MODEL16-01: configured routes and recorded work usage; reads never start provider work. */
   models?: { available: true; contract: "s16-client-models/v1" };
   /** BROW16-01B protected sign-in/control, separate from the working computer's desktop. */

@@ -67,3 +67,71 @@ for (const width of [320, 1440]) for (const locale of ["th-TH", "en-US"]) {
     }
   }, 30000);
 }
+
+(enabled ? test : test.skip)("phone chat stays mounted during polling and hides private data on a failed read", async () => {
+  const { f, config, prompts } = await chatFixture();
+  const context = await browser.newContext({ viewport: { width: 390, height: 844 }, locale: "th-TH", serviceWorkers: "block" });
+  const page = await context.newPage();
+  page.setDefaultTimeout(5000);
+  await page.clock.install();
+  const hold = () => ({ entered: Promise.withResolvers<void>(), release: Promise.withResolvers<"ok" | "expired">() });
+  let pending: ReturnType<typeof hold> | undefined;
+  const release = (outcome: "ok" | "expired") => { pending?.release.resolve(outcome); pending = undefined; };
+  await context.route("**/*", async route => {
+    const request = route.request(), url = new URL(request.url());
+    if (url.origin !== "http://localhost:3099") return route.abort();
+    const gate = url.pathname === "/api/s16/client/conversations/conversation" ? pending : undefined;
+    if (gate) {
+      gate.entered.resolve();
+      if (await gate.release.promise === "expired") return route.fulfill({ status: 401, json: { error: "authentication_required" } });
+    }
+    const response = await f.request(url.pathname + url.search, request.method(), request.postData() ? request.postDataJSON() : undefined,
+      { ...request.headers(), host: "localhost:3099" });
+    await route.fulfill({ status: response.status, headers: Object.fromEntries(response.headers), body: Buffer.from(await response.arrayBuffer()) });
+  });
+  try {
+    await page.goto("http://localhost:3099/s16/chat/conversation");
+    const home = page.locator(".chat-empty .empty");
+    const loading = page.locator(".transcript").getByText(th["s16.common.loading"], { exact: true });
+    const holdPoll = async () => {
+      pending = hold();
+      await page.clock.fastForward(4000);
+      await pending.entered.promise;
+      await page.evaluate(() => new Promise<void>(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
+      expect(await loading.isVisible()).toBe(false);
+    };
+    await home.waitFor();
+    await holdPoll();
+    expect(await home.isVisible()).toBe(true);
+    const complete = page.waitForResponse(r => r.url().endsWith("/conversations/conversation"));
+    release("ok");
+    await complete;
+    const composer = page.locator("#message");
+    await composer.fill("Hello");
+    await composer.press("Enter");
+    const reply = page.getByText(config.reply, { exact: true });
+    await reply.waitFor();
+    await composer.fill("Next message");
+    await holdPoll();
+    expect(await reply.isVisible()).toBe(true);
+    expect(await composer.inputValue()).toBe("Next message");
+    // The old projection still expires if its replacement stalls.
+    await page.clock.fastForward(2000);
+    await loading.waitFor();
+    expect(await reply.count()).toBe(0);
+    const received = page.waitForResponse(r => r.url().endsWith("/conversations/conversation"));
+    release("ok");
+    await received;
+    await reply.waitFor();
+    await holdPoll();
+    expect(await reply.isVisible()).toBe(true);
+    release("expired");
+    await page.getByText(th["s16.common.authenticationRequired"], { exact: true }).waitFor();
+    expect(await reply.count()).toBe(0);
+    expect(prompts).toHaveLength(1);
+  } finally {
+    release("expired");
+    await context.close();
+    await f.close();
+  }
+}, 20000);

@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { dictionaries } from "../../i18n";
 
 /** One public, content-addressed member of `s16-desktop-release/v1`. No owner or service data is permitted. */
 export interface DesktopAsset { path: string; sha256: string; bytes: number; contentType: string }
@@ -32,7 +33,7 @@ export function buildDesktopPackage(input: { script: string; style: string; work
   if (input.icons.length !== 2 || !input.icons.some(icon => icon.size === 192) || !input.icons.some(icon => icon.size === 512)) throw new Error("desktop_icons_invalid");
   const icons = input.icons.map(icon => ({ src: add(`icon-${icon.size}.png`, icon.body, "image/png"), sizes: `${icon.size}x${icon.size}`, type: "image/png", purpose: "any" }));
   const manifest = add("manifest.webmanifest", encoder.encode(JSON.stringify({ id: "/s16/", name: "Jit", short_name: "Jit", start_url: "/s16/", scope: "/s16/", display: "standalone", background_color: "#0a0a0a", theme_color: "#0a0a0a", icons })), "application/manifest+json");
-  const shell = (locale: "en" | "th") => `<!doctype html><html lang="${locale}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="theme-color" media="(prefers-color-scheme: light)" content="#fafaf9"><meta name="theme-color" media="(prefers-color-scheme: dark)" content="#0a0a0a"><title>Jit</title><link rel="manifest" href="${manifest}"><link rel="icon" href="${icons[0]!.src}"><link rel="stylesheet" href="${style}"><script type="module" src="${script}"></script></head><body><div id="root"></div></body></html>`;
+  const shell = (locale: "en" | "th") => `<!doctype html><html lang="${locale}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="theme-color" media="(prefers-color-scheme: light)" content="#fafaf9"><meta name="theme-color" media="(prefers-color-scheme: dark)" content="#0a0a0a"><title>Jit</title><link rel="manifest" href="${manifest}"><link rel="icon" href="${icons[0]!.src}"><link rel="stylesheet" href="${style}"><script type="module" fetchpriority="high" src="${script}"></script></head><body><div id="root"><div class="startup"><strong>Jit</strong><span role="status">${Bun.escapeHTML(dictionaries[locale]["s16.common.loading"])}</span><a href="">${Bun.escapeHTML(dictionaries[locale]["s16.common.refresh"])}</a></div></div></body></html>`;
   const shells = { en: add("shell-en.html", encoder.encode(shell("en")), "text/html; charset=utf-8"), th: add("shell-th.html", encoder.encode(shell("th")), "text/html; charset=utf-8") };
   assets.sort((a, b) => a.path.localeCompare(b.path));
   if (assets.length > desktopLimits.assets || assets.reduce((sum, asset) => sum + asset.bytes, 0) > desktopLimits.packageBytes) throw new Error("desktop_package_limit");

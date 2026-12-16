@@ -1,0 +1,71 @@
+import { useEffect, useRef, useState } from "react";
+import { chatModels, effortName, modelName, type ChatChoice, type ChatModel } from "../client/chat-models";
+import { Icon } from "./icons";
+import type { Copy } from "./copy";
+
+const preferenceKey = "jit.s16.chat-choice.v1";
+
+/** Restore only display preferences. The active account catalog must still allow the pair before sending. */
+export function readChatChoice(): ChatChoice | undefined {
+  try {
+    const value = localStorage.getItem(preferenceKey);
+    if (!value || value.length > 128) return;
+    const { model, effort } = JSON.parse(value);
+    if (chatModels([{ model, efforts: [effort] }])) return { model, effort };
+  } catch { /* Storage may be blocked or contain an invalid value. */ }
+}
+
+/** Apply each tap immediately. Closing the sheet never rolls back a selection or sends a message. */
+export function ChatModelPicker({ models, choice, onPick, disabled, t }: {
+  models: readonly ChatModel[]; choice: ChatChoice; onPick(value: ChatChoice): void; disabled: boolean; t: Copy;
+}) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [all, setAll] = useState(false);
+  const [memoryOnly, setMemoryOnly] = useState(false);
+  const current = models.find(m => m.model === choice.model);
+  const valid = current?.efforts.includes(choice.effort);
+  function pick(model: string, effort: string) {
+    if (disabled || !models.some(m => m.model === model && m.efforts.includes(effort))) return;
+    onPick({ model, effort });
+    try {
+      localStorage.setItem(preferenceKey, JSON.stringify({ model, effort }));
+      setMemoryOnly(false);
+    } catch { setMemoryOnly(true); }
+  }
+  useEffect(() => { if (disabled) dialog.current?.close(); }, [disabled]);
+  const label = valid ? modelName(choice.model) + " · " + effortName(choice.effort) : t("s16.picker.unavailable");
+  return <>
+    <button type="button" className="trial-mode" id="chat-model" aria-haspopup="dialog" aria-label={t("s16.picker.title") + " · " + label}
+      disabled={disabled} onClick={() => {
+        setAll(!models.slice(0, 3).some(m => m.model === choice.model));
+        dialog.current?.showModal();
+      }}><span>{label}</span><Icon name="chevron" /></button>
+    <dialog ref={dialog} className="account-sheet model-sheet" aria-labelledby="picker-heading"
+      onClick={event => { if (event.target === event.currentTarget) dialog.current?.close(); }}>
+      <div className="model-body">
+        <div className="model-heading"><h2 id="picker-heading">{t("s16.picker.title")}</h2>
+          <button type="button" className="icon-button" aria-label={t("s16.common.close")} onClick={() => dialog.current?.close()}><Icon name="close" /></button>
+        </div>
+        <div className="model-layout">
+          <div className="model-list" role="group" aria-label={t("s16.picker.model")}>
+            {(all ? models : models.slice(0, 3)).map(item => <button type="button" key={item.model}
+              aria-pressed={choice.model === item.model} onClick={() =>
+                pick(item.model, item.efforts.includes(choice.effort) ? choice.effort : item.efforts[0]!)}>
+              <span>{modelName(item.model)}</span>{choice.model === item.model && <Icon name="check" />}
+            </button>)}
+            {!all && models.length > 3 && <button type="button" className="model-more" onClick={() => setAll(true)}>
+              {t("s16.picker.more", { count: models.length - 3 })}<Icon name="chevron" /></button>}
+          </div>
+          <div className="model-efforts">
+            <h3 id="effort-label">{t("s16.picker.effort")}</h3>
+            <div role="group" aria-labelledby="effort-label">{current?.efforts.map(effort =>
+              <button key={effort} type="button" aria-pressed={choice.effort === effort}
+                onClick={() => pick(choice.model, effort)}>{effortName(effort)}</button>)}</div>
+            <p role="status">{t(!valid ? "s16.picker.unavailable" : memoryOnly ? "s16.picker.memoryOnly" : "s16.picker.hint")}</p>
+          </div>
+        </div>
+        <button type="button" className="account-primary" onClick={() => dialog.current?.close()}>{t("s16.picker.apply")}</button>
+      </div>
+    </dialog>
+  </>;
+}

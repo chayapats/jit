@@ -8,6 +8,10 @@ Implemented by API16-01 [#395](https://github.com/chayapats/jit/issues/395), aga
 
 All endpoints require the installation's existing owner session. POST requires exact Origin and current CSRF. Exact Host and cross-site Fetch Metadata are checked; there is no CORS opt-in. Streaming a body is an async boundary, so current authentication/CSRF are rechecked after it finishes. Private JSON responses are no-store, nosniff and bounded to 8 MiB; a larger projection refuses rather than silently truncating evidence. Request JSON is bounded to 32 KiB and rejects duplicate keys, malformed UTF-8/JSON and authority-bearing extra command keys through the owning validator.
 
+The browser uses `strict-origin` on same-origin POSTs, including binary uploads and exports. This keeps WebKit from sending a null Origin and excludes paths and query strings from the referrer. GET requests retain `no-referrer`. The service rejects null, missing and foreign POST origins.
+
+When present, `capabilities.codexAccount` exposes availability and an optional account state only. The private settings view reads the current revision. A device code belongs only to the initiating response. Closing the dialog discards it. Returning from the provider checks a pending sign-in without starting a new one or sending the draft.
+
 ## Operations
 
 | Method / path after `/api/s16/client` | Result / semantics |
@@ -56,3 +60,34 @@ Web Push notices, device subscriptions and the `/s16/sw.js` worker use the separ
 `authenticationRevision` is an ephemeral client continuity marker, never service authority or a credential. The authenticated bootstrap optionally includes `sessionScope`, a domain-separated SHA-256 of the current session cookie and CSRF binding. It is an opaque continuity value, never a credential or authorization. A validated changed scope advances the marker, including across clear/overlapping bootstrap; the client retains only this non-credential scope hash for comparison. Stable scopes keep it unchanged. Older v1 services without the additive field use live CSRF comparison and conservatively treat lost continuity as changed. A caller may refresh navigation after a conclusive same-session mutation without destroying that current receipt UI; a changed marker or failed read fences every private projection. Explicit reconnect/bootstrap still discards projections before I/O. No CSRF value is returned or persisted.
 
 Native Fetch injection may additionally provide `fetchBytes(request, bytes)` for an immutable binary POST body. The ordinary Request retains its exact URL, method, headers and signal; the byte snapshot is supplied separately rather than passing an ArrayBuffer into React Native's incompatible global Request/Blob constructors. The same native exact-origin/cookie/redirect/lifecycle boundary must handle both ports. This changes no HTTP wire contract, CSRF check, upload identity or retry rule; omitting the optional port retains the existing browser Fetch behavior. Private JSON responses still require the actual streaming native Fetch response.
+
+## Personal assistant
+
+A client must check the live capabilities of its authenticated installation. The assistant entry
+point exposes `harnessChat.assistant`, `workspace`, and the exact verified model/effort pairs.
+The owner may set a preference without sending anything. A selected text or file command freezes
+the pair. A missing pair, Bot-specific selection or group cannot silently redirect a message.
+Only the preference is retained in local storage. A lost response uses the original command identity.
+
+`GET /codex-account` can show an existing narrower connection. POST with `reviewWorkspace`
+and its current revision returns an offer without replacing that connection. POST with
+`enableWorkspace` and the fresh offer revision confirms coverage, time limit and the external
+automatic-reload setting. Login, opening a sheet, attachment selection and typed replies never
+confirm. Changing identity, available pairs, owner generation or included-use eligibility fences
+the grant. An unexpired receipt can recover after transient transport failure only after all
+preflight checks succeed again. Workspace memory uses Bot scope. No existing chat-only
+receipt authorizes files, VM work, other Bots or increased spend.
+
+For ordinary replies the assistant has no action tools. Current-news requests can consult
+fixed public topics without sending the owner's message outside the selected ChatGPT route.
+The separate search form shows the exact query and recipients. Only an explicit submission
+sets `web: "public-query/v1"` on a selected text command. Public search is a new disclosure,
+never an automatic fallback for a failed feed, a model tool or a continuation. The reader
+contacts fixed endpoints without credentials or redirects. It never fetches result links.
+Excerpts are untrusted reference material. A lookup without usable sources does not produce
+an unsourced live answer. Search quality and source coverage depend on public endpoints.
+
+Explicit uploads and original file drafts use a separate POLICY admission on the workspace
+resource. A source-backed report still needs read coverage and exact evidence. A private
+original draft can use only the file creation tool. An artifact is available after successful
+publication and remains subject to the lineage of every selected input.
