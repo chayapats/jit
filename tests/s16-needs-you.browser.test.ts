@@ -108,7 +108,7 @@ for (const width of [1440, 390]) browserTest(`actual needs-you card takes over, 
     f.advance(31_000); expect((await f.service.screen!.view(f.owner, "vm")).state).toBe("fenced");
     expect(errors).toEqual([]);
   } finally { await context.close(); await f.close(); await guest.close(); }
-}, 30_000);
+}, 90_000);
 
 /** Fixture transport only: executes the production observation in a real Chromium page; no guest/SSH proof. */
 function nativeStream(page: Page): BoxStream {

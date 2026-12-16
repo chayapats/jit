@@ -20,6 +20,9 @@
 *{box-sizing:border-box}
 *{scrollbar-width:thin;scrollbar-color:var(--line-strong) transparent}
 body{margin:0;font-size:15px}
+.startup{display:grid;justify-items:center;align-content:center;gap:10px;min-height:100svh;font:16px/1.5 system-ui,sans-serif;color:var(--fg2)}
+.startup strong{font-size:26px;letter-spacing:-.04em;color:var(--fg)}
+.startup a{padding:10px 16px;text-decoration:underline;text-underline-offset:3px}
 button,input,textarea,select{font:inherit;color:inherit}
 button,a,input,textarea,select,summary{touch-action:manipulation}
 button{background:var(--s1);border:1px solid var(--line);border-radius:8px;padding:7px 14px;font-size:14px;font-weight:500;line-height:1.4;cursor:pointer;transition:background-color .12s,border-color .12s,color .12s}
@@ -631,3 +634,135 @@ main.chat-empty .composer-hint{margin-bottom:auto;padding-bottom:9dvh}
 }
 @media(max-width:340px){.memory-filters{grid-template-columns:1fr}}
 @media(prefers-reduced-motion:reduce){*{scroll-behavior:auto!important;animation:none!important;transition:none!important}}
+
+/* A quiet first conversation and one private account handoff. */
+.chat-title p{display:none}
+.chat-title .bot-avatar{width:28px;height:28px}
+.chat-title h1,.chat-title h1 button{font-size:16px;letter-spacing:-.015em}
+.empty .empty-mark{width:54px;height:54px;margin-bottom:18px}
+.empty h2{font-size:clamp(24px,3.2vw,32px);font-weight:550;letter-spacing:-.035em;text-wrap:balance}
+.empty .starters{margin-top:24px}
+.account-intro{display:grid;justify-items:center;gap:22px;margin:10px auto 4px}
+.account-intro p{color:var(--fg2);text-wrap:balance;margin:0}
+.account-primary{display:inline-flex;justify-content:center;align-items:center;gap:10px;min-height:46px;padding:10px 23px;
+  border:0;border-radius:999px;background:var(--fg);color:var(--on-fg);font-size:15px;font-weight:550;text-decoration:none}
+.account-primary:hover:not(:disabled){background:var(--fg);opacity:.88}
+.account-primary .icon{width:16px;height:16px}
+.account-sheet{box-sizing:border-box;width:min(412px,calc(100vw - 32px));overflow:auto;padding:0;border:1px solid var(--line);
+  max-height:calc(100dvh - 32px);background:var(--s1);color:var(--fg);border-radius:24px;box-shadow:var(--shadow);margin:auto}
+.account-sheet::backdrop{background:rgb(0 0 0 / .42);backdrop-filter:blur(4px)}
+.account-body{position:relative;display:flex;flex-direction:column;align-items:stretch;gap:14px;padding:34px 26px 26px;text-align:center}
+.account-body .account-close{position:absolute;top:10px;right:10px;width:44px;height:44px}
+.account-mark{width:44px;height:44px;align-self:center}
+.account-body h2{font-size:23px;font-weight:600;line-height:1.35;letter-spacing:-.025em;margin:0}
+.account-body p{margin:0;color:var(--fg2);text-wrap:balance;overflow-wrap:anywhere;font-size:15px}
+.account-body .account-email{font-size:14px}
+.account-body .account-primary{margin-top:6px}
+.account-code{display:grid;justify-items:center;gap:4px;min-height:80px;background:var(--s2);padding:16px 8px 12px;border-radius:16px}
+.account-code strong{font:600 clamp(21px,6.6vw,28px)/1.4 var(--mono);letter-spacing:.05em;user-select:all;-webkit-user-select:all}
+.account-code span{color:var(--fg2);font-size:13px}
+.composer-actions .trial-mode{display:inline-flex;align-items:center;gap:5px;border:none;background:none;border-radius:14px;
+  font-size:14px;color:var(--fg2);min-height:44px;padding-inline:9px}
+.composer-actions .trial-mode:hover{background:var(--s2)}
+.trial-mode .icon{width:15px;height:15px}
+.account-scope{display:grid;gap:8px;padding:14px 16px;border-radius:16px;background:var(--s2);text-align:start}
+.account-scope p{font-size:14px;line-height:1.5;text-wrap:pretty}
+.account-scope p:first-child{color:var(--fg)}
+.account-confirm{display:flex;align-items:flex-start;gap:11px;text-align:start;font-size:15px;line-height:1.55;cursor:pointer}
+.account-confirm input{accent-color:var(--fg);flex:none;width:21px;height:21px;margin:2px 0}
+.account-primary:disabled{opacity:.45;cursor:default}
+.account-actions{display:flex;justify-content:center;flex-wrap:wrap;gap:4px}
+.account-actions button{background:transparent;border:none;color:var(--fg2);min-height:44px;padding:8px 12px}
+.account-actions button:hover:not(:disabled){background:var(--s2);color:var(--fg)}
+@media(max-width:900px){
+  .account-sheet{width:100%;max-width:100%;margin:auto 0 0;max-height:94dvh;border-radius:26px 26px 0 0}
+  .account-body{max-width:480px;margin:auto;padding:32px 22px calc(22px + env(safe-area-inset-bottom))}
+  .account-body .account-primary{min-height:50px}
+  .s16-app .rail{padding-top:max(12px,env(safe-area-inset-top));padding-bottom:max(16px,env(safe-area-inset-bottom))}
+  main.chat-empty .transcript{justify-content:safe center}
+  .chat-empty .empty{padding:18px 0}
+  .empty .empty-mark{width:46px;height:46px;margin-bottom:16px}
+  .chat-empty .account-intro{gap:20px}
+  .chat-header{padding-top:max(8px,env(safe-area-inset-top))}
+  .chat-header .icon-button,.composer-actions>.icon-button{min-width:42px;min-height:42px}
+  .chat-empty .starters{max-width:360px;margin:20px auto 0}
+  .chat-empty .starter{min-height:40px}
+}
+@media(max-height:520px){
+  .empty .empty-mark,.account-mark{display:none}
+  .empty h2{font-size:20px}
+  .chat-empty .account-intro{gap:10px}
+  .chat-empty .account-intro p{display:none}
+  .chat-empty .empty{padding:4px 0}
+}
+
+/* Composer model and effort controls share a single native dialog. */
+.model-sheet{width:min(580px,calc(100vw - 32px))}
+.model-body{display:grid;gap:16px;padding:16px 22px 22px;text-align:start}
+.model-heading,.model-list button{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.model-heading h2{font-size:19px;font-weight:600;letter-spacing:-.02em;margin:0}
+.model-heading .icon-button{margin-inline-end:-8px}
+.model-layout{display:grid;grid-template-columns:1fr 1fr;gap:20px;min-width:0}
+.model-list{overflow:auto;max-height:275px;overscroll-behavior:contain;scrollbar-width:thin}
+.model-list button,.model-efforts button{min-height:44px;background:transparent;border:0;color:var(--fg);border-radius:12px;font-size:15px}
+.model-list button{width:100%;padding:8px 12px;font-weight:500}
+.model-list button .icon{width:18px;height:18px}
+.model-list .model-more{color:var(--fg2);font-size:14px}
+.model-list button[aria-pressed=true],.model-list button:hover{background:var(--s2)}
+.model-efforts h3{font-size:15px;font-weight:550;margin:4px 0 9px}
+.model-efforts [role=group]{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}
+.model-efforts button{background:var(--s2);padding-inline:5px;font-size:14px}
+.model-efforts button[aria-pressed=true]{background:var(--fg);color:var(--on-fg)}
+.model-efforts p,.account-scope details{color:var(--fg2);font-size:13px;line-height:1.55;margin:10px 0 0;text-wrap:pretty}
+.account-scope details{margin:0}
+.account-scope summary{cursor:pointer;color:var(--fg);font-weight:500;padding-block:4px}
+.account-scope details p{font-size:13px;margin-block:6px}
+@media(max-width:600px){
+  .model-sheet{width:100%}
+  .model-body{padding:14px 20px calc(20px + env(safe-area-inset-bottom));gap:12px}
+  .model-layout{grid-template-columns:1fr;gap:12px}
+  .model-list{max-height:clamp(135px,32dvh,285px)}
+  .model-body .account-primary{min-height:48px}
+}
+
+/* Personal assistant. Keep one stable row from the narrowest phone through desktop. */
+.personal .chat-title p,.personal .composer-hint{display:none}
+.personal .chat-header{border-bottom:1px solid var(--line)}
+.personal .rail{overflow-y:auto}
+.personal .tool-menu{flex:none}
+.personal .tool-menu>summary{cursor:pointer;list-style:none}
+.personal .tool-menu>summary::-webkit-details-marker{display:none}
+.personal .tool-menu[open]>summary>.icon:last-child{transform:rotate(180deg)}
+.personal .tool-menu[open]{padding-bottom:8px;border-bottom:1px solid var(--line)}
+.personal .tool-menu h2{margin-top:14px}
+.personal .composer-actions{gap:2px}
+.personal #chat-model{flex:0 1 auto;min-width:0;max-width:none;padding-inline:6px}
+.personal #chat-model span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.personal #chat-model .icon{flex:none}
+.personal .composer-actions .icon-button,.personal .send{flex:none}
+.personal .web-query{display:block;width:100%;min-height:92px;padding:12px 14px;font:inherit;color:var(--fg);background:var(--s2);border-radius:14px;border:1px solid var(--line-strong);resize:vertical}
+.personal .web-query+p{color:var(--fg2);font-size:14px}
+.personal .bot-message .result{line-height:1.65}
+.personal .message-actions{margin-top:4px}
+.personal .bot-message .result a{overflow-wrap:anywhere}
+.personal .starters{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));width:min(100%,360px);margin:24px auto 0}
+.personal .starters .starter{justify-content:flex-start;padding-left:16px;text-align:left}
+.personal .starters .icon{flex:none}
+.personal .chat-title .memory-link{text-decoration:none;font-weight:600}
+.personal .chat-title .memory-link:hover{text-decoration:underline}
+.personal .starter{min-height:44px;border-color:var(--line)}
+.reauthenticate{align-self:center;margin:12px}
+@media(max-width:540px){
+  .personal .composer{padding:10px;border-radius:24px}
+  .personal .composer-actions .icon-button{width:42px;height:44px}
+  .personal .composer-actions .trial-mode{font-size:13px;min-height:44px}
+  .personal .composer-actions .trial-mode .icon{width:12px}
+  .personal .starter{padding-inline:12px}
+  .personal .starters{gap:8px}
+  .personal .empty-mark{width:62px;height:62px}
+}
+@media(max-width:360px){
+  .personal .composer-actions{gap:0}
+  .personal #chat-model{padding-inline:2px}
+  .personal .starter{padding-inline:9px;font-size:13px}
+}

@@ -45,6 +45,12 @@ export function createFileWorkflow(options: {
   computer?: { vm: WorkingVmPort; vmId: string; resourceId: string };
 }): { port: ConversationFilePort<OwnerActor, ConversationPolicyWork>; adapter: ActionAdapter; readHandler: ReadHandler; memory: { pins(work: ConversationPolicyWork, row: ConversationRequest): FileSourcePin[]; observed(work: ConversationPolicyWork, row: ConversationRequest, evidence: ConversationEvidence, observations?: readonly ConversationEvidence[]): string | null }; images(work: ConversationPolicyWork, row: ConversationRequest, probes: readonly HostImageProbeRecord[], observe: (evidence: ConversationEvidence) => void): { references: readonly ImageContent[]; hooks: NonNullable<ModelStepHooks["images"]> } | undefined } {
   const files = options.store;
+  // Poppler ends each PDF page with a form feed. Keep raw file hashes intact and
+  // project one LF per separator so model text and observed memory use the same byte offsets.
+  function readableBytes(actor: WorkActor, conversationId: string, reference: FileReference) {
+    const { receipt, text } = files.read(actor, conversationId, reference);
+    return new TextEncoder().encode(receipt.mime === "application/pdf" ? text.replaceAll("\f", "\n") : text);
+  }
   // Collected bytes are held only in this process, keyed by work and exact hash. A restart between the read and
   // the commit loses them, so the action fails instead of re-reading (or re-running anything in) the VM.
   const collected = new Map<string, { text: string; at: number }>();
@@ -178,7 +184,7 @@ export function createFileWorkflow(options: {
         evidenceContent(value) { const { text: _text, ...metadata } = JSON.parse(value); return JSON.stringify(metadata); },
         perform(value, context) { return context.dispatch(value, async () => {
           guard(work, row); const parsed = payload(value, work.authority), receipt = row.fileInputs!.find(file => file.id === parsed.id)!;
-          const bytes = new TextEncoder().encode(files.read(work.actor, row.receipt.conversationId, refOf(receipt)).text);
+          const bytes = readableBytes(work.actor, row.receipt.conversationId, refOf(receipt));
           if (parsed.offset >= bytes.length) throw new AppError("outside_scope");
           let end = Math.min(bytes.length, parsed.offset + 4096), text: string;
           for (;;) { try { text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes.subarray(parsed.offset, end)); break; } catch { if (end <= parsed.offset || end < Math.min(bytes.length, parsed.offset + 4096) - 3) throw new AppError("outside_scope"); end--; } }
@@ -250,7 +256,7 @@ export function createFileWorkflow(options: {
       if (evidence.tool !== "file_read" || evidence.isError) return null;
       guard(work, row); const value = JSON.parse(evidence.content); exact(value, ["id", "sha256", "offset", "nextOffset", "totalBytes"]);
       const selected = row.fileInputs!.find(file => file.id === value.id && file.sha256 === value.sha256); if (!selected) throw new AppError("invalid_file_lineage");
-      const bytes = new TextEncoder().encode(files.read(work.actor, row.receipt.conversationId, refOf(selected)).text);
+      const bytes = readableBytes(work.actor, row.receipt.conversationId, refOf(selected));
       integer(value.offset, 0, bytes.length); integer(value.nextOffset, Number(value.offset) + 1, bytes.length);
       if (value.totalBytes !== bytes.length || Number(value.nextOffset) - Number(value.offset) > 4096) throw new AppError("invalid_file_lineage");
       if (observations.length > 128) throw new AppError("output_limit");

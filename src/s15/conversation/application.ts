@@ -11,7 +11,7 @@ import { freezeInterpretation } from "./interpretation";
 import { canonical, command, content, digest, exact, identity, integer } from "./validation";
 import type { ConversationAuthority, ConversationCommand, ConversationDecisionCommand, ConversationEvent, ConversationIntent, ConversationOptions, ConversationReceipt, ConversationDelegationPin, ConversationRequest, ConversationRoutinePin, ConversationSteerCommand, ConversationSteerReceipt, ConversationSteerState, ConversationTools } from "./types";
 
-const safeCodes = new Set(["skill_private_computer_required", "skill_computer_use_disabled", "skill_computer_unavailable", "skill_session_conflict", "skill_staging_failed", "skill_unit_user_only", "skill_resource_unavailable", "skill_resource_binary", "data_lineage_required", "skills_required", "skill_unavailable", "skill_review_required", "skill_dependency_unavailable", "skill_dependency_outside_scope", "skill_unit_unavailable", "skill_runtime_unavailable", "skill_execution_unsupported", "computer_continuation_unavailable", "computer_needs_you", "computer_yielded", "bot_archived", "bot_unavailable", "delegation_unavailable", "private_context", "context_lost", "parent_unavailable", "material_ambiguity", "owner_start_required", "outside_scope", "authority_revoked", "stale_authority", "expired", "lineage_withdrawn", "selection_pinned", "budget_exhausted", "finite_budget_required", "cost_unknown", "route_unavailable", "capacity_busy", "approval_required", "recipient_approval_required", "merge_authority_required", "production_approval_required", "owner_direction_required", "policy_match_required", "adapter_unproven", "aborted", "tool_unavailable", "result_unavailable", "conversation_run_incomplete", "credential_content_refused", "authentication_required", "output_limit", "context_lost", "conversation_unavailable", "settlement_pending", "approval_reference_required", "stale_action", "already_claimed", "action_denied", "reconciliation_required", "payload_withdrawn", "read_bound_exhausted", "read_operation_unavailable", "recipient_unapproved", "classification_unknown", "recipient_unknown", "disclosure_changed", "disclosure_nonreleasable", "opaque_egress_unavailable", "memory_context_stale", "resource_busy", "stale_lease",
+const safeCodes = new Set(["public_search_unavailable", "public_query_private", "skill_private_computer_required", "skill_computer_use_disabled", "skill_computer_unavailable", "skill_session_conflict", "skill_staging_failed", "skill_unit_user_only", "skill_resource_unavailable", "skill_resource_binary", "data_lineage_required", "skills_required", "skill_unavailable", "skill_review_required", "skill_dependency_unavailable", "skill_dependency_outside_scope", "skill_unit_unavailable", "skill_runtime_unavailable", "skill_execution_unsupported", "computer_continuation_unavailable", "computer_needs_you", "computer_yielded", "bot_archived", "bot_unavailable", "delegation_unavailable", "private_context", "context_lost", "parent_unavailable", "material_ambiguity", "owner_start_required", "outside_scope", "authority_revoked", "stale_authority", "expired", "lineage_withdrawn", "selection_pinned", "budget_exhausted", "finite_budget_required", "cost_unknown", "route_unavailable", "capacity_busy", "approval_required", "recipient_approval_required", "merge_authority_required", "production_approval_required", "owner_direction_required", "policy_match_required", "adapter_unproven", "aborted", "tool_unavailable", "result_unavailable", "conversation_run_incomplete", "credential_content_refused", "authentication_required", "output_limit", "context_lost", "conversation_unavailable", "settlement_pending", "approval_reference_required", "stale_action", "already_claimed", "action_denied", "reconciliation_required", "payload_withdrawn", "read_bound_exhausted", "read_operation_unavailable", "recipient_unapproved", "classification_unknown", "recipient_unknown", "disclosure_changed", "disclosure_nonreleasable", "opaque_egress_unavailable", "memory_context_stale", "resource_busy", "stale_lease",
   "harness_adoption_required", "harness_fenced", "harness_billing_unproven", "harness_budget_exhausted",
   "github_issue_not_ready", "github_selection_changed", "github_changed_during_tests", "github_evidence_required",
   "github_pull_changed", "github_issue_already_selected", "github_reconciliation_required", "github_follow_unavailable",
@@ -273,6 +273,11 @@ export class ConversationApplication<OwnerActor, WorkContext> {
       // BOT16-01: an archived Bot's conversation accepts nothing new (messages, clarifications, routine runs).
       this.options.admitConversation?.(input.conversationId);
       const group = this.options.groups?.get(input.conversationId);
+      if (("choice" in input && input.choice) && (!this.options.harness || group || pin || decision || !this.options.harness.selectable)) {
+        throw new AppError("outside_scope", 409);
+      }
+      if (("web" in input || input.contract === "s16-conversation/v2" && input.choice) && !this.options.harness?.assistant)
+        throw new AppError("outside_scope", 409);
       const responder = group && this.options.groups!.responder(group, input.text);
       if (group) {
         if (group.generation !== owner.generation || decision || pin || input.continuation)
@@ -295,7 +300,7 @@ export class ConversationApplication<OwnerActor, WorkContext> {
         request = { receipt, command: input, interpretationRequest: input, owner, revision: 0, intent, state: "held", code: null, authority: null, phase: "interpretation", interpretation: null, interpretationCalls: 0, modelCalls: 0, toolCalls: 0, result: null, usage: null, actions: [], decision: null };
         if (group) request.group = { revision: group.revision, botId: responder ?? group.lead, dependencies: [] };
         if (pin) request.routine = pin;
-        if (!group && !pin && !decision && this.options.coding && input.contract === "s15-conversation/v1") {
+        if (!group && !pin && !decision && this.options.coding && (input.contract === "s15-conversation/v1" || input.contract === "s16-selected-chat/v1" && !input.web)) {
           // Only the immediately preceding accepted choice in this owner's room can resolve "that issue".
           const last = this.store.db.query<{ id: string }, [string]>("SELECT id FROM requests WHERE conversation_id=? ORDER BY rowid DESC LIMIT 1").get(input.conversationId);
           const previous = last ? this.store.request(last.id) : null;
@@ -315,6 +320,13 @@ export class ConversationApplication<OwnerActor, WorkContext> {
         if (this.options.harness) this.store.requireHarnessContract();
         this.store.db.query("INSERT INTO requests VALUES (?,?,?,?)").run(input.requestId, input.conversationId, request.state, canonical(request));
       }
+      // "Keep it short" and "choose a title" are ordinary requests for an answer.
+      // Never convert a task selection, file receipt or a proposed action into a grant.
+      if (this.options.harness?.assistant && intent.kind === "accept" && !intent.subject &&
+          !request.githubTarget && !request.routine && !decision && !request.fileInputs &&
+          !this.options.research?.connected?.(input.text) && !this.options.research?.report(input.text) &&
+          !/(?:\b(?:issue|task|accept)\b|#\d|ยอมรับ|งานที่)/iu.test(input.text))
+        intent = { kind: "answer", subject: null, instruction: input.text };
       request.intent = intent; request.interpretationRequest = input; request.revision++;
       // S16-D08 (ADR 0084): typed text never decides a held action, not even "approve" or "อนุมัติ" from the owner;
       // only the one-press exact decision command does. Any other text is an ordinary message.
@@ -327,7 +339,10 @@ export class ConversationApplication<OwnerActor, WorkContext> {
       else if (intent.kind === "accept") { request.state = "accepted"; request.code = null; }
       else {
         // Inference-only authority exists before interpretation; no tool/retrieval path is open yet.
-        const decision = this.options.policy.prepareInterpretation(actor, input);
+        // A clarification inherits the original choice. The reply cannot reset the model before interpretation.
+        const selectionInput = input.continuation && "choice" in request.command && request.command.choice ?
+          { ...input, contract: "s16-selected-chat/v1" as const, choice: request.command.choice, continuation: null } : input;
+        const decision = this.options.policy.prepareInterpretation(actor, selectionInput);
         this.owner(actor, request);
         if (decision.state === "admitted") {
           if (!decision.purposes.length || decision.purposes.length > 64) throw new AppError("outside_scope");
@@ -430,7 +445,10 @@ export class ConversationApplication<OwnerActor, WorkContext> {
     try {
       this.store.transaction(() => {
         const steer = this.store.steers(row.request_id).find(item => item.id === steerId)!, target = this.store.request(row.request_id);
-        this.#submit(actor, { contract: "s15-conversation/v1", requestId: followUp, conversationId: target.receipt.conversationId, text: steer.text, continuation: null }, null);
+        // Keep the owner's model preference, but never repeat a file grant or a public search.
+        const choice = "choice" in target.command ? target.command.choice : undefined;
+        this.#submit(actor, { ...(choice ? { contract: "s16-selected-chat/v1", choice } : { contract: "s15-conversation/v1" }),
+          requestId: followUp, conversationId: target.receipt.conversationId, text: steer.text, continuation: null }, null);
         this.store.setSteer(steerId, "resubmitted", followUp);
         this.store.event(target, "steer", this.clock.now(), "steer_resubmitted");
       });
@@ -851,13 +869,25 @@ export class ConversationApplication<OwnerActor, WorkContext> {
       });
       const interpretationContext = shared ? { messages: shared.messages, fragments: [] } : this.options.useMemory?.(request.receipt.conversationId) === false
         ? { messages: [], fragments: [] } : this.interpretationContext(request, work!);
+      // The personal assistant can answer directly, without an intent-model round trip or any
+      // external action capability. Explicit integrations and artifacts still require separate admission.
+      const personal = !!harness?.assistant && !request.githubTarget && !request.routine && !request.intent.subject &&
+        request.interpretation!.purposes.length === 1 && !this.options.research?.connected?.(request.command.text);
+      const reportRequested = !!this.options.research?.report(request.command.text);
+      const selectedFile = personal && !("web" in request.command) && !request.group && harness?.workspaceReady?.() &&
+        (request.fileInputs?.length || reportRequested) ? harness.fileScope?.(work!) : undefined;
+      if (selectedFile) {
+        if (!request.interpretation!.resources.includes(selectedFile.resource)) throw new AppError("outside_scope");
+        previousPin = selectedFile.pin;
+      }
+      const direct = personal && !request.fileInputs && ("web" in request.command || !reportRequested);
       let interpreted: { text: string };
       if (harness) {
         history = interpretationContext.messages;
         prior = interpretationContext.fragments.map(fragment => this.store.request(fragment.id));
         const { purposes } = request.interpretation!;
         // A directly grounded question with one eligible purpose needs no extra classification turn.
-        if (request.intent.kind === "answer" && !request.intent.subject && purposes.length === 1) {
+        if (selectedFile || direct || request.intent.kind === "answer" && !request.intent.subject && purposes.length === 1 && !request.fileInputs && !request.githubTarget) {
           interpreted = { text: JSON.stringify({ intent: "answer", purposeId: purposes[0], resourceIds: [], access: "read", subject: null }) };
         } else {
           const result = await harness.run({ work: work!, request, signal: abort.signal, history, guard: payload => {
@@ -891,12 +921,15 @@ export class ConversationApplication<OwnerActor, WorkContext> {
         const pin = current.routine, purposes = pin ? current.interpretation!.purposes.filter(purpose => purpose === pin.purposeId) : current.interpretation!.purposes;
         const resources = pin ? current.interpretation!.resources.filter(resource => pin.resourceIds.includes(resource)) : current.interpretation!.resources;
         if (pin && (!purposes.length || !resources.length)) throw new AppError("outside_scope");
-        current.intent = freezeInterpretation(interpreted.text, current.intent, { purposes, resources, selectedSubjects, fileOutput: current.command.contract === "s16-conversation/v2" || !!this.options.research?.report(current.interpretationRequest.text) });
+        current.intent = selectedFile ? {
+          kind: reportRequested ? "execute" : "inspect", instruction: current.command.text, subject: null,
+          scope: { purposeId: purposes[0]!, resourceIds: [selectedFile.resource], access: reportRequested ? "reversible_write" : "read" },
+        } : direct ? { kind: "answer", instruction: current.command.text, subject: null, scope: { purposeId: purposes[0]!, resourceIds: [], access: "read" } } : freezeInterpretation(interpreted.text, current.intent, { purposes, resources, selectedSubjects, fileOutput: current.command.contract === "s16-conversation/v2" || !!this.options.research?.report(current.interpretationRequest.text) });
         if (current.group && current.intent.kind !== "answer" &&
             !(current.fileInputs?.length && current.intent.kind === "inspect" && current.intent.scope?.access === "read" &&
               current.intent.scope.resourceIds.length === 1 && current.intent.scope.resourceIds[0] === this.options.groups!.transcript.fileResource))
           throw new AppError("outside_scope");
-        if (current.intent.kind === "answer" && (current.githubTarget || this.options.research?.requiresEvidence(current.interpretationRequest.text))) throw new AppError("material_ambiguity");
+        if (!direct && current.intent.kind === "answer" && (current.githubTarget || this.options.research?.requiresEvidence(current.interpretationRequest.text))) throw new AppError("material_ambiguity");
         if (harness && current.intent.kind === "answer" && current.intent.scope?.resourceIds.length) throw new AppError("outside_scope");
         if (pin && current.intent.scope && accessRank[current.intent.scope.access] > accessRank[pin.access]) throw new AppError("outside_scope");
         if (current.fileInputs && current.intent.kind === "answer") throw new AppError("file_work_required");

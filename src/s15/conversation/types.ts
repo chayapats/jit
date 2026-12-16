@@ -14,9 +14,13 @@ export interface ConversationTextCommand {
 }
 /** Explicit file-bearing ingress. Only immutable ready receipts are accepted; bytes confer no authority. */
 export interface ConversationFileCommand extends Omit<ConversationTextCommand, "contract" | "continuation"> {
-  contract: "s16-conversation/v2"; continuation: null; files: readonly FileReference[];
+  contract: "s16-conversation/v2"; continuation: null; choice?: import("../../s16/client/chat-models").ChatChoice; files: readonly FileReference[];
 }
-export type ConversationCommand = ConversationTextCommand | ConversationFileCommand;
+/** A per-message narrowing of an already approved S16 subscription. Never a Bot or standing-policy edit. */
+export interface SelectedChatCommand extends Omit<ConversationTextCommand, "contract" | "continuation"> {
+  contract: "s16-selected-chat/v1"; continuation: null; web?: "public-query/v1"; choice: import("../../s16/client/chat-models").ChatChoice;
+}
+export type ConversationCommand = ConversationTextCommand | ConversationFileCommand | SelectedChatCommand;
 /**
  * `s16-conversation-steer/v1` (CHAT16-02): authenticated owner text that steers one unfinished request (`target`, its
  * root request ID) in the same conversation. It is owner input inside that request's frozen scope and never decides a
@@ -230,6 +234,7 @@ export interface ResearchTools extends ConversationTools {
 /** Protected tools selected for non-coding harness work. Never opens the legacy tool catalog. */
 export interface ResearchPort<WorkContext> {
   report(text: string): boolean;
+  connected?(text: string): boolean;
   requiresEvidence(text: string): boolean;
   guard(work: WorkContext): void;
   open(work: WorkContext, request: ConversationRequest, input: Parameters<ConversationToolPort<WorkContext>["open"]>[1],
@@ -238,6 +243,12 @@ export interface ResearchPort<WorkContext> {
 
 /** Separately admitted interpretation and work on the protected provider. */
 export interface ConversationHarness<WorkContext> {
+  readonly selectable?: boolean;
+  /** Direct replies cannot acquire work resources, even when a model proposes an action. */
+  readonly assistant?: boolean;
+  workspaceReady?(): boolean;
+  /** Pin an explicit file request to the same model before the independent work admission. */
+  fileScope?(work: WorkContext): { resource: string; pin: string };
   run(input: {
     work: WorkContext; request: ConversationRequest; signal: AbortSignal;
     history: readonly { role: "owner" | "assistant"; text: string }[];

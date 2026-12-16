@@ -1,4 +1,5 @@
-import { accountView, type CodexAccountCommand, type CodexAccountView } from "./codex-account";
+import { chatModels, type ChatChoice } from "./chat-models";
+import { accountView, codexStates, type CodexAccountCommand, type CodexAccountView } from "./codex-account";
 import { ownerExportLimits, ownerExportSections, parseOwnerExportRequest, validateOwnerExport, type OwnerExport, type OwnerExportRequest } from './owner-export';
 import { workingStateManifest, workingStateImport, workingStateView, type WorkingStateManifest, type WorkingStateImport, type WorkingStateView } from "./working-state";
 import { isVmBackendDescriptor } from "./computer-backend";
@@ -82,6 +83,14 @@ export class JitClient {
     const data = await this.call("/bootstrap", "GET", undefined, signal);
     if (generation !== this.#sessionGeneration) throw new JitClientError("client_response_stale", null, "response");
     if (!record(data) || data.contract !== "s16-client-bootstrap/v1" || typeof data.csrf !== "string" || !data.csrf || data.csrf.length > 4096 || !record(data.capabilities) || data.capabilities.contract !== "s16-client-capabilities/v1" || !Array.isArray(data.conversations) || data.conversations.length > 64 || !Array.isArray(data.needsYou) || data.needsYou.length > 1024) return invalid();
+    const harness = data.capabilities.harnessChat;
+    if (harness !== undefined && (!record(harness) || harness.steering !== "follow_up" ||
+        "assistant" in harness && (harness.assistant !== true || typeof harness.workspace !== "boolean" || "textOnly" in harness) ||
+        "choices" in harness && (harness.textOnly !== true && harness.assistant !== true || !chatModels(harness.choices)))) return invalid();
+    const account = data.capabilities.codexAccount;
+    if (account !== undefined && (!record(account) || account.available !== true ||
+        account.state !== undefined && !codexStates.some(state => state === account.state) ||
+        Object.keys(account).some(key => key !== "available" && key !== "state"))) return invalid();
     if (data.capabilities.dataExport !== undefined) {
       const capability = data.capabilities.dataExport;
       if (!record(capability) || capability.available !== true || capability.contract !== 's16-owner-export/v1' || !Array.isArray(capability.sections) || !capability.sections.length || new Set(capability.sections).size !== capability.sections.length || !capability.sections.every(section => ownerExportSections.some(known => known === section)) || !record(capability.limits) || Object.keys(capability.limits).length !== Object.keys(ownerExportLimits).length || !Object.entries(ownerExportLimits).every(([key, value]) => (capability.limits as Record<string, unknown>)[key] === value)) return invalid();
@@ -105,7 +114,7 @@ export class JitClient {
     let scope: OwnerExportRequest;
     try { scope = parseOwnerExportRequest(structuredClone(input), ownerExportSections); } catch { throw new JitClientError('invalid_owner_export', null, 'not_sent'); }
     const generation = this.#sessionGeneration; let response: Response;
-    try { response = await this.#fetch(new Request(`${this.origin}/api/s16/client/export`, { method: 'POST', headers: { accept: 'application/json', 'content-type': 'application/json', 'x-csrf-token': this.#csrf }, credentials: 'same-origin', mode: 'same-origin', cache: 'no-store', redirect: 'error', referrerPolicy: 'no-referrer', body: JSON.stringify(scope), ...(signal ? { signal } : {}) })); }
+    try { response = await this.#fetch(new Request(`${this.origin}/api/s16/client/export`, { method: 'POST', headers: { accept: 'application/json', 'content-type': 'application/json', 'x-csrf-token': this.#csrf }, credentials: 'same-origin', mode: 'same-origin', cache: 'no-store', redirect: 'error', referrerPolicy: 'strict-origin', body: JSON.stringify(scope), ...(signal ? { signal } : {}) })); }
     catch { throw new JitClientError(signal?.aborted ? 'aborted' : 'connection_lost', null, 'not_sent'); }
     if (generation !== this.#sessionGeneration) { await response.body?.cancel().catch(() => {}); throw new JitClientError('client_response_stale', response.status, 'response'); }
     if (response.status === 401 || response.status === 403) this.clear();
@@ -286,12 +295,18 @@ export class JitClient {
     return record(value) && value.id === expectedId && value.conversationId === conversationId && ['capturing', 'processing', 'ready', 'cancelled', 'failed', 'unknown', 'expired'].includes(String(value.state)) && count(value.recordingEndsAt) && count(value.expiresAt) && (value.recordingEndsAt as number) <= (value.expiresAt as number) && count(value.maxDurationMs) && (value.maxDurationMs as number) <= 60000;
   }
   /** Creates one local immutable send identity; callers retain this command through response loss. */
-  prepareMessage(conversationId: string, text: string, files: readonly FileReference[] = []): ClientMessage {
+  prepareMessage(conversationId: string, text: string, files: readonly FileReference[] = [], choice?: ChatChoice, publicQuery = false): ClientMessage {
     id(conversationId);
     if (typeof text !== "string" || (!text.trim() && (!files.length || text !== "")) || new TextEncoder().encode(text).length > 16384) throw new JitClientError("invalid_text", null, "not_sent");
+    if (publicQuery && (!choice || files.length || text.length > 280)) throw new JitClientError("invalid_body", null, "not_sent");
+    if (choice && !chatModels([{ model: choice.model, efforts: [choice.effort] }])) throw new JitClientError("selection_pinned", null, "not_sent");
+    if (choice && !files.length) {
+      return Object.freeze({ contract: "s16-selected-chat/v1", requestId: crypto.randomUUID().replaceAll("-", ""), conversationId,
+        text, continuation: null, ...(publicQuery ? { web: "public-query/v1" as const } : {}), choice: Object.freeze({ model: choice.model, effort: choice.effort }) });
+    }
     if (files.length) {
       if (files.length > 8 || new Set(files.map(file => file.id)).size !== files.length || files.some(file => !identifier(file.id) || !/^[a-f0-9]{64}$/.test(file.sha256))) throw new JitClientError("invalid_file_metadata", null, "not_sent");
-      return Object.freeze({ contract: "s16-conversation/v2", requestId: crypto.randomUUID().replaceAll("-", ""), conversationId, text, continuation: null, files: Object.freeze(files.map(file => Object.freeze({ ...file }))) });
+      return Object.freeze({ contract: "s16-conversation/v2", requestId: crypto.randomUUID().replaceAll("-", ""), conversationId, text, continuation: null, ...(choice ? { choice: Object.freeze({ model: choice.model, effort: choice.effort }) } : {}), files: Object.freeze(files.map(file => Object.freeze({ ...file }))) });
     }
     return Object.freeze({ contract: "s15-conversation/v1", requestId: crypto.randomUUID().replaceAll("-", ""), conversationId, text, continuation: null });
   }
@@ -878,7 +893,9 @@ export class JitClient {
     const headers: Record<string, string> = { accept: "application/json" };
     if (method === "POST") { headers["content-type"] = raw ? "application/octet-stream" : "application/json"; headers["x-csrf-token"] = this.#csrf!; }
     const nativeBytes = raw && this.#fetchBytes ? new Uint8Array(raw) : undefined;
-    const request = new Request(`${this.origin}/api/s16/client${path}`, { method, headers, credentials: "same-origin", mode: "same-origin", cache: "no-store", redirect: "error", referrerPolicy: "no-referrer", ...(signal ? { signal } : {}), ...(nativeBytes ? {} : raw ? { body: new Uint8Array(raw).buffer } : body === undefined ? {} : { body: JSON.stringify(body) }) });
+    // WebKit serializes Origin as null for same-origin POSTs with no-referrer. Strict-origin
+    // sends no path or query and keeps the browser-generated origin available for the server check.
+    const request = new Request(`${this.origin}/api/s16/client${path}`, { method, headers, credentials: "same-origin", mode: "same-origin", cache: "no-store", redirect: "error", referrerPolicy: method === "POST" ? "strict-origin" : "no-referrer", ...(signal ? { signal } : {}), ...(nativeBytes ? {} : raw ? { body: new Uint8Array(raw).buffer } : body === undefined ? {} : { body: JSON.stringify(body) }) });
     let response: Response;
     try { response = nativeBytes ? await this.#fetchBytes!(request, nativeBytes) : await this.#fetch(request); }
     catch { throw new JitClientError(signal?.aborted ? "aborted" : "connection_lost", null, method === "POST" ? "unknown" : "not_sent", requestId); }

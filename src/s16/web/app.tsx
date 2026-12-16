@@ -1,6 +1,7 @@
+import { ChatModelPicker, readChatChoice } from "./ChatModelPicker";
 import { HarnessNotice } from "./HarnessNotice";
 import { CodexSettings } from "./CodexSettings";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import type { Locale } from "../../i18n";
 import { JitClient, JitClientError } from "../client";
@@ -38,8 +39,14 @@ import type { SearchSource } from "../search/contracts";
 
 type Chip = { key: string; name: string; bytes: number; file?: File; state: "selected" | "uploading" | "validating" | "ready" | "error"; code?: string; receipt?: FileReceipt; uploadId?: string; command?: FileUploadCommand };
 type Draft = { text: string; chips: Chip[]; pending?: ClientMessage; recoveryId?: string; notFound?: boolean; pendingSteer?: ClientSteer };
+const refreshInterval = 4000, pollLead = 2000;
 const uid = () => crypto.randomUUID().replaceAll("-", "");
 const empty = (): Draft => ({ text: "", chips: [] });
+// A public lookup never consumes an unsent private message, even on lost-reply recovery.
+function afterSend(draft: Draft): Draft {
+  return draft.pending && "web" in draft.pending && draft.pending.web === "public-query/v1"
+    ? { text: draft.text, chips: draft.chips } : empty();
+}
 const searchPath = () => location.pathname === "/s16/search";
 const memoryPath = () => location.pathname === "/s16/memory";
 const artifactsPath = () => /^\/s16\/artifacts(?:\/([A-Za-z0-9_-]{1,128}))?$/.exec(location.pathname);
@@ -57,6 +64,12 @@ const client = new JitClient({ origin: location.origin });
 const starters: { icon: IconName; label: "s16.chat.starter.plan" | "s16.chat.starter.research" | "s16.chat.starter.file" | "s16.chat.starter.routine"; text: "s16.chat.starter.planText" | "s16.chat.starter.researchText" | "s16.chat.starter.fileText" | "s16.chat.starter.routineText" }[] = [
   { icon: "calendar", label: "s16.chat.starter.plan", text: "s16.chat.starter.planText" }, { icon: "search", label: "s16.chat.starter.research", text: "s16.chat.starter.researchText" },
   { icon: "file", label: "s16.chat.starter.file", text: "s16.chat.starter.fileText" }, { icon: "repeat", label: "s16.chat.starter.routine", text: "s16.chat.starter.routineText" }];
+
+const quickStarts = [
+  { icon: "globe", label: "s16.assistant.news", text: "s16.assistant.newsText" },
+  starters[0]!, starters[2]!,
+  { icon: "spark", label: "s16.assistant.write", text: "s16.assistant.writeText" },
+] as const;
 
 /** Implements the required S16 conversation/file handoff over real protected service contracts. */
 function App() {
@@ -87,7 +100,7 @@ function App() {
   useEffect(() => { if (snapshot && needsYouReturnFocus.current) { const id = needsYouReturnFocus.current; needsYouReturnFocus.current = null; (document.getElementById(`needs-you-${id}`)?.querySelector<HTMLElement>("h3") ?? composer.current)?.focus(); } }, [snapshot]);
   const sendLock = useRef(false), target = useRef(conversation), generation = useRef(0), picker = useRef<HTMLInputElement>(null), composer = useRef<HTMLTextAreaElement>(null), inspector = useRef<HTMLElement>(null), returnFocus = useRef<HTMLElement | null>(null), transfers = useRef(new Map<string, { stop: AbortController; cancelled: boolean }>());
   const [libraryRefresh, setLibraryRefresh] = useState(0), viewTurn = useRef(0), draftsRef = useRef(drafts); draftsRef.current = drafts;
-  const refreshing = useRef<{ id: string; turn: number; stop: AbortController } | null>(null), privacyEpoch = useRef(0);
+  const refreshing = useRef<{ id: string; turn: number; stop: AbortController; poll: boolean } | null>(null), privacyEpoch = useRef(0);
   const metadataRefresh = useRef(Promise.resolve());
   const draft = drafts[conversation] ?? empty(), capabilities = boot?.capabilities.uploads, rows = snapshot ? [...(historicalRow && !snapshot.conversation.rows.some(row => row.requestId === historicalRow.requestId) ? [historicalRow] : []), ...snapshot.conversation.rows.map(row => historicalRow?.requestId === row.requestId ? historicalRow : row)] : [];
   useEffect(() => { if (snapshot && historicalFocus.current) { const element = document.getElementById(`request-${historicalFocus.current}`); if (element) { historicalFocus.current = null; element.focus(); element.scrollIntoView({ block: "start" }); } } }, [snapshot, historicalRow]);
@@ -97,15 +110,27 @@ function App() {
   const steering = boot?.capabilities.liveSteering ? rows.findLast(row => row.progress.active && row.state !== "stopped") ?? null : null;
   // A retained steer with an unknown outcome is resent only with its original ID and target, never as new work.
   const harnessChat = boot?.capabilities.harnessChat?.steering === "follow_up";
-  function openCodexSettings() {
-    setMenu(true);
-    requestAnimationFrame(() => {
-      const panel = document.querySelector<HTMLDetailsElement>("#codex-settings");
-      if (!panel) return;
-      panel.open = true;
-      panel.querySelector("summary")?.focus();
-      panel.scrollIntoView({ block: "nearest" });
-    });
+  const [accountOpen, setAccountOpen] = useState(false);
+  const account = boot?.capabilities.codexAccount;
+  const textOnly = boot?.capabilities.harnessChat?.textOnly === true;
+  const assistant = boot?.capabilities.harnessChat?.assistant === true;
+  const workspaceReady = boot?.capabilities.harnessChat?.workspace === true;
+  const [reviewWork, setReviewWork] = useState(false);
+  const webSheet = useRef<HTMLDialogElement>(null);
+  const [terms, setTerms] = useState("");
+  const choices = textOnly || assistant ? boot?.capabilities.harnessChat?.choices : undefined;
+  const [preferredChoice, setPreferredChoice] = useState(readChatChoice);
+  const picked = (draft.pending?.contract === "s16-selected-chat/v1" ? draft.pending.choice : undefined) ??
+    preferredChoice ?? rows.findLast(row => row.choice)?.choice ??
+    (choices?.[0] ? { model: choices[0].model, effort: choices[0].efforts[0]! } : undefined);
+  const needsAccount = harnessChat && account?.available && account.state && account.state !== "connected";
+  function openCodexSettings() { setMenu(false); setReviewWork(false); setAccountOpen(true); }
+  function reviewWorkspace() { openCodexSettings(); setReviewWork(account?.state === "connected" && !workspaceReady); }
+  function updateAccount({ state, choices, workspace }: import("../client/codex-account").CodexAccountView) {
+    setBoot(current => current?.capabilities.codexAccount?.available ?
+      { ...current, capabilities: { ...current.capabilities, codexAccount: { available: true, state },
+        ...(current.capabilities.harnessChat?.assistant ? { harnessChat: { steering: "follow_up" as const, assistant: true as const, workspace: state === "connected" && !!workspace, ...(choices ? { choices } : {}) } } : current.capabilities.harnessChat?.textOnly ? { harnessChat: { steering: "follow_up" as const,
+          textOnly: true as const, ...(choices ? { choices } : {}) } } : {}) } } : current);
   }
   const steerMode = !!draft.pendingSteer || !!steering && !draft.chips.length && !pendingId;
   const notifications = useNotifications(client, { available: !!boot?.capabilities.notifications?.available, locale, onOpen: () => { void refresh().catch(() => {}); } });
@@ -118,6 +143,7 @@ function App() {
   const roster = boot?.bots ?? [], mainBot = roster.find(bot => bot.main);
   const currentBot = roster.find(bot => bot.id === (!rows.length && chosenBot[conversation] ? chosenBot[conversation] : snapshot?.botId)) ?? mainBot;
   const nameOf = (id: string | undefined) => { const bot = roster.find(item => item.id === id); return bot ? botName(t, bot) : id ?? t("s16.chat.title"); };
+  const selectable = textOnly || assistant && !snapshot?.groupName && !!currentBot?.main && !currentBot.pinned;
   const archivedBot = currentBot?.state === "archived";
   const change = (id: string, update: (draft: Draft) => Draft) => setDrafts(old => ({ ...old, [id]: update(old[id] ?? empty()) }));
   function closePreview() { const id = preview?.id; setPreview(null); if (returnFocus.current?.isConnected) returnFocus.current.focus(); else if (id) document.querySelector<HTMLElement>(`[data-preview-for="${id}"]`)?.focus(); }
@@ -126,7 +152,8 @@ function App() {
     // A lost mutation reply alone does not revoke the established session needed to recover its exact identity.
     // Retain only capabilities in that case; private bootstrap metadata and every view still have to be read again.
     setBoot(current => retainMutationSession && current ? { contract: current.contract, capabilities: current.capabilities, conversations: [], needsYou: [] } : null);
-    setExportOpen(false); setSnapshot(null); setBotsData(null); setConnectionsData(null); setRoutineAttention(null); setConnectionSeed(null); setRoutineSeed(null); setBotsPage(current => current?.kind === "new" ? { kind: "new" } : current?.kind === "bot" ? { kind: "bot", id: current.id } : current);
+    setTerms(""); webSheet.current?.close();
+    setAccountOpen(false); setExportOpen(false); setSnapshot(null); setBotsData(null); setConnectionsData(null); setRoutineAttention(null); setConnectionSeed(null); setRoutineSeed(null); setBotsPage(current => current?.kind === "new" ? { kind: "new" } : current?.kind === "bot" ? { kind: "bot", id: current.id } : current);
     searchSource.current = null; historicalTarget.current = null; historicalFocus.current = null; setHistoricalRow(null); needsYouReturnFocus.current = null; setNeedsYouScreen(null); setPreview(null);
   }
   function hidePrivate(error: unknown, retainMutationSession = false) {
@@ -139,12 +166,21 @@ function App() {
       requestAnimationFrame(() => notice.current?.focus());
     }
   }
-  async function refresh(id = target.current) {
+  async function refresh(id = target.current, poll = false) {
     if (id !== target.current) return;
-    if (refreshing.current?.id === id) return;
-    refreshing.current?.stop.abort(); const stop = new AbortController(), turn = ++generation.current; refreshing.current = { id, turn, stop }; historicalVersion.current++;
+    const current = refreshing.current;
+    // A mutation or explicit revalidation must supersede a poll that began before it.
+    if (current?.id === id && current.turn === generation.current && (poll || !current.poll)) return;
+    refreshing.current?.stop.abort(); const stop = new AbortController(), turn = ++generation.current; refreshing.current = { id, turn, stop, poll }; historicalVersion.current++;
     if (historicalTarget.current && document.activeElement?.id === `request-${historicalTarget.current.id}`) historicalFocus.current = historicalTarget.current.id;
-    setSnapshot(null); setHistoricalRow(null);
+    // Start the next protected read ahead of the four-second revalidation boundary.
+    // Only an uninterrupted same-chat poll can replace the current view in place.
+    const withhold = () => {
+      if (turn !== generation.current || id !== target.current) return;
+      setSnapshot(null); setHistoricalRow(null);
+    };
+    const deadline = poll ? setTimeout(withhold, pollLead) : undefined;
+    if (!poll) withhold();
     try { const selected = historicalTarget.current, data = await client.snapshot(id, stop.signal);
       const historical = selected?.conversationId === id && !data.conversation.rows.some(row => row.requestId === selected.id) ? await client.request(selected.id, stop.signal) : null;
       if (turn !== generation.current || id !== target.current) return;
@@ -152,7 +188,7 @@ function App() {
       if (historicalTarget.current === selected) setHistoricalRow(historical?.row ?? null);
       setSnapshot(data); setError(null); }
     catch (error) { if (turn === generation.current && id === target.current) hidePrivate(error); }
-    finally { if (refreshing.current?.turn === turn) refreshing.current = null; }
+    finally { clearTimeout(deadline); if (refreshing.current?.turn === turn) refreshing.current = null; }
   }
   /** Load any retained continuation through the guarded request endpoint, including beyond the 32-row window. */
   async function viewContinuation(requestId: string) {
@@ -240,7 +276,24 @@ function App() {
       const artifacts = artifactsPath(); if (artifacts) { closePreview(); setLibraryArtifact(artifacts[1] ?? null); setLibrary(true); return; } setLibrary(false); const id = /^\/s16\/chat\/([A-Za-z0-9_-]{1,128})$/.exec(location.pathname)?.[1]; if (id) { target.current = id; generation.current++; setConversation(id); setSnapshot(null); closePreview(); const recovery = recoveryHash(); if (recovery) change(id, draft => draft.pending || draft.recoveryId ? draft : { ...draft, recoveryId: recovery }); } };
     window.addEventListener("popstate", pop); return () => { window.removeEventListener("popstate", pop); generation.current++; privacyEpoch.current++; refreshing.current?.stop.abort(); for (const transfer of transfers.current.values()) transfer.stop.abort(); client.clear(); };
   }, []);
-  useEffect(() => { if (boot) void refresh(conversation); const timer = setInterval(() => { if (boot && document.visibilityState === "visible") void refresh(conversation); }, 4000); return () => clearInterval(timer); }, [conversation, !!boot, searching]);
+  useEffect(() => {
+    if (!boot) return;
+    void refresh(conversation);
+    const poll = () => {
+      if (document.visibilityState === "visible") void refresh(conversation, true);
+      timer = setTimeout(poll, refreshInterval);
+    };
+    let timer = setTimeout(poll, refreshInterval - pollLead);
+    // A suspended tab may have missed every deadline. Revalidate its transcript on return.
+    const resume = () => {
+      if (document.visibilityState !== "visible") return;
+      clearTimeout(timer);
+      void refresh(conversation);
+      timer = setTimeout(poll, refreshInterval - pollLead);
+    };
+    document.addEventListener("visibilitychange", resume);
+    return () => { clearTimeout(timer); document.removeEventListener("visibilitychange", resume); };
+  }, [conversation, !!boot, searching]);
   useEffect(() => {
     document.documentElement.lang = locale;
   }, [locale]);
@@ -305,10 +358,13 @@ function App() {
   }
   function choose(files: FileList | null) {
     // A retained steer resends text only; no file may join the draft until it resolves.
-    if (!files || !capabilities?.available || pendingId || draft.pendingSteer) return;
+    if (!files?.length || !capabilities?.available || pendingId || draft.pendingSteer) return;
+    if (assistant && !workspaceReady) { reviewWorkspace(); return; }
     const id = conversation, selected = [...files];
     if (draft.chips.length + selected.length > capabilities.limits.messageFiles || draft.chips.reduce((sum, chip) => sum + chip.bytes, 0) + selected.reduce((sum, file) => sum + file.size, 0) > capabilities.limits.messageBytes) { setError("file_message_limit"); return; }
-    const chips = selected.map(file => ({ key: uid(), file, name: file.name, bytes: file.size, state: "selected" as const })); change(id, draft => ({ ...draft, chips: [...draft.chips, ...chips] }));
+    const chips = selected.map(file => ({ key: uid(), file, name: file.name, bytes: file.size, state: "selected" as const }));
+    change(id, draft => ({ ...draft, chips: [...draft.chips, ...chips],
+      text: assistant && !draft.text && !draft.chips.length ? t("s16.chat.starter.fileText") : draft.text }));
     for (const chip of chips) {
       const extension = chip.name.split(".").at(-1)!.toLowerCase(), limit = capabilities.formats?.find(format => format.extension === extension)?.bytes ?? capabilities.limits.fileBytes;
       if (!chip.bytes || chip.bytes > limit || !capabilities.extensions.includes(extension)) change(id, draft => ({ ...draft, chips: draft.chips.map(current => current.key === chip.key ? { ...current, state: "error", code: "file_type_or_size_unavailable" } : current) }));
@@ -317,7 +373,8 @@ function App() {
   }
   async function remove(chip: Chip) {
     const transfer = transfers.current.get(chip.key); if (transfer) { transfer.cancelled = true; transfer.stop.abort(); }
-    change(conversation, draft => ({ ...draft, chips: draft.chips.filter(current => current.key !== chip.key) }));
+    change(conversation, draft => ({ ...draft, chips: draft.chips.filter(current => current.key !== chip.key),
+      text: assistant && draft.chips.length === 1 && draft.text === t("s16.chat.starter.fileText") ? "" : draft.text }));
     if (chip.uploadId && chip.file) try { await client.withdrawUpload(chip.uploadId); } catch (error) { hidePrivate(error); }
   }
   async function selectReceipt(receipt: FileReceipt) {
@@ -349,12 +406,15 @@ function App() {
   function separateConversation() { const text = draft.text, next = uid(); change(conversation, current => ({ ...current, text: "" })); setDrafts(current => ({ ...current, [next]: { ...empty(), text } })); navigate(next); requestAnimationFrame(() => composer.current?.focus()); }
   /** Puts an unapplied steer back into the composer; the owner decides whether to send it. */
   function reuseSteer(item: ConversationSteer) { change(conversation, current => ({ ...current, text: item.text })); requestAnimationFrame(() => composer.current?.focus()); }
-  async function send() {
+  async function send(query?: string) {
+    const publicQuery = query !== undefined;
+    if (publicQuery && (!assistant || !selectable || !query.trim() || query.length > 280 || draft.chips.length || steerMode)) return;
+    if (textOnly && needsAccount) { openCodexSettings(); return; }
     if (steerMode) return sendSteer();
     if (sending || sendLock.current || pendingId || draft.chips.some(chip => chip.state !== "ready") || !boot) return;
     const id = conversation;
     // Local drafting shortcuts only open the review form. Never interpret quoted text or attachments as commands.
-    if (boot.capabilities.bots?.available && !draft.chips.length) {
+    if (!publicQuery && !textOnly && boot.capabilities.bots?.available && !draft.chips.length) {
       const text = draft.text.trim();
       const localized = t("s16.bots.createPrompt");
       const create = /^(?:create|add) (?:a |an )?(?:bot (?:named |called )?(.{1,60})|(.{1,60}) (?:bot|reviewer))$/iu.exec(text);
@@ -368,12 +428,23 @@ function App() {
         return;
       }
     }
+    // Signing in is separate from sending. Preserve the unsent draft for the owner to review.
+    if (needsAccount) { openCodexSettings(); return; }
     // One send at a time, held from the Bot binding through the message submission: a second press cannot start it twice.
     sendLock.current = true; setSending(true);
     try {
+      if (textOnly || assistant) {
+        const current = await client.codexAccount();
+        if (id !== target.current) return;
+        updateAccount(current);
+        if (current.state !== "connected") { openCodexSettings(); return; }
+        if (assistant && !current.workspace && (draft.chips.length || currentBot && !currentBot.main || snapshot?.groupName)) { reviewWorkspace(); return; }
+        if (selectable && (!picked || !current.choices?.some(m => m.model === picked.model && m.efforts.includes(picked.effort)))) return;
+      }
       await bindChosen(id);
-      const command = client.prepareMessage(id, draft.text, draft.chips.map(chip => ({ id: chip.receipt!.id, sha256: chip.receipt!.sha256 }))); change(id, draft => ({ ...draft, pending: command })); setSending(true); history.replaceState(null, "", `/s16/chat/${id}#${command.requestId}`);
-      await client.send(command); change(id, () => empty()); if (id === target.current) { history.replaceState(null, "", `/s16/chat/${id}`); await refresh(id); }
+      const command = client.prepareMessage(id, query ?? draft.text, draft.chips.map(chip => ({ id: chip.receipt!.id, sha256: chip.receipt!.sha256 })), selectable ? picked : undefined, publicQuery); change(id, draft => ({ ...draft, pending: command })); setSending(true); history.replaceState(null, "", `/s16/chat/${id}#${command.requestId}`);
+      await client.send(command); if (id === target.current) follow.current = true;
+      change(id, afterSend); if (id === target.current) { history.replaceState(null, "", `/s16/chat/${id}`); await refresh(id); }
       setVoiceSession(value => value + 1);
       await refreshMetadata();
     } catch (error) {
@@ -388,11 +459,11 @@ function App() {
   }
   async function recover(id = conversation, requestId = drafts[id]?.pending?.requestId ?? drafts[id]?.recoveryId) {
     if (!requestId) return; const epoch = privacyEpoch.current;
-    try { const found = await client.request(requestId); if (epoch !== privacyEpoch.current) return; if (found.conversationId !== id) throw new JitClientError("client_recovery_scope_mismatch", null, "response"); change(id, () => empty()); if (target.current === id) { history.replaceState(null, "", `/s16/chat/${id}`); await refresh(id); } }
+    try { const found = await client.request(requestId); if (epoch !== privacyEpoch.current) return; if (found.conversationId !== id) throw new JitClientError("client_recovery_scope_mismatch", null, "response"); change(id, afterSend); if (target.current === id) { history.replaceState(null, "", `/s16/chat/${id}`); await refresh(id); } }
     catch (error) { if (epoch !== privacyEpoch.current) return; if (error instanceof JitClientError && error.status === 404) change(id, draft => ({ ...draft, notFound: true })); else hidePrivate(error); }
   }
   function composeReplacement() { if (!draft.recoveryId || !draft.notFound) return; change(conversation, () => empty()); history.replaceState(null, "", `/s16/chat/${conversation}`); requestAnimationFrame(() => composer.current?.focus()); }
-  async function resend() { if (!draft.pending || !draft.notFound || sending) return; const id = conversation; setSending(true); try { await client.send(draft.pending); change(id, () => empty()); if (target.current === id) { history.replaceState(null, "", `/s16/chat/${id}`); await refresh(id); } } catch (error) { hidePrivate(error); } finally { setSending(false); } }
+  async function resend() { if (!draft.pending || !draft.notFound || sending) return; const id = conversation; setSending(true); try { await client.send(draft.pending); change(id, afterSend); if (target.current === id) { history.replaceState(null, "", `/s16/chat/${id}`); await refresh(id); } } catch (error) { hidePrivate(error); } finally { setSending(false); } }
   const status = (state: string) => t(state === "done" ? "s16.chat.done" : state === "working" || state === "inspecting" ? "s16.chat.working" : state === "understanding" ? "s16.chat.understanding" : state === "received" ? "s16.chat.received" : state === "stopped" ? "s16.chat.stopped" : "s16.chat.hold");
   const artifactCards = (items: FileArtifact[]) => { const epoch = privacyEpoch.current; return items.map(artifact => <ArtifactFileCard key={artifact.id} artifact={artifact} client={client} t={t} html={htmlPreview} onPreview={(file, focus) => { returnFocus.current = focus; setPreview(file); }} onFailure={error => { if (epoch === privacyEpoch.current) hidePrivate(error); }} />); };
   const fileDetails = (file: FileReceipt) => <details className="source-details"><summary>{t("s16.common.details")}</summary><p>{t("s16.files.original")} · {file.mime} · {file.bytes.toLocaleString()} bytes</p><code>{file.sha256}</code>{file.contract === "s16-file-receipt/v2" && <><p>{t("s16.files.transformed")} · {file.representation.mime} · {file.representation.bytes.toLocaleString()} bytes</p>{file.representation.pages !== null ? <p>{t("s16.files.pages", { count: file.representation.pages })}</p> : <p>{file.representation.originalWidth} × {file.representation.originalHeight} → {file.representation.width} × {file.representation.height} px</p>}<code>{file.representation.sha256}</code></>}</details>;
@@ -417,22 +488,64 @@ function App() {
   const [copied, setCopied] = useState<string | null>(null);
   function copyReply(requestId: string, text: string) { void navigator.clipboard?.writeText(text).then(() => { setCopied(requestId); setTimeout(() => setCopied(current => current === requestId ? null : current), 1600); }).catch(() => {}); }
   useEffect(() => { const field = composer.current; if (!field) return; field.style.height = "auto"; field.style.height = `${Math.min(field.scrollHeight, Math.round(innerHeight * .32))}px`; }, [draft.text, conversation, chatView, !!boot]);
-  return <div className={`s16-app ${menu ? "nav-open" : ""} ${preview ? "inspector-open" : ""} ${chatView ? "chat-view" : "page-view"}`}>
+  const inbox = useRef<HTMLDialogElement>(null);
+  const transcript = useRef<HTMLDivElement>(null);
+  const follow = useRef(true);
+  const last = rows.at(-1);
+  // Follow new replies only while the owner is near the end. A search or inbox jump owns focus.
+  useLayoutEffect(() => { follow.current = true; }, [conversation, chatView]);
+  useLayoutEffect(() => {
+    const list = transcript.current;
+    if (!assistant || !list || !last || !follow.current || historicalFocus.current || searchSource.current) return;
+    list.scrollTop = list.scrollHeight;
+  }, [assistant, conversation, last?.requestId, last?.state, last?.result?.text]);
+  const openInbox = () => { setMenu(false); inbox.current?.showModal(); };
+  function openPending(id: string, requestId: string) {
+    inbox.current?.close();
+    if (conversation === id && chatView) { void viewContinuation(requestId); return; }
+    searchSource.current = { kind: "chat", conversationId: id, requestId };
+    navigate(id);
+  }
+  const workspaceMenu = <>
+      {assistant ? !!boot?.needsYou.length && <button type="button" className="rail-item" onClick={openInbox}>
+        <Icon name="inbox" /><span className="rail-label">{t("s16.nav.needsYou")}</span><span className="count">{boot.needsYou.length}</span></button> : <>
+      <a className="rail-item" href="/needs"><Icon name="inbox" /><span className="rail-label">{t("s16.nav.needsYou")}</span> {!!boot?.needsYou.length && <span className="count">{boot.needsYou.length}</span>}</a>
+      <a className="rail-item" href="/work"><Icon name="work" /><span className="rail-label">{t("s15.nav.work")}</span></a></>}<button className="rail-item" aria-current={library && libraryAvailable ? "page" : undefined} onClick={() => { if (libraryAvailable) { openLibrary(); return; } if (memory) navigate(conversation); setComputers(false); setConnections(false); setBotsPage(null); setRoutines(false); setSearching(false); setLibrary(true); setMenu(false); }}><Icon name="file" /><span className="rail-label">{t("s16.nav.artifacts")}</span></button>
+      {boot?.capabilities.routines?.available && <button className="rail-item" aria-current={routines ? "page" : undefined} onClick={() => openRoutines()}><Icon name="repeat" /><span className="rail-label">{t("s16.nav.routines")}</span> {(routineAttention ?? boot.routines?.attention ?? 0) > 0 && <span className="count">{routineAttention ?? boot.routines?.attention}</span>}</button>}{boot?.capabilities.memory?.available ? <button className="rail-item" aria-current={memory ? "page" : undefined} onClick={() => openMemory()}><Icon name="memory" /><span className="rail-label">{t("s16.nav.memory")}</span></button> : <a className="rail-item" href="/memory"><Icon name="memory" /><span className="rail-label">{t("s16.nav.memory")}</span></a>}{boot?.capabilities.computers?.available && <button className="rail-item" aria-current={computers ? "page" : undefined} onClick={() => openComputers()}><Icon name="computer" /><span className="rail-label">{t("s16.nav.computers")}</span></button>}{(boot?.capabilities.connections?.available || boot?.capabilities.skills?.available) ? <button className="rail-item" aria-current={connections ? "page" : undefined} onClick={() => openConnections()}><Icon name="plug" /><span className="rail-label">{t("s16.nav.connections")}</span></button> : <a className="rail-item" href="/resources"><Icon name="plug" /><span className="rail-label">{t("s16.nav.connections")}</span></a>}
+      <h2>{t("s16.nav.bots")}</h2>{roster.length ? <>{roster.filter(bot => bot.state === "active").map(bot => <button key={bot.id} className={`rail-item bot ${currentBot?.id === bot.id && !botsPage ? "selected" : ""}`} onClick={() => { if (currentBot?.id === bot.id && !rows.length && !botsPage) { navigate(conversation); return; } startChat(bot.id); }}><BotAvatar picture={bot.picture} name={botName(t, bot)} main={bot.main} /><span className="rail-label">{botName(t, bot)}</span></button>)}<button className="rail-item rail-quiet" aria-current={botsPage ? "page" : undefined} onClick={() => openBots({ kind: "list" })}><Icon name="bots" /><span className="rail-label">{t("s16.nav.allBots")}</span></button></> : <button className="rail-item bot selected" onClick={() => { if (searching || memory || library || routines || computers || connections) navigate(conversation); }}><BotAvatar name={t("s16.chat.title")} main /><span className="rail-label">{t("s16.chat.title")}</span></button>}
+  </>;
+  return <div className={`s16-app ${assistant ? "personal" : ""} ${menu ? "nav-open" : ""} ${preview ? "inspector-open" : ""} ${chatView ? "chat-view" : "page-view"}`}>
+    {accountOpen && account?.available && <CodexSettings reviewWork={reviewWork} key={privacyEpoch.current} client={client} t={t} onState={updateAccount}
+      onFailure={hidePrivate} onClose={() => setAccountOpen(false)} />}
+    {assistant && boot && <dialog className="account-sheet" ref={inbox} aria-labelledby="inbox-title"
+      onClick={event => { if (event.target === event.currentTarget) inbox.current?.close(); }}>
+      <div className="account-body">
+        <div className="model-heading"><h2 id="inbox-title">{t("s16.nav.needsYou")}</h2>
+          <button className="icon-button" type="button" aria-label={t("s16.common.close")} onClick={() => inbox.current?.close()}><Icon name="close" /></button>
+        </div>
+        {boot.needsYou.map(({ conversationId, entry }) => <button className="rail-item" type="button" key={entry.id}
+          onClick={() => openPending(conversationId, entry.requestId)}><Icon name="chat" /><span className="rail-label">
+          {boot.conversations.find(item => item.conversationId === conversationId)?.firstMessage || t("s16.chat.receivedFiles")}</span><Icon name="external" /></button>)}
+      </div>
+    </dialog>}
     <a className="skip-link" href="#conversation-main">{t("s16.nav.chats")}</a>
     <div className="scrim" aria-hidden="true" onClick={() => setMenu(false)} />
     <nav className="rail" aria-label={t("s16.common.menu")}><a className="brand" href="/s16"><JitMark /><span>Jit</span></a><button className="rail-item rail-new" onClick={() => navigate(uid())}><Icon name="compose" /><span className="rail-label">{t("s16.chat.new")}</span></button><button type="button" className="rail-item search-entry" aria-keyshortcuts="Meta+K Control+K" aria-current={searching ? "page" : undefined} disabled={!boot?.capabilities.search?.available} onClick={openSearch}><Icon name="search" /><span className="rail-label">{t("s16.search.title")}</span> <kbd>⌘ K</kbd></button>
-      <a className="rail-item" href="/needs"><Icon name="inbox" /><span className="rail-label">{t("s16.nav.needsYou")}</span> <span className={`count ${boot?.needsYou.length ? "" : "count-zero"}`}>{boot?.needsYou.length ?? 0}</span></a>
-      <a className="rail-item" href="/work"><Icon name="work" /><span className="rail-label">{t("s15.nav.work")}</span></a><button className="rail-item" aria-current={library && libraryAvailable ? "page" : undefined} onClick={() => { if (libraryAvailable) { openLibrary(); return; } if (memory) navigate(conversation); setComputers(false); setConnections(false); setBotsPage(null); setRoutines(false); setSearching(false); setLibrary(true); setMenu(false); }}><Icon name="file" /><span className="rail-label">{t("s16.nav.artifacts")}</span></button>
-      {boot?.capabilities.routines?.available && <button className="rail-item" aria-current={routines ? "page" : undefined} onClick={() => openRoutines()}><Icon name="repeat" /><span className="rail-label">{t("s16.nav.routines")}</span> {(routineAttention ?? boot.routines?.attention ?? 0) > 0 && <span className="count">{routineAttention ?? boot.routines?.attention}</span>}</button>}{boot?.capabilities.memory?.available ? <button className="rail-item" aria-current={memory ? "page" : undefined} onClick={() => openMemory()}><Icon name="memory" /><span className="rail-label">{t("s16.nav.memory")}</span></button> : <a className="rail-item" href="/memory"><Icon name="memory" /><span className="rail-label">{t("s16.nav.memory")}</span></a>}{boot?.capabilities.computers?.available && <button className="rail-item" aria-current={computers ? "page" : undefined} onClick={() => openComputers()}><Icon name="computer" /><span className="rail-label">{t("s16.nav.computers")}</span></button>}{(boot?.capabilities.connections?.available || boot?.capabilities.skills?.available) ? <button className="rail-item" aria-current={connections ? "page" : undefined} onClick={() => openConnections()}><Icon name="plug" /><span className="rail-label">{t("s16.nav.connections")}</span></button> : <a className="rail-item" href="/resources"><Icon name="plug" /><span className="rail-label">{t("s16.nav.connections")}</span></a>}
-      <h2>{t("s16.nav.bots")}</h2>{roster.length ? <>{roster.filter(bot => bot.state === "active").map(bot => <button key={bot.id} className={`rail-item bot ${currentBot?.id === bot.id && !botsPage ? "selected" : ""}`} onClick={() => { if (currentBot?.id === bot.id && !rows.length && !botsPage) { navigate(conversation); return; } startChat(bot.id); }}><BotAvatar picture={bot.picture} name={botName(t, bot)} main={bot.main} /><span className="rail-label">{botName(t, bot)}</span></button>)}<button className="rail-item rail-quiet" aria-current={botsPage ? "page" : undefined} onClick={() => openBots({ kind: "list" })}><Icon name="bots" /><span className="rail-label">{t("s16.nav.allBots")}</span></button></> : <button className="rail-item bot selected" onClick={() => { if (searching || memory || library || routines || computers || connections) navigate(conversation); }}><BotAvatar name={t("s16.chat.title")} main /><span className="rail-label">{t("s16.chat.title")}</span></button>}
+      {!textOnly && <>
+      {assistant && !workspaceReady && account?.state === "connected" && <button type="button" className="rail-item" onClick={reviewWorkspace}><Icon name="spark" /><span>{t("s16.assistant.enable")}</span></button>}
+      {assistant ? <details className="tool-menu"><summary className="rail-item"><Icon name="work" /><span className="rail-label">{t("s16.assistant.tools")}</span><Icon name="chevron" /></summary>{workspaceMenu}</details> : workspaceMenu}
+      </>}
       {!!boot?.conversations.length && <h2>{t("s16.nav.recent")}</h2>}
       <div className="recent">{boot?.conversations.map(entry => <button key={entry.conversationId} aria-current={entry.conversationId === conversation && chatView ? "page" : undefined} onClick={() => navigate(entry.conversationId)}>{entry.firstMessage || t("s16.chat.receivedFiles")}</button>)}</div>
-      <div className="rail-secondary"><a className="rail-item" href="/rules"><Icon name="settings" /><span className="rail-label">{t("s16.nav.settings")}</span></a>{boot?.capabilities.dataExport?.available && <button type="button" ref={exportButton} className="rail-item export-entry" onClick={() => { setMenu(false); setExportOpen(true); }}><Icon name="download" /><span className="rail-label">{t('s16.export.title')}</span></button>}
-        {boot?.capabilities.codexAccount?.available && <CodexSettings key={privacyEpoch.current} client={client} t={t} onFailure={hidePrivate} />}
-        <details className="desktop-panel"><summary className="rail-item"><Icon name="desktop" /><span className="rail-label">{t("s16.desktop.title")}</span><Icon name="chevron" className="disclosure" /></summary><DesktopSettings t={t} locale={locale} onReconnect={() => { void bootstrap(); }} /></details>
+      <div className="rail-secondary">{!textOnly && !assistant && <a className="rail-item" href="/rules"><Icon name="settings" /><span className="rail-label">{t("s16.nav.settings")}</span></a>}{boot?.capabilities.dataExport?.available && <button type="button" ref={exportButton} className="rail-item export-entry" onClick={() => { setMenu(false); setExportOpen(true); }}><Icon name="download" /><span className="rail-label">{t('s16.export.title')}</span></button>}
+        {account?.available && <button type="button" className="rail-item account-entry" onClick={openCodexSettings} aria-haspopup="dialog">
+          <Icon name="plug" /><span className="rail-label">ChatGPT · Codex</span>{account.state === "connected" && <Icon name="check" />}
+        </button>}
+        {!textOnly && <details className="desktop-panel"><summary className="rail-item"><Icon name="desktop" /><span className="rail-label">{t("s16.desktop.title")}</span><Icon name="chevron" className="disclosure" /></summary><DesktopSettings t={t} locale={locale} onReconnect={() => { void bootstrap(); }} /></details>}
         {boot?.capabilities.notifications?.available && <div className="notify-control"><Icon name="bell" /><span>{t("s16.notify.settings")}: {t(!notifications.status ? "s16.common.loading" : notifications.status.support === "unsupported" ? "s16.notify.unsupported" : notifications.status.support === "denied" ? "s16.notify.denied" : notifications.status.code && !notifications.status.enabled ? "s16.notify.failed" : notifications.status.enabled ? "s16.notify.on" : "s16.notify.off")}</span>{notifications.status && notifications.status.support !== "unsupported" && notifications.status.support !== "denied" && <button type="button" disabled={notifications.busy} onClick={() => void (notifications.status?.enabled ? notifications.disable() : notifications.enable()).catch(() => {})}>{t(notifications.status.enabled ? "s16.notify.disable" : "s16.notify.enable")}</button>}</div>}<label className="language-control"><Icon name="globe" /><span>{t("s16.common.language")}</span> <select value={locale} onChange={event => setLocale(event.target.value === "en" ? "en" : "th")}><option value="th">ไทย</option><option value="en">English</option></select></label></div>
     </nav>
-    <main id="conversation-main" className={chatView && snapshot && !rows.length && !library ? "chat-empty" : undefined}><header className="chat-header"><button className="icon-button menu-toggle" aria-label={t("s16.common.menu")} aria-expanded={menu} onClick={() => setMenu(!menu)}><Icon name="menu" /></button><div className="chat-title"><BotAvatar picture={currentBot?.picture} name={currentBot ? botName(t, currentBot) : t("s16.chat.title")} main={!currentBot || currentBot.main} /><div><h1>{chatView && snapshot?.groupName ? <button type="button" className="memory-link" onClick={() => openBots({ kind: "list" })}>{snapshot.groupName}</button> : chatView && currentBot ? <button type="button" className="memory-link" onClick={() => openBots({ kind: "bot", id: currentBot.id })}>{botName(t, currentBot)}</button> : currentBot ? botName(t, currentBot) : t("s16.chat.title")}</h1><p>{t("s16.chat.lead")}</p></div></div>{!!boot?.needsYou.length && <a className="icon-button header-needs" href="/needs" aria-label={`${t("s16.nav.needsYou")} ${boot.needsYou.length}`}><Icon name="inbox" /><span className="count" aria-hidden="true">{boot.needsYou.length}</span></a>}{!chatView && <button type="button" className="icon-button header-chat" aria-label={t("s16.nav.chats")} title={t("s16.nav.chats")} onClick={() => navigate(conversation)}><Icon name="chat" /></button>}<button className="icon-button" aria-label={t("s16.common.refresh")} title={t("s16.common.refresh")} onClick={() => { setLibraryRefresh(value => value + 1); void bootstrap(); }}><Icon name="refresh" /></button>{boot?.capabilities.protectedBrowser?.available && <button type="button" className="header-button" onClick={() => setProtectedView(true)}><Icon name="shield" /><span>{t("s16.protected.title")}</span></button>}<button type="button" className="icon-button header-new" aria-label={t("s16.chat.new")} onClick={() => navigate(uid())}><Icon name="compose" /></button></header>
+    <main id="conversation-main" className={chatView && snapshot && !rows.length && !library ? "chat-empty" : undefined}><header className="chat-header"><button className="icon-button menu-toggle" aria-label={t("s16.common.menu")} aria-expanded={menu} onClick={() => setMenu(!menu)}><Icon name="menu" /></button><div className="chat-title"><BotAvatar picture={currentBot?.picture} name={currentBot ? botName(t, currentBot) : t("s16.chat.title")} main={!currentBot || currentBot.main} /><div><h1>{chatView && snapshot?.groupName ? <button type="button" className="memory-link" onClick={() => openBots({ kind: "list" })}>{snapshot.groupName}</button> : !textOnly && chatView && currentBot ? <button type="button" className="memory-link" onClick={() => openBots({ kind: "bot", id: currentBot.id })}>{botName(t, currentBot)}</button> : currentBot ? botName(t, currentBot) : t("s16.chat.title")}</h1><p>{t("s16.chat.lead")}</p></div></div>{!!boot?.needsYou.length && assistant && <button type="button" className="icon-button header-needs" aria-haspopup="dialog" aria-label={`${t("s16.nav.needsYou")} ${boot.needsYou.length}`} onClick={openInbox}><Icon name="inbox" /><span className="count" aria-hidden="true">{boot.needsYou.length}</span></button>}{!assistant && !!boot?.needsYou.length && <a className="icon-button header-needs" href="/needs" aria-label={`${t("s16.nav.needsYou")} ${boot.needsYou.length}`}><Icon name="inbox" /><span className="count" aria-hidden="true">{boot.needsYou.length}</span></a>}{!chatView && <button type="button" className="icon-button header-chat" aria-label={t("s16.nav.chats")} title={t("s16.nav.chats")} onClick={() => navigate(conversation)}><Icon name="chat" /></button>}{(!assistant || !chatView || !!error) && <button className="icon-button" aria-label={t("s16.common.refresh")} title={t("s16.common.refresh")} onClick={() => { setLibraryRefresh(value => value + 1); void bootstrap(); }}><Icon name="refresh" /></button>}{boot?.capabilities.protectedBrowser?.available && <button type="button" className="header-button" onClick={() => setProtectedView(true)}><Icon name="shield" /><span>{t("s16.protected.title")}</span></button>}<button type="button" className="icon-button header-new" aria-label={t("s16.chat.new")} onClick={() => navigate(uid())}><Icon name="compose" /></button></header>
+      {authHidden && <a className="button-link reauthenticate" href="/s14/login">{t("s16.assistant.signIn")}</a>}
       {protectedView && boot?.capabilities.protectedBrowser?.available && <ProtectedBrowser key={privacyEpoch.current} client={client} t={t} onClose={() => setProtectedView(false)} onFailure={hidePrivate} />}
       {searching ? <div className="memory-main">
         {error && <div ref={notice} tabIndex={-1} role="alert" className="notice"><p>{t(authHidden ? "s16.common.authenticationRequired" : "s16.common.error")}</p></div>}
@@ -456,16 +569,30 @@ function App() {
         {error && <div ref={notice} tabIndex={-1} role="alert" className="notice"><p>{t(authHidden ? "s16.common.authenticationRequired" : "s16.common.error")}</p><details><summary>{t("s16.common.details")}</summary><code>{error}</code></details></div>}
         {boot ? <ArtifactLibrary key={`${privacyEpoch.current}:${libraryArtifact ?? ""}`} refresh={libraryRefresh} client={client} t={t} locale={locale} revisions={artifactCaps?.revisions === true && !!capabilities?.available} html={htmlPreview} initialArtifact={artifactsPath()?.[1] ?? null} onFailure={hidePrivate} onOpenConversation={navigate} onRevise={reviseArtifact} onSelect={artifact => { if (artifactsPath()) history.replaceState(null, "", `/s16/artifacts${artifact ? '/' + artifact : ''}`); }} /> : !error && <p role="status">{t("s16.common.loading")}</p>}
       </div> : <>
-      <div className="transcript" aria-busy={!snapshot && !error}>
+      <div className="transcript" ref={transcript} onScroll={event => {
+        const list = event.currentTarget;
+        if (snapshot) follow.current = list.scrollHeight - list.scrollTop - list.clientHeight < 72;
+      }} aria-busy={!snapshot && !error}>
         {error && <div ref={notice} tabIndex={-1} role="alert" className="notice"><p>{t(authHidden ? "s16.common.authenticationRequired" : "s16.common.error")}</p><details><summary>{t("s16.common.details")}</summary><code>{error}</code></details></div>}
         {!snapshot && !error && <p role="status">{t("s16.common.loading")}</p>}
-        {boot?.policyUpdate && !library && <section className="notice policy-update" aria-labelledby="policy-update-title"><h2 id="policy-update-title">{t("s16.policy.updateTitle")}</h2><p>{t("s16.policy.updateBody")}</p><a className="button-link" href="/rules">{t("s16.policy.review")}</a></section>}
+        {boot?.policyUpdate && (!assistant || workspaceReady) && !library && <section className="notice policy-update" aria-labelledby="policy-update-title"><h2 id="policy-update-title">{t("s16.policy.updateTitle")}</h2><p>{t("s16.policy.updateBody")}</p><a className="button-link" href="/rules">{t("s16.policy.review")}</a></section>}
         {library ? <section><h2>{t("s16.artifact.current")}</h2>{artifactCards(rows.flatMap(row => row.files?.artifacts ?? []))}{!rows.some(row => row.files?.artifacts.length) && <p>{t("s16.artifact.empty")}</p>}</section> : <>
-          {snapshot && !rows.length && <div className="empty"><JitMark className="empty-mark" /><h2>{t("s16.chat.empty")}</h2><p className="empty-lead">{t("s16.chat.emptyLead")}</p>{!snapshot.groupName && roster.filter(bot => bot.state === "active").length > 1 && <label className="talk-to">{t("s16.bots.talkTo")} <select value={currentBot?.id ?? ""} onChange={event => { const value = event.target.value; setChosenBot(current => ({ ...current, [conversation]: value })); }}>{roster.filter(bot => bot.state === "active").map(bot => <option key={bot.id} value={bot.id}>{botName(t, bot)}</option>)}</select></label>}{!archivedBot && !draft.text && !draft.chips.length && !pendingId && <div className="starters">{starters.map(item => <button type="button" key={item.label} className="starter" onClick={() => { change(conversation, current => ({ ...current, text: t(item.text) })); requestAnimationFrame(() => { const field = composer.current; field?.focus(); field?.setSelectionRange(field.value.length, field.value.length); }); }}><Icon name={item.icon} /><span>{t(item.label)}</span></button>)}</div>}</div>}
+          {snapshot && !rows.length && <div className="empty"><JitMark className="empty-mark" /><h2>{t("s16.chat.empty")}</h2>{needsAccount && account?.state ? <div className="account-intro">
+            <p>{t(account.state === "signedOut" ? "s16.codex.welcome" : account.state === "pending" ? "s16.codex.resume" : `s16.codex.${account.state}`)}</p>
+            <button type="button" className="account-primary" aria-haspopup="dialog" onClick={openCodexSettings}>
+              {t(account.state === "signedOut" ? "s16.codex.link" : account.state === "review" ? "s16.codex.reviewButton" : "s16.codex.manage")} <Icon name="external" />
+            </button>
+          </div> : null}{!snapshot.groupName && roster.filter(bot => bot.state === "active").length > 1 && <label className="talk-to">{t("s16.bots.talkTo")} <select value={currentBot?.id ?? ""} onChange={event => { const value = event.target.value; setChosenBot(current => ({ ...current, [conversation]: value })); }}>{roster.filter(bot => bot.state === "active").map(bot => <option key={bot.id} value={bot.id}>{botName(t, bot)}</option>)}</select></label>}{!needsAccount && !archivedBot && !draft.text && !draft.chips.length && !pendingId && !textOnly && <div className="starters">{(assistant && selectable ? quickStarts : starters).map(item => <button type="button" key={item.label} className="starter" onClick={() => {
+            if (assistant && item.label === "s16.chat.starter.file") {
+              if (!workspaceReady) { reviewWorkspace(); return; }
+              picker.current?.click();
+              return;
+            }
+            change(conversation, current => ({ ...current, text: t(item.text) })); requestAnimationFrame(() => { const field = composer.current; field?.focus(); field?.setSelectionRange(field.value.length, field.value.length); }); }}><Icon name={item.icon} /><span>{t(item.label)}</span></button>)}</div>}</div>}
           {snapshot?.needsYouCards?.filter(card => !rows.some(row => row.requestId === card.requestId)).map(card => <ComputerNeedsYouCard key={card.id} card={card} botName={nameOf(currentBot?.id)} onWatch={watchNeedsYou} onViewContinuation={id => void viewContinuation(id)} client={client} t={t} refresh={() => void refresh()} onFailure={hidePrivate} />)}
           {snapshot?.browserCards?.filter(card => !rows.some(row => row.requestId === card.requestId)).map(card => <BrowserActionCard key={card.id} card={card} client={client} t={t} refresh={() => void refresh()} onFailure={hidePrivate} />)}
           {rows.map(row => <article className="exchange" id={`request-${row.requestId}`} tabIndex={-1} key={row.requestId}><div className={`${row.computerContinuation ? "continuation-message" : "owner-message"} ${row.routine ? "routine-message" : ""} ${row.delegation ? "assignment-message" : ""}`}>{row.computerContinuation && <p className="meta">{t("s16.continuation.label")}</p>}{row.delegation && <p className="meta">{t("s16.bots.assignmentFrom", { name: nameOf(row.delegation.fromBotId) })} · <button type="button" className="memory-link" onClick={() => navigate(row.delegation!.parentConversationId)}>{t("s16.bots.openChild")}</button></p>}{row.routine && <button type="button" className="memory-link routine-badge" onClick={() => openRoutines(row.routine!.routineId)}>{t("s16.chat.routineRun")}</button>}<p>{row.ownerMessage}</p>{!!row.steers?.length && <ul className="steers" aria-label={t("s16.steer.label")}>{row.steers.map(item => <li key={item.id} className={`steer steer-${item.state}`}><p>{item.text}</p><span className="steer-state">{t(`s16.steer.${item.state}`)}</span>{item.state === "unapplied" && <button type="button" className="memory-link" onClick={() => reuseSteer(item)}>{t("s16.steer.resend")}</button>}</li>)}</ul>}{row.files?.inputs.map(file => <div className="source-chip" key={file.id}><span>{file.name} · {file.bytes.toLocaleString()} bytes</span>{fileDetails(file)}<button disabled={!!pendingId || draft.chips.some(chip => chip.receipt?.id === file.id)} onClick={() => void selectReceipt(file)}>{t("s16.files.useNext")}</button><button title={t("s16.files.withdrawImpact")} onClick={() => void client.withdrawUpload(file.id).then(() => refresh()).catch(error => hidePrivate(error))}>{t("s16.files.withdraw")}</button></div>)}</div>
-            <div className="bot-message"><div className="bot-head"><BotAvatar name={row.delegation?.kind === "temporary" ? t("s16.bots.temporary") : nameOf(row.delegation?.botId ?? row.responderId ?? currentBot?.id)} main={row.responderId ? !!roster.find(bot => bot.id === row.responderId)?.main : row.delegation ? row.delegation.kind !== "temporary" && !!roster.find(bot => bot.id === row.delegation!.botId)?.main : !currentBot || currentBot.main} /><strong>{row.delegation?.kind === "temporary" ? t("s16.bots.temporary") : nameOf(row.delegation?.botId ?? row.responderId ?? currentBot?.id)}</strong><span role="status" className={`status status-${row.state}`}>{status(row.state)}</span></div>{row.result ? (row.routine && /^\s*\{\s*"outcome"\s*:\s*"no_update"\s*\}\s*$/.test(row.result.text) ? <p className="result">{t("s16.chat.nothingNew")}</p> : <Markdown className="result" text={row.result.text} />) : row.files && row.state === "received" ? <p>{t("s16.chat.receivedFiles")}</p> : row.progress.active ? <div className="thinking" aria-hidden="true"><span /><span /><span /></div> : null}
+            <div className="bot-message"><div className="bot-head"><BotAvatar name={row.delegation?.kind === "temporary" ? t("s16.bots.temporary") : nameOf(row.delegation?.botId ?? row.responderId ?? currentBot?.id)} main={row.responderId ? !!roster.find(bot => bot.id === row.responderId)?.main : row.delegation ? row.delegation.kind !== "temporary" && !!roster.find(bot => bot.id === row.delegation!.botId)?.main : !currentBot || currentBot.main} /><strong>{row.delegation?.kind === "temporary" ? t("s16.bots.temporary") : nameOf(row.delegation?.botId ?? row.responderId ?? currentBot?.id)}</strong>{(!assistant || row.state !== "done") && <span role="status" className={`status status-${row.state}`}>{status(row.state)}</span>}</div>{row.result ? (row.routine && /^\s*\{\s*"outcome"\s*:\s*"no_update"\s*\}\s*$/.test(row.result.text) ? <p className="result">{t("s16.chat.nothingNew")}</p> : <Markdown className="result" text={row.result.text} />) : row.files && row.state === "received" ? <p>{t("s16.chat.receivedFiles")}</p> : row.progress.active ? <div className="thinking" aria-hidden="true"><span /><span /><span /></div> : null}
               {row.githubReport && <p className="limits">{t(row.result?.text === "—" ? "s16.github.noneReady" : "s16.github.readyIssues")}</p>}
               {row.github && <div className="limits" role="status">
                 <p>{t("s16.github.verified", { count: row.github.tests })}</p>
@@ -487,8 +614,13 @@ function App() {
               {snapshot?.browserCards?.filter(card => card.requestId === row.requestId).map(card => <BrowserActionCard key={card.id} card={card} client={client} t={t} refresh={() => void refresh()} onFailure={hidePrivate} />)}
               {/* AUTH16-01 (S16-D08): pending exact actions are decided inline with one press; other holds keep the notice. */}
               {boot?.capabilities.exactDecisions && row.slips.some(slip => slip.state === "pending") ? row.slips.filter(slip => slip.state === "pending").map(slip => <ActionCard key={`${slip.action.id}:${slip.action.revision}`} slip={slip} conversationId={conversation} client={client} t={t} onDecided={() => void refresh()} />)
-                : harnessChat && !row.github && !row.githubReport && !row.needsYou?.slip && !row.question && (row.needsYou || row.state === "unsupported" || row.result) ?
+                : harnessChat && !row.github && !row.githubReport && !row.needsYou?.slip && !row.question && (row.needsYou || row.state === "unsupported" || !assistant && row.result) ?
                   <HarnessNotice t={t} code={row.needsYou?.code ?? (row.state === "unsupported" ? "tool_unavailable" : null)}
+                    onRestore={(assistant || textOnly && row.choice) && row.ownerMessage && !row.result && !row.progress.active && !sending && !steerMode &&
+                      !pendingId && !draft.text && !draft.chips.length && !archivedBot ? () => {
+                        change(conversation, current => current.text ? current : { ...current, text: row.ownerMessage });
+                        composer.current?.focus();
+                      } : undefined}
                     accountAvailable={!!boot?.capabilities.codexAccount} onAccount={openCodexSettings} />
                 : row.needsYou && <div className="notice">{row.needsYou.code === "skill_private_computer_required" ? <><p>{t("s16.skills.privateComputerRequired")}</p>{boot?.capabilities.computers?.available ? <button type="button" onClick={openComputers}>{t("s16.nav.computers")}</button> : <p>{t("s16.skills.privateComputerUnavailable")}</p>}</> : <p>{t("s16.chat.hold")}</p>}{row.needsYou.slip && <a href={`/actions/${row.needsYou.slip.action.id}`}>{t("s16.chat.review")}</a>}<details><summary>{t("s16.common.details")}</summary><code>{row.needsYou.code}</code></details></div>}
               {!!row.skills?.length && <details><summary>{t("s16.skills.used", { count: row.skills.length })}</summary><ul>{row.skills.map((use, index) => <li key={index}><code>{use.skillId}</code><br /><code>{use.pin}</code>{use.unitId && <p className="meta">{use.unitId}</p>}</li>)}</ul></details>}
@@ -514,16 +646,41 @@ function App() {
         </>}
         {needsYouScreen && <ComputerScreen key="needs-you-screen" client={client} t={t} vmId={needsYouScreen.vmId} title={needsYouScreen.title} onClose={() => { needsYouReturnFocus.current = needsYouScreen.cardId; setNeedsYouScreen(null); void refresh(); }} onFailure={hidePrivate} />}
       </div>
-      <form className="composer" onSubmit={event => { event.preventDefault(); void send(); }} onDragOver={event => event.preventDefault()} onDrop={event => { event.preventDefault(); choose(event.dataTransfer.files); }}>
+      {assistant && selectable && <dialog className="account-sheet" ref={webSheet} aria-labelledby="web-title" key={conversation} onClose={() => setTerms("")}
+        onClick={event => { if (event.target === event.currentTarget) webSheet.current?.close(); }}>
+        <div className="account-body"><div className="model-heading"><h2 id="web-title">{t("s16.assistant.search")}</h2>
+          <button type="button" className="icon-button" aria-label={t("s16.common.close")} onClick={() => webSheet.current?.close()}><Icon name="close" /></button></div>
+          <textarea className="web-query" aria-label={t("s16.assistant.query")} maxLength={280} rows={3} value={terms} autoComplete="off"
+            placeholder={t("s16.assistant.query")} onChange={e => setTerms(e.target.value)} />
+          <p>{t("s16.assistant.disclosure")}</p>
+          <button type="button" className="account-primary" disabled={sending || !terms.trim() || terms.length > 280}
+            onClick={() => { webSheet.current?.close(); void send(terms); }}>{t("s16.assistant.search")}</button>
+        </div>
+      </dialog>}
+      <form className="composer" onSubmit={event => { event.preventDefault(); void send(); }} onDragOver={event => event.preventDefault()} onDrop={event => { event.preventDefault(); if (!textOnly) choose(event.dataTransfer.files); }}>
         <div className="chips" aria-live="polite">{boot && draft.chips.map(chip => <div className="upload-chip" key={chip.key}><span>{chip.name} · {chip.bytes.toLocaleString()} bytes</span><small>{chip.state === "validating" ? t("s16.files.validating") : chip.state === "uploading" ? t("s16.files.uploading", { name: chip.name }) : chip.state === "ready" ? t("s16.files.ready") : chip.state === "error" ? t("s16.files.failed") : t("s16.files.selected")}</small>{(chip.state === "uploading" || chip.state === "validating") && <progress aria-label={chip.state === "validating" ? t("s16.files.validating") : t("s16.files.uploading", { name: chip.name })} />}{chip.receipt && fileDetails(chip.receipt)}{chip.state === "error" && <><code>{chip.code}</code><button type="button" onClick={() => void upload(conversation, chip)}>{t("s16.files.recover")}</button></>}<button type="button" aria-label={t("s16.files.removeFromMessage", { name: chip.name })} onClick={() => void remove(chip)}><Icon name="close" /></button></div>)}</div>
         {archivedBot && <p className="notice" role="status">{t("s16.bots.archivedChat", { name: currentBot ? botName(t, currentBot) : "" })}</p>}
-        {steerMode && <p className="steer-hint" role="status">{t(harnessChat ? "s16.harness.followUp" : "s16.steer.hint")} {!draft.pendingSteer && <button type="button" className="memory-link" onClick={separateConversation}>{t("s16.steer.newChat")}</button>}</p>}<label className="visually-hidden" htmlFor="message">{t("s16.chat.prompt")}</label><textarea ref={composer} id="message" rows={1} value={boot ? draft.text : ""} disabled={!boot || !!pendingId || !!draft.pendingSteer || archivedBot} placeholder={t("s16.chat.prompt")} onChange={event => change(conversation, draft => ({ ...draft, text: event.target.value }))} onPaste={event => { if (event.clipboardData.files.length) { event.preventDefault(); choose(event.clipboardData.files); } }} onKeyDown={event => { if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); void send(); } }} />
-        {pendingId && !sending && <div className="notice"><p>{t(draft.recoveryId && draft.notFound ? "s16.chat.originalNotFound" : "s16.chat.unknown")}</p><button type="button" onClick={() => void recover()}>{t("s16.chat.recover")}</button>{draft.notFound && (draft.pending ? <button type="button" onClick={() => void resend()}>{t("s16.chat.resend")}</button> : <button type="button" onClick={composeReplacement}>{t("s16.chat.composeReplacement")}</button>)}<code>{pendingId}</code></div>}
+        {steerMode && <p className="steer-hint" role="status">{t(harnessChat ? "s16.harness.followUp" : "s16.steer.hint")} {!draft.pendingSteer && <button type="button" className="memory-link" onClick={separateConversation}>{t("s16.steer.newChat")}</button>}</p>}<label className="visually-hidden" htmlFor="message">{t("s16.chat.prompt")}</label><textarea ref={composer} id="message" rows={1} value={boot ? draft.text : ""} disabled={!boot || !!pendingId || !!draft.pendingSteer || archivedBot} placeholder={t("s16.chat.prompt")} onChange={event => change(conversation, draft => ({ ...draft, text: event.target.value }))} onPaste={event => { if (event.clipboardData.files.length) { event.preventDefault(); if (!textOnly) choose(event.clipboardData.files); } }} onKeyDown={event => { if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing && event.keyCode !== 229) { event.preventDefault(); void send(); } }} />
+        {pendingId && !sending && <div className="notice"><p>{t(draft.recoveryId && draft.notFound ? "s16.chat.originalNotFound" : "s16.chat.unknown")}</p><button type="button" onClick={() => void recover()}>{t("s16.chat.recover")}</button>{draft.notFound && (draft.pending ? <button type="button" onClick={() => void resend()}>{"web" in draft.pending && draft.pending.web ? t("s16.assistant.search") + " · " + draft.pending.text : t("s16.chat.resend")}</button> : <button type="button" onClick={composeReplacement}>{t("s16.chat.composeReplacement")}</button>)}<code>{pendingId}</code></div>}
         {voiceEnabled && !call.active && <VoiceControls voice={voice} t={t} canCapture={canCapture} />}
         {callEnabled && <VoiceCallControls call={call} t={t} canStart={canCapture} />}
-        <div className="composer-actions"><input ref={picker} type="file" className="visually-hidden" multiple accept={capabilities?.available ? capabilities.extensions.map(ext => '.' + ext).join(',') : undefined} tabIndex={-1} onChange={event => { choose(event.target.files); event.target.value = ""; }} /><button type="button" className="icon-button" aria-label={t("s16.files.attach")} disabled={!capabilities?.available || !!pendingId || !!draft.pendingSteer} title={t(capabilities?.available ? "s16.files.attach" : "s16.files.unavailable")} onClick={() => picker.current?.click()}><Icon name="clip" /></button>{boot?.capabilities.routines?.available && <button type="button" className="composer-chip" title={t("s16.chat.scheduleHint")} disabled={!!pendingId || draft.chips.length > 0} onClick={() => { const id = conversation, seed = { conversationId: id, instruction: draft.text, nonce: Date.now() }; void bindChosen(id).then(() => openRoutines(null, seed)).catch(error => hidePrivate(error)); }}><Icon name="calendar" /><span>{t("s16.chat.schedule")}</span></button>}
-          <details className="composer-info"><summary className="icon-button" aria-label={t("s16.files.about")} title={t("s16.files.about")}><Icon name="info" /></summary><div className="composer-info-body"><p className="limits">{capabilities?.available ? t("s16.files.limits", { count: capabilities.limits.messageFiles, bytes: (capabilities.textBytes ?? capabilities.limits.fileBytes).toLocaleString() }) : t("s16.files.unavailable")}</p>{capabilities?.available && <>{capabilities.binary && <p className="limits">{t("s16.files.binaryLimits", { formats: capabilities.extensions.filter(ext => ["pdf", "png", "jpg", "jpeg"].includes(ext)).join(", "), bytes: capabilities.binary.limits.originalBytes.toLocaleString(), pages: capabilities.binary.limits.pages, pixels: capabilities.binary.limits.pixels.toLocaleString(), dimension: capabilities.binary.limits.dimension })}</p>}<p className="limits">{t(capabilities.memoryContract === "s16-file-memory/v1" ? "s16.files.memoryEnabled" : "s16.files.memory")}</p>{capabilities.unavailableBinary && <p className="limits">{t(capabilities.unavailableBinary === "sanitizer_unavailable" ? "s16.files.parserUnavailable" : "s16.files.imagesUnavailable")}</p>}</>}</div></details>
-          <button className="primary send" type="submit" aria-label={t(sending ? "s16.chat.sending" : steerMode ? "s16.steer.send" : "s16.chat.send")} title={t(sending ? "s16.chat.sending" : steerMode ? "s16.steer.send" : "s16.chat.send")} disabled={!boot || sending || archivedBot || !!pendingId || draft.chips.some(chip => chip.state !== "ready") || (!draft.text.trim() && !draft.chips.length)}><Icon name="send" /></button></div>
+        <div className="composer-actions">
+          {assistant && <>
+            <input ref={picker} type="file" className="visually-hidden" multiple accept={capabilities?.available ? capabilities.extensions.map(ext => '.' + ext).join(',') : undefined} tabIndex={-1}
+              onChange={event => { choose(event.target.files); event.target.value = ""; }} />
+            <button type="button" className="icon-button" title={t("s16.files.attach")} aria-label={t("s16.files.attach")}
+              disabled={!capabilities?.available || !!pendingId || !!draft.pendingSteer}
+              onClick={() => workspaceReady ? picker.current?.click() : reviewWorkspace()}><Icon name="clip" /></button>
+            {selectable && <button type="button" className="icon-button web-trigger" title={t("s16.assistant.search")} aria-label={t("s16.assistant.search")}
+              disabled={sending || !!pendingId || steerMode || !!draft.chips.length}
+              onClick={() => { if (needsAccount) { openCodexSettings(); return; } setTerms(""); webSheet.current?.showModal(); }}><Icon name="globe" /></button>}
+          </>}
+          {assistant && !selectable ? null : textOnly || assistant ? choices && picked ?
+          <ChatModelPicker key={conversation} t={t} models={choices} choice={picked} disabled={sending || !!pendingId || steerMode}
+            onPick={setPreferredChoice} /> :
+          <button type="button" className="trial-mode" aria-haspopup="dialog" onClick={openCodexSettings}>ChatGPT <Icon name="chevron" /></button> : <><input ref={picker} type="file" className="visually-hidden" multiple accept={capabilities?.available ? capabilities.extensions.map(ext => '.' + ext).join(',') : undefined} tabIndex={-1} onChange={event => { choose(event.target.files); event.target.value = ""; }} /><button type="button" className="icon-button" aria-label={t("s16.files.attach")} disabled={!capabilities?.available || !!pendingId || !!draft.pendingSteer} title={t(capabilities?.available ? "s16.files.attach" : "s16.files.unavailable")} onClick={() => picker.current?.click()}><Icon name="clip" /></button>{boot?.capabilities.routines?.available && <button type="button" className="composer-chip" title={t("s16.chat.scheduleHint")} disabled={!!pendingId || draft.chips.length > 0} onClick={() => { const id = conversation, seed = { conversationId: id, instruction: draft.text, nonce: Date.now() }; void bindChosen(id).then(() => openRoutines(null, seed)).catch(error => hidePrivate(error)); }}><Icon name="calendar" /><span>{t("s16.chat.schedule")}</span></button>}
+          <details className="composer-info"><summary className="icon-button" aria-label={t("s16.files.about")} title={t("s16.files.about")}><Icon name="info" /></summary><div className="composer-info-body"><p className="limits">{capabilities?.available ? t("s16.files.limits", { count: capabilities.limits.messageFiles, bytes: (capabilities.textBytes ?? capabilities.limits.fileBytes).toLocaleString() }) : t("s16.files.unavailable")}</p>{capabilities?.available && <>{capabilities.binary && <p className="limits">{t("s16.files.binaryLimits", { formats: capabilities.extensions.filter(ext => ["pdf", "png", "jpg", "jpeg"].includes(ext)).join(", "), bytes: capabilities.binary.limits.originalBytes.toLocaleString(), pages: capabilities.binary.limits.pages, pixels: capabilities.binary.limits.pixels.toLocaleString(), dimension: capabilities.binary.limits.dimension })}</p>}<p className="limits">{t(capabilities.memoryContract === "s16-file-memory/v1" ? "s16.files.memoryEnabled" : "s16.files.memory")}</p>{capabilities.unavailableBinary && <p className="limits">{t(capabilities.unavailableBinary === "sanitizer_unavailable" ? "s16.files.parserUnavailable" : "s16.files.imagesUnavailable")}</p>}</>}</div></details></>}
+          <button className="primary send" type="submit" aria-label={t(sending ? "s16.chat.sending" : steerMode ? "s16.steer.send" : "s16.chat.send")} title={t(sending ? "s16.chat.sending" : steerMode ? "s16.steer.send" : "s16.chat.send")} disabled={!boot || sending || archivedBot || !!pendingId || draft.chips.some(chip => chip.state !== "ready") || (!draft.text.trim() && !draft.chips.length) || !!(selectable && choices && picked && !choices.some(m => m.model === picked.model && m.efforts.includes(picked.effort)))}><Icon name="send" /></button></div>
       </form><p className="composer-hint">{t("s16.common.keyboard")}</p></>}
     </main>
     {exportOpen && boot?.capabilities.dataExport?.available && <OwnerExportDialog client={client} capability={boot.capabilities.dataExport} conversations={boot.conversations} t={t} onFailure={hidePrivate} onClose={() => { setExportOpen(false); requestAnimationFrame(() => { if (exportButton.current?.getClientRects().length) exportButton.current.focus(); else document.querySelector<HTMLButtonElement>('.menu-toggle')?.focus(); }); }} />}

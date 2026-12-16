@@ -73,10 +73,16 @@ export async function chatFixture(coding?: {
               return;
             }
             const reply = (result: object) => emit({ id, result });
-            if (method === "initialize") return reply({ userAgent: "jit_h16/0.177.4 (fixture)", codexHome: "/providers/test" });
+            if (method === "initialize") {
+              expect(params.capabilities.optOutNotificationMethods).toEqual(["skills/changed"]);
+              return reply({ userAgent: "jit_h16/0.177.4 (fixture)", codexHome: "/providers/test" });
+            }
             if (method === "initialized") return;
-            if (method === "account/read") return reply({ account: { type: "chatgpt", planType: "plus" }, userId: "person",
-              requiresOpenaiAuth: true, workspaceRouting: { chatgptAccountId: config.accountId, backendOrigin: "https://chatgpt.com", accountRoutingOverride: "NO_CONSTRAINT" } });
+            if (method === "account/read") {
+              emit({ method: "account/updated", params: { authMode: "chatgpt", planType: "plus", reason: "workspaceRoutingReady" } });
+              return reply({ account: { type: "chatgpt", planType: "plus" }, userId: "person",
+                requiresOpenaiAuth: true, workspaceRouting: { chatgptAccountId: config.accountId, backendOrigin: "https://chatgpt.com", accountRoutingOverride: "NO_CONSTRAINT" } });
+            }
             const threadId = "thread", turnId = "turn";
             if (method === "thread/start") {
               efforts.push(params.config.model_reasoning_effort);

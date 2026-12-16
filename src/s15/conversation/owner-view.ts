@@ -6,6 +6,7 @@ import type { ActionRef, ActionSlip, Observation } from "../policy";
 
 /** CHAT row of the Opus-authored s15.owner-view/v1 handoff; labels/layout remain the UI's responsibility. */
 export interface ConversationOwnerRow {
+  choice?: import("../../s16/client/chat-models").ChatChoice;
   responderId?: string;
   requestId: string; receipt: ConversationReceipt; ownerMessage: string;
   /** Host continuation of an earlier task, never new owner ingress. */
@@ -94,7 +95,8 @@ function ownerRow<Actor, Work>(app: ConversationApplication<Actor, Work>, actor:
     const needsYou: ConversationNeedsYou | null = pendingSlip ? { id: `action_${pendingSlip.action.id}_${pendingSlip.action.revision}`, requestId: id, code: pendingSlip.reasonCode ?? "approval_required", kind: pendingSlip.state === "unknown" ? "reconciliation" : "action", slip: pendingSlip } : request.slips.length === 0 && ["question", "needs_you", "budget_hold", "unknown"].includes(disposition) ? { id: `hold_${id}_${request.revision}`, requestId: id, code: request.code ?? "policy_match_required", kind: disposition === "question" ? "question" : disposition === "unknown" ? "reconciliation" : "action", slip: null } : null;
     const question = request.state === "held" && request.code === "material_ambiguity" && request.phase === "interpretation"
       ? { candidates: [...new Set([...request.command.text.matchAll(/(?:issue\s*|#)(\d+)/gi)].map(match => `#${match[1]}`))].slice(0, 4) } : null;
-    return { ...(request.group ? { responderId: request.group.botId } : {}), requestId: id, receipt: request.receipt, ownerMessage: request.command.text, revision: request.revision, subject: request.intent.subject, state: disposition,
+    return { ...("choice" in request.command && request.command.choice ? { choice: request.command.choice } : {}),
+      ...(request.group ? { responderId: request.group.botId } : {}), requestId: id, receipt: request.receipt, ownerMessage: request.command.text, revision: request.revision, subject: request.intent.subject, state: disposition,
       intentLine: request.phase === "decision" ? null : request.state === "accepted" ? "obligation_only" : request.phase === "interpretation" ? request.state === "held" ? "question" : null : request.intent.kind === "inspect" ? "report_only" : request.intent.kind === "execute" ? "started_work" : null,
       scopeLine: request.authority && request.intent.scope ? { ...(request.computerContinuation ? { modelStepId: conversationModelStepId(request) } : {}), authorityId: request.authority.id, purposeId: request.authority.purposeId, policyRevision: request.authority.policyRevision, resources: request.authority.resources, access: request.intent.scope.access } : null,
       ...(progress ? { github: request.code === "github_follow_unavailable" ? { ...progress, state: "stalled" as const } : progress } : {}),

@@ -2,7 +2,7 @@ import type { Database } from "bun:sqlite";
 import { createHash, randomUUID } from "node:crypto";
 import { AppError } from "../../errors";
 import { accountView, type CodexAccountCommand, type CodexAccountState, type CodexAccountView } from "../client/codex-account";
-import { openAccountChannel, type CodexLoginHost } from "./account-protocol";
+import { initialRoutingPlan, openAccountChannel, type CodexLoginHost } from "./account-protocol";
 
 /** Protected, per-installation settings. The launcher and independent billing verifier are never browser inputs. */
 export interface CodexAccountOptions {
@@ -21,7 +21,8 @@ const record = (v: unknown): v is Frame => !!v && typeof v === "object" && !Arra
 const id = (v: unknown): v is string => typeof v === "string" && /^[a-zA-Z0-9_-]{1,160}$/.test(v);
 const personal = new Set(["free", "go", "plus", "pro", "prolite", "promax"]);
 
-function identity(value: Frame) {
+/** Extract only the verified personal workspace identity for the protected host. */
+export function codexIdentity(value: Frame) {
   const { account, userId, workspaceRouting: route } = value;
   if (!record(account) || !record(route) || !id(userId) || !id(route.chatgptAccountId) || account.type !== "chatgpt" ||
       value.requiresOpenaiAuth !== true || route.backendOrigin !== "https://chatgpt.com" ||
@@ -29,7 +30,8 @@ function identity(value: Frame) {
   return { userId, accountId: route.chatgptAccountId, plan: account.planType };
 }
 
-function entitlement(result: Frame, account: NonNullable<ReturnType<typeof identity>>): CodexAccountState {
+/** Check ordinary usage. A passing snapshot still needs independent account controls. */
+export function codexEntitlement(result: Frame, account: NonNullable<ReturnType<typeof codexIdentity>>): CodexAccountState {
   if (result.accountId !== account.accountId) return "changed";
   if (result.ordinaryUsageAllowed === false) return "quota";
   const limit = result.rateLimits;
@@ -59,9 +61,10 @@ export async function openCodexAccount(options: CodexAccountOptions) {
   db.run("INSERT OR IGNORE INTO h16_accounts VALUES(?,?,NULL,0)", [instanceId, randomUUID()]);
   const read = () => db.query<Row, [string]>("SELECT revision,digest,generation FROM h16_accounts WHERE instance=?").get(instanceId)!;
   let binding = read();
-  let verified: ReturnType<typeof identity> = null;
+  let verified: ReturnType<typeof codexIdentity> = null;
   let state: CodexAccountState = binding.digest ? "expired" : "signedOut";
   let email: string | null = null, busy = false, closed = false, epoch = 0;
+  let awaitingFirstRead = true, firstReadPlan: string | null = null;
   let starting = false, earlyCompletion: Frame | undefined, foreignAuth = false;
   let login: { id: string; generation: number; result: boolean | null; cancelTimer: () => void } | null = null;
   function clearLogin() {
@@ -92,6 +95,9 @@ export async function openCodexAccount(options: CodexAccountOptions) {
       foreignAuth = true;
       clearLogin();
       invalidate("changed");
+    } else if (method === "account/updated" && awaitingFirstRead && firstReadPlan === null && initialRoutingPlan(value)) {
+      // On a cold restart Codex reports discovery just before returning the account. Check both against the saved binding.
+      firstReadPlan = initialRoutingPlan(value);
     } else if (!login && binding.digest) {
       invalidate(method === "account/updated" ? "expired" : "billing");
     }
@@ -129,17 +135,20 @@ export async function openCodexAccount(options: CodexAccountOptions) {
     if (!pending && !binding.digest) { state = "signedOut"; return; }
     const start = epoch;
     const raw = await channel.request({ method: "account/read", params: { refreshToken: true } });
+    awaitingFirstRead = false;
+    const reportedPlan = firstReadPlan;
+    firstReadPlan = null;
     guard();
     if (start !== epoch || !raw.account) return;
-    const account = identity(raw);
-    if (!account) { invalidate("changed"); return; }
+    const account = codexIdentity(raw);
+    if (!account || reportedPlan !== null && account.plan !== reportedPlan) { invalidate("changed"); return; }
     const digest = createHash("sha256").update(JSON.stringify([instanceId, host.home, generation, account])).digest("hex");
     if (binding.digest && binding.digest !== digest) { invalidate("changed"); return; }
     if (pending) save(digest, generation);
     const limits = await channel.request({ method: "account/rateLimits/read", params: {} });
     guard();
     if (epoch !== start || closed || binding.digest !== digest) return;
-    const result = entitlement(limits, account);
+    const result = codexEntitlement(limits, account);
     state = result === "connected" && options.includedOnly(account) !== true ? "billing" : result;
     if (state === "connected") verified = account;
     if (state !== "changed" && record(raw.account) && typeof raw.account.email === "string" &&
@@ -165,7 +174,8 @@ export async function openCodexAccount(options: CodexAccountOptions) {
         save(null, generation);
         const current = await channel.request({ method: "account/read", params: { refreshToken: false } });
         guard();
-        if (current.account !== null || current.requiresOpenaiAuth !== true) { invalidate("changed"); return view(); }
+        awaitingFirstRead = false;
+        if (firstReadPlan !== null || current.account !== null || current.requiresOpenaiAuth !== true) { invalidate("changed"); return view(); }
         starting = true;
         const reply = await channel.request({ method: "account/login/start", params: { type: "chatgptDeviceCode" } });
         guard();
@@ -193,7 +203,7 @@ export async function openCodexAccount(options: CodexAccountOptions) {
         } else {
           const result = await channel.request({ method: "account/logout", params: {} });
           if (Object.keys(result).length) throw new Error();
-          foreignAuth = false;
+          foreignAuth = false; firstReadPlan = null;
         }
         guard();
         state = "signedOut";
@@ -220,4 +230,7 @@ export async function openCodexAccount(options: CodexAccountOptions) {
 }
 
 /** Only the authenticated settings handler may invoke this port. */
-export type CodexAccount = Awaited<ReturnType<typeof openCodexAccount>>;
+export type CodexAccount = Awaited<ReturnType<typeof openCodexAccount>> & {
+  /** Optional isolated trial only. A session read, login or refresh never installs chat authority. */
+  approveChat?(input: unknown, actor: unknown, guard: () => void): Promise<CodexAccountView>;
+};

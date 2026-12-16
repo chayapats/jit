@@ -1,3 +1,4 @@
+import { chatModels } from "../../s16/client/chat-models";
 import { AppError } from "../../errors";
 import { containsCredential } from "../../security/credentials";
 import { canonical, digest, exact, identity, integer } from "../../s14/validation";
@@ -18,9 +19,14 @@ export function content(value: unknown, max = 16384): asserts value is string {
 export function command(value: unknown): asserts value is ConversationCommand {
   canonical(value);
   exact(value, Object.keys(value && typeof value === "object" ? value : {}));
-  const files = value.contract === "s16-conversation/v2";
-  exact(value, ["contract", "requestId", "conversationId", "text", "continuation", ...(files ? ["files"] : [])]);
-  if (!files && value.contract !== "s15-conversation/v1") throw new AppError("invalid_contract");
+  const files = value.contract === "s16-conversation/v2", selected = value.contract === "s16-selected-chat/v1";
+  exact(value, ["contract", "requestId", "conversationId", "text", "continuation", ...(files ? ["files", ...("choice" in value ? ["choice"] : [])] : selected ? ["choice", ...("web" in value ? ["web"] : [])] : [])]);
+  if (selected && "web" in value && value.web !== "public-query/v1") throw new AppError("invalid_body");
+  if (selected || files && "choice" in value) {
+    exact(value.choice, ["model", "effort"]);
+    if (value.continuation !== null || !chatModels([{ model: value.choice.model, efforts: [value.choice.effort] }])) throw new AppError("invalid_body");
+  }
+  if (!selected && !files && value.contract !== "s15-conversation/v1") throw new AppError("invalid_contract");
   identity(value.requestId); identity(value.conversationId);
   if (!files || value.text !== "") content(value.text);
   if (files) {
