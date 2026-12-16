@@ -1,7 +1,7 @@
 import { ChatModelPicker, readChatChoice } from "./ChatModelPicker";
 import { HarnessNotice } from "./HarnessNotice";
 import { CodexSettings } from "./CodexSettings";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import type { Locale } from "../../i18n";
 import { JitClient, JitClientError } from "../client";
@@ -137,7 +137,7 @@ function App() {
   const roster = boot?.bots ?? [], mainBot = roster.find(bot => bot.main);
   const currentBot = roster.find(bot => bot.id === (!rows.length && chosenBot[conversation] ? chosenBot[conversation] : snapshot?.botId)) ?? mainBot;
   const nameOf = (id: string | undefined) => { const bot = roster.find(item => item.id === id); return bot ? botName(t, bot) : id ?? t("s16.chat.title"); };
-  const selectable = textOnly || assistant && !snapshot?.groupName && !!currentBot?.main;
+  const selectable = textOnly || assistant && !snapshot?.groupName && !!currentBot?.main && !currentBot.pinned;
   const archivedBot = currentBot?.state === "archived";
   const change = (id: string, update: (draft: Draft) => Draft) => setDrafts(old => ({ ...old, [id]: update(old[id] ?? empty()) }));
   function closePreview() { const id = preview?.id; setPreview(null); if (returnFocus.current?.isConnected) returnFocus.current.focus(); else if (id) document.querySelector<HTMLElement>(`[data-preview-for="${id}"]`)?.focus(); }
@@ -431,7 +431,8 @@ function App() {
       }
       await bindChosen(id);
       const command = client.prepareMessage(id, draft.text, draft.chips.map(chip => ({ id: chip.receipt!.id, sha256: chip.receipt!.sha256 })), selectable ? picked : undefined, publicQuery); change(id, draft => ({ ...draft, pending: command })); setSending(true); history.replaceState(null, "", `/s16/chat/${id}#${command.requestId}`);
-      await client.send(command); change(id, () => empty()); if (id === target.current) { history.replaceState(null, "", `/s16/chat/${id}`); await refresh(id); }
+      await client.send(command); if (id === target.current) follow.current = true;
+      change(id, () => empty()); if (id === target.current) { history.replaceState(null, "", `/s16/chat/${id}`); await refresh(id); }
       setVoiceSession(value => value + 1);
       await refreshMetadata();
     } catch (error) {
@@ -475,15 +476,46 @@ function App() {
   const [copied, setCopied] = useState<string | null>(null);
   function copyReply(requestId: string, text: string) { void navigator.clipboard?.writeText(text).then(() => { setCopied(requestId); setTimeout(() => setCopied(current => current === requestId ? null : current), 1600); }).catch(() => {}); }
   useEffect(() => { const field = composer.current; if (!field) return; field.style.height = "auto"; field.style.height = `${Math.min(field.scrollHeight, Math.round(innerHeight * .32))}px`; }, [draft.text, conversation, chatView, !!boot]);
+  const inbox = useRef<HTMLDialogElement>(null);
+  const transcript = useRef<HTMLDivElement>(null);
+  const follow = useRef(true);
+  const last = rows.at(-1);
+  // Follow new replies only while the owner is near the end. A search or inbox jump owns focus.
+  useLayoutEffect(() => { follow.current = true; }, [conversation, chatView]);
+  useLayoutEffect(() => {
+    const list = transcript.current;
+    if (!assistant || !list || !last || !follow.current || historicalFocus.current || searchSource.current) return;
+    list.scrollTop = list.scrollHeight;
+  }, [assistant, conversation, last?.requestId, last?.state, last?.result?.text]);
+  const openInbox = () => { setMenu(false); inbox.current?.showModal(); };
+  function openPending(id: string, requestId: string) {
+    inbox.current?.close();
+    if (conversation === id && chatView) { void viewContinuation(requestId); return; }
+    searchSource.current = { kind: "chat", conversationId: id, requestId };
+    navigate(id);
+  }
   const workspaceMenu = <>
+      {assistant ? !!boot?.needsYou.length && <button type="button" className="rail-item" onClick={openInbox}>
+        <Icon name="inbox" /><span className="rail-label">{t("s16.nav.needsYou")}</span><span className="count">{boot.needsYou.length}</span></button> : <>
       <a className="rail-item" href="/needs"><Icon name="inbox" /><span className="rail-label">{t("s16.nav.needsYou")}</span> {!!boot?.needsYou.length && <span className="count">{boot.needsYou.length}</span>}</a>
-      <a className="rail-item" href="/work"><Icon name="work" /><span className="rail-label">{t("s15.nav.work")}</span></a><button className="rail-item" aria-current={library && libraryAvailable ? "page" : undefined} onClick={() => { if (libraryAvailable) { openLibrary(); return; } if (memory) navigate(conversation); setComputers(false); setConnections(false); setBotsPage(null); setRoutines(false); setSearching(false); setLibrary(true); setMenu(false); }}><Icon name="file" /><span className="rail-label">{t("s16.nav.artifacts")}</span></button>
+      <a className="rail-item" href="/work"><Icon name="work" /><span className="rail-label">{t("s15.nav.work")}</span></a></>}<button className="rail-item" aria-current={library && libraryAvailable ? "page" : undefined} onClick={() => { if (libraryAvailable) { openLibrary(); return; } if (memory) navigate(conversation); setComputers(false); setConnections(false); setBotsPage(null); setRoutines(false); setSearching(false); setLibrary(true); setMenu(false); }}><Icon name="file" /><span className="rail-label">{t("s16.nav.artifacts")}</span></button>
       {boot?.capabilities.routines?.available && <button className="rail-item" aria-current={routines ? "page" : undefined} onClick={() => openRoutines()}><Icon name="repeat" /><span className="rail-label">{t("s16.nav.routines")}</span> {(routineAttention ?? boot.routines?.attention ?? 0) > 0 && <span className="count">{routineAttention ?? boot.routines?.attention}</span>}</button>}{boot?.capabilities.memory?.available ? <button className="rail-item" aria-current={memory ? "page" : undefined} onClick={() => openMemory()}><Icon name="memory" /><span className="rail-label">{t("s16.nav.memory")}</span></button> : <a className="rail-item" href="/memory"><Icon name="memory" /><span className="rail-label">{t("s16.nav.memory")}</span></a>}{boot?.capabilities.computers?.available && <button className="rail-item" aria-current={computers ? "page" : undefined} onClick={() => openComputers()}><Icon name="computer" /><span className="rail-label">{t("s16.nav.computers")}</span></button>}{(boot?.capabilities.connections?.available || boot?.capabilities.skills?.available) ? <button className="rail-item" aria-current={connections ? "page" : undefined} onClick={() => openConnections()}><Icon name="plug" /><span className="rail-label">{t("s16.nav.connections")}</span></button> : <a className="rail-item" href="/resources"><Icon name="plug" /><span className="rail-label">{t("s16.nav.connections")}</span></a>}
       <h2>{t("s16.nav.bots")}</h2>{roster.length ? <>{roster.filter(bot => bot.state === "active").map(bot => <button key={bot.id} className={`rail-item bot ${currentBot?.id === bot.id && !botsPage ? "selected" : ""}`} onClick={() => { if (currentBot?.id === bot.id && !rows.length && !botsPage) { navigate(conversation); return; } startChat(bot.id); }}><BotAvatar picture={bot.picture} name={botName(t, bot)} main={bot.main} /><span className="rail-label">{botName(t, bot)}</span></button>)}<button className="rail-item rail-quiet" aria-current={botsPage ? "page" : undefined} onClick={() => openBots({ kind: "list" })}><Icon name="bots" /><span className="rail-label">{t("s16.nav.allBots")}</span></button></> : <button className="rail-item bot selected" onClick={() => { if (searching || memory || library || routines || computers || connections) navigate(conversation); }}><BotAvatar name={t("s16.chat.title")} main /><span className="rail-label">{t("s16.chat.title")}</span></button>}
   </>;
   return <div className={`s16-app ${assistant ? "personal" : ""} ${menu ? "nav-open" : ""} ${preview ? "inspector-open" : ""} ${chatView ? "chat-view" : "page-view"}`}>
     {accountOpen && account?.available && <CodexSettings reviewWork={reviewWork} key={privacyEpoch.current} client={client} t={t} onState={updateAccount}
       onFailure={hidePrivate} onClose={() => setAccountOpen(false)} />}
+    {assistant && boot && <dialog className="account-sheet" ref={inbox} aria-labelledby="inbox-title"
+      onClick={event => { if (event.target === event.currentTarget) inbox.current?.close(); }}>
+      <div className="account-body">
+        <div className="model-heading"><h2 id="inbox-title">{t("s16.nav.needsYou")}</h2>
+          <button className="icon-button" type="button" aria-label={t("s16.common.close")} onClick={() => inbox.current?.close()}><Icon name="close" /></button>
+        </div>
+        {boot.needsYou.map(({ conversationId, entry }) => <button className="rail-item" type="button" key={entry.id}
+          onClick={() => openPending(conversationId, entry.requestId)}><Icon name="chat" /><span className="rail-label">
+          {boot.conversations.find(item => item.conversationId === conversationId)?.firstMessage || t("s16.chat.receivedFiles")}</span><Icon name="external" /></button>)}
+      </div>
+    </dialog>}
     <a className="skip-link" href="#conversation-main">{t("s16.nav.chats")}</a>
     <div className="scrim" aria-hidden="true" onClick={() => setMenu(false)} />
     <nav className="rail" aria-label={t("s16.common.menu")}><a className="brand" href="/s16"><JitMark /><span>Jit</span></a><button className="rail-item rail-new" onClick={() => navigate(uid())}><Icon name="compose" /><span className="rail-label">{t("s16.chat.new")}</span></button><button type="button" className="rail-item search-entry" aria-keyshortcuts="Meta+K Control+K" aria-current={searching ? "page" : undefined} disabled={!boot?.capabilities.search?.available} onClick={openSearch}><Icon name="search" /><span className="rail-label">{t("s16.search.title")}</span> <kbd>⌘ K</kbd></button>
@@ -493,14 +525,14 @@ function App() {
       </>}
       {!!boot?.conversations.length && <h2>{t("s16.nav.recent")}</h2>}
       <div className="recent">{boot?.conversations.map(entry => <button key={entry.conversationId} aria-current={entry.conversationId === conversation && chatView ? "page" : undefined} onClick={() => navigate(entry.conversationId)}>{entry.firstMessage || t("s16.chat.receivedFiles")}</button>)}</div>
-      <div className="rail-secondary">{!textOnly && <a className="rail-item" href="/rules"><Icon name="settings" /><span className="rail-label">{t("s16.nav.settings")}</span></a>}{boot?.capabilities.dataExport?.available && <button type="button" ref={exportButton} className="rail-item export-entry" onClick={() => { setMenu(false); setExportOpen(true); }}><Icon name="download" /><span className="rail-label">{t('s16.export.title')}</span></button>}
+      <div className="rail-secondary">{!textOnly && !assistant && <a className="rail-item" href="/rules"><Icon name="settings" /><span className="rail-label">{t("s16.nav.settings")}</span></a>}{boot?.capabilities.dataExport?.available && <button type="button" ref={exportButton} className="rail-item export-entry" onClick={() => { setMenu(false); setExportOpen(true); }}><Icon name="download" /><span className="rail-label">{t('s16.export.title')}</span></button>}
         {account?.available && <button type="button" className="rail-item account-entry" onClick={openCodexSettings} aria-haspopup="dialog">
           <Icon name="plug" /><span className="rail-label">ChatGPT · Codex</span>{account.state === "connected" && <Icon name="check" />}
         </button>}
         {!textOnly && <details className="desktop-panel"><summary className="rail-item"><Icon name="desktop" /><span className="rail-label">{t("s16.desktop.title")}</span><Icon name="chevron" className="disclosure" /></summary><DesktopSettings t={t} locale={locale} onReconnect={() => { void bootstrap(); }} /></details>}
         {boot?.capabilities.notifications?.available && <div className="notify-control"><Icon name="bell" /><span>{t("s16.notify.settings")}: {t(!notifications.status ? "s16.common.loading" : notifications.status.support === "unsupported" ? "s16.notify.unsupported" : notifications.status.support === "denied" ? "s16.notify.denied" : notifications.status.code && !notifications.status.enabled ? "s16.notify.failed" : notifications.status.enabled ? "s16.notify.on" : "s16.notify.off")}</span>{notifications.status && notifications.status.support !== "unsupported" && notifications.status.support !== "denied" && <button type="button" disabled={notifications.busy} onClick={() => void (notifications.status?.enabled ? notifications.disable() : notifications.enable()).catch(() => {})}>{t(notifications.status.enabled ? "s16.notify.disable" : "s16.notify.enable")}</button>}</div>}<label className="language-control"><Icon name="globe" /><span>{t("s16.common.language")}</span> <select value={locale} onChange={event => setLocale(event.target.value === "en" ? "en" : "th")}><option value="th">ไทย</option><option value="en">English</option></select></label></div>
     </nav>
-    <main id="conversation-main" className={chatView && snapshot && !rows.length && !library ? "chat-empty" : undefined}><header className="chat-header"><button className="icon-button menu-toggle" aria-label={t("s16.common.menu")} aria-expanded={menu} onClick={() => setMenu(!menu)}><Icon name="menu" /></button><div className="chat-title"><BotAvatar picture={currentBot?.picture} name={currentBot ? botName(t, currentBot) : t("s16.chat.title")} main={!currentBot || currentBot.main} /><div><h1>{chatView && snapshot?.groupName ? <button type="button" className="memory-link" onClick={() => openBots({ kind: "list" })}>{snapshot.groupName}</button> : !textOnly && chatView && currentBot ? <button type="button" className="memory-link" onClick={() => openBots({ kind: "bot", id: currentBot.id })}>{botName(t, currentBot)}</button> : currentBot ? botName(t, currentBot) : t("s16.chat.title")}</h1><p>{t("s16.chat.lead")}</p></div></div>{!!boot?.needsYou.length && <a className="icon-button header-needs" href="/needs" aria-label={`${t("s16.nav.needsYou")} ${boot.needsYou.length}`}><Icon name="inbox" /><span className="count" aria-hidden="true">{boot.needsYou.length}</span></a>}{!chatView && <button type="button" className="icon-button header-chat" aria-label={t("s16.nav.chats")} title={t("s16.nav.chats")} onClick={() => navigate(conversation)}><Icon name="chat" /></button>}{(!assistant || !chatView || !!error) && <button className="icon-button" aria-label={t("s16.common.refresh")} title={t("s16.common.refresh")} onClick={() => { setLibraryRefresh(value => value + 1); void bootstrap(); }}><Icon name="refresh" /></button>}{boot?.capabilities.protectedBrowser?.available && <button type="button" className="header-button" onClick={() => setProtectedView(true)}><Icon name="shield" /><span>{t("s16.protected.title")}</span></button>}<button type="button" className="icon-button header-new" aria-label={t("s16.chat.new")} onClick={() => navigate(uid())}><Icon name="compose" /></button></header>
+    <main id="conversation-main" className={chatView && snapshot && !rows.length && !library ? "chat-empty" : undefined}><header className="chat-header"><button className="icon-button menu-toggle" aria-label={t("s16.common.menu")} aria-expanded={menu} onClick={() => setMenu(!menu)}><Icon name="menu" /></button><div className="chat-title"><BotAvatar picture={currentBot?.picture} name={currentBot ? botName(t, currentBot) : t("s16.chat.title")} main={!currentBot || currentBot.main} /><div><h1>{chatView && snapshot?.groupName ? <button type="button" className="memory-link" onClick={() => openBots({ kind: "list" })}>{snapshot.groupName}</button> : !textOnly && chatView && currentBot ? <button type="button" className="memory-link" onClick={() => openBots({ kind: "bot", id: currentBot.id })}>{botName(t, currentBot)}</button> : currentBot ? botName(t, currentBot) : t("s16.chat.title")}</h1><p>{t("s16.chat.lead")}</p></div></div>{!!boot?.needsYou.length && assistant && <button type="button" className="icon-button header-needs" aria-haspopup="dialog" aria-label={`${t("s16.nav.needsYou")} ${boot.needsYou.length}`} onClick={openInbox}><Icon name="inbox" /><span className="count" aria-hidden="true">{boot.needsYou.length}</span></button>}{!assistant && !!boot?.needsYou.length && <a className="icon-button header-needs" href="/needs" aria-label={`${t("s16.nav.needsYou")} ${boot.needsYou.length}`}><Icon name="inbox" /><span className="count" aria-hidden="true">{boot.needsYou.length}</span></a>}{!chatView && <button type="button" className="icon-button header-chat" aria-label={t("s16.nav.chats")} title={t("s16.nav.chats")} onClick={() => navigate(conversation)}><Icon name="chat" /></button>}{(!assistant || !chatView || !!error) && <button className="icon-button" aria-label={t("s16.common.refresh")} title={t("s16.common.refresh")} onClick={() => { setLibraryRefresh(value => value + 1); void bootstrap(); }}><Icon name="refresh" /></button>}{boot?.capabilities.protectedBrowser?.available && <button type="button" className="header-button" onClick={() => setProtectedView(true)}><Icon name="shield" /><span>{t("s16.protected.title")}</span></button>}<button type="button" className="icon-button header-new" aria-label={t("s16.chat.new")} onClick={() => navigate(uid())}><Icon name="compose" /></button></header>
       {authHidden && <a className="button-link reauthenticate" href="/s14/login">{t("s16.assistant.signIn")}</a>}
       {protectedView && boot?.capabilities.protectedBrowser?.available && <ProtectedBrowser key={privacyEpoch.current} client={client} t={t} onClose={() => setProtectedView(false)} onFailure={hidePrivate} />}
       {searching ? <div className="memory-main">
@@ -525,7 +557,10 @@ function App() {
         {error && <div ref={notice} tabIndex={-1} role="alert" className="notice"><p>{t(authHidden ? "s16.common.authenticationRequired" : "s16.common.error")}</p><details><summary>{t("s16.common.details")}</summary><code>{error}</code></details></div>}
         {boot ? <ArtifactLibrary key={`${privacyEpoch.current}:${libraryArtifact ?? ""}`} refresh={libraryRefresh} client={client} t={t} locale={locale} revisions={artifactCaps?.revisions === true && !!capabilities?.available} html={htmlPreview} initialArtifact={artifactsPath()?.[1] ?? null} onFailure={hidePrivate} onOpenConversation={navigate} onRevise={reviseArtifact} onSelect={artifact => { if (artifactsPath()) history.replaceState(null, "", `/s16/artifacts${artifact ? '/' + artifact : ''}`); }} /> : !error && <p role="status">{t("s16.common.loading")}</p>}
       </div> : <>
-      <div className="transcript" aria-busy={!snapshot && !error}>
+      <div className="transcript" ref={transcript} onScroll={event => {
+        const list = event.currentTarget;
+        if (snapshot) follow.current = list.scrollHeight - list.scrollTop - list.clientHeight < 72;
+      }} aria-busy={!snapshot && !error}>
         {error && <div ref={notice} tabIndex={-1} role="alert" className="notice"><p>{t(authHidden ? "s16.common.authenticationRequired" : "s16.common.error")}</p><details><summary>{t("s16.common.details")}</summary><code>{error}</code></details></div>}
         {!snapshot && !error && <p role="status">{t("s16.common.loading")}</p>}
         {boot?.policyUpdate && (!assistant || workspaceReady) && !library && <section className="notice policy-update" aria-labelledby="policy-update-title"><h2 id="policy-update-title">{t("s16.policy.updateTitle")}</h2><p>{t("s16.policy.updateBody")}</p><a className="button-link" href="/rules">{t("s16.policy.review")}</a></section>}

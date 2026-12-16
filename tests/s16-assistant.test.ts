@@ -51,6 +51,8 @@ test("one workspace review enables direct help, cited live context and follow-up
     await f.restart();
     expect((await f.message("Explain it in plain English", "followup", choice)).state).toBe("done");
     expect(f.state.turns).toBe(2);
+    expect((await f.message("Select issue #42", "selected", choice)).state).toBe("received");
+    expect(f.state.turns).toBe(2);
     f.state.rollingCredits = true;
     expect((await f.message("Another question", "blocked", choice)).result).toBeNull();
   } finally { await f.close(); }
@@ -109,6 +111,15 @@ test("workspace delivers original private files and selected-file reports with t
     expect(f.state.successes).toEqual([true,true,true]);
     expect(row.result.text).toContain(note);
     expect(f.state.choices).toEqual(["gpt-6.2-sol/medium", "gpt-6.2-sol/medium"]);
+    const correction = { contract: "s16-conversation-steer/v1", conversationId: "conversation", requestId: "correction",
+      target: "notes", text: "Keep the summary short" };
+    f.state.calls = [];
+    const steer = await (await f.request("conversations/conversation/steers", correction)).json();
+    expect(steer.state).toBe("resubmitted");
+    await f.service.conversation.drain();
+    const followUp = (await (await f.request("conversations/conversation")).json()).conversation.rows.at(-1);
+    expect(followUp).toMatchObject({ requestId: steer.followUp, state: "done", choice });
+    expect(f.state.choices.at(-1)).toBe("gpt-6.2-sol/medium");
     const path = "requests/notes/artifacts/" + row.files.artifacts[0].id;
     await f.restart();
     expect(await (await f.request(path)).text()).toContain(note);

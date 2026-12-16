@@ -61,7 +61,58 @@ for (const [name, engine, executablePath] of [
       await page.reload();
       await page.locator(".result").nth(1).waitFor();
       expect(f.state.turns).toBe(2);
+      const { bots, selections } = await (await f.request("bots")).json();
+      const main = bots.find((bot: { main: boolean }) => bot.main);
+      const pin = selections.find((item: { selection: { effort: string } }) => item.selection.effort === "low").selection;
+      const update = await f.request("bots/commands", { contract:"s16-bot-command/v1", requestId:"pin",
+        kind:"bot.update", botId:main.id, expectedRevision:main.revision, name:"Jit", responsibility:main.responsibility,
+        selection:pin, assignments:main.assignments });
+      expect(update.ok).toBe(true);
+      await page.reload();
+      await draft.waitFor();
+      expect(await model.count()).toBe(0);
+      await draft.fill("Continue with the saved Bot");
+      await page.locator("button.send").click();
+      await page.locator(".result").nth(2).waitFor();
+      expect(f.state.choices.at(-1)).toEndWith("/low");
       expect(errors).toEqual([]);
     } finally { server.stop(true); await browser.close(); await f.close(); }
   },45000);
+
+  run(`existing chat in ${name} opens the exact action in place and upgrades without losing the draft`, async () => {
+    const browser = await engine.launch({ executablePath: executablePath!, headless: true });
+    const server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: req => f.service.fetch(req) });
+    const origin = server.url.origin;
+    const f = await trialFixture(origin, publicReader(async () => new Response("", {status:503})));
+    try {
+      f.state.assistant = false;
+      await f.restart();
+      const current = await (await f.request("codex-account")).json();
+      expect((await f.request("codex-account", {action:"confirmReloadOff", revision: current.revision})).status).toBe(200);
+      f.state.assistant = true;
+      await f.restart();
+      const choice = {model:"gpt-6.2-sol",effort:"medium"};
+      expect((await f.message("Technology news today", "lookup", choice)).needsYou.code).toBe("public_search_unavailable");
+      for(let i = 0; i < 4; i++) await f.message("Write a paragraph on planning " + i, "test" + i, choice);
+      const page = await browser.newPage({ viewport: {width:375, height:520}, isMobile:true, hasTouch:true, locale:"th-TH", serviceWorkers:"block" });
+      page.setDefaultTimeout(8500);
+      await page.context().addCookies([{name:"jit_s14", value:f.cookie, url:origin, httpOnly:true, sameSite:"Strict"}]);
+      await page.goto(origin + "/s16/chat/conversation");
+      await page.locator("#request-test3").waitFor();
+      expect(await page.locator(".transcript").evaluate(el => el.scrollTop > 0)).toBe(true);
+      await page.locator("button.header-needs").click();
+      await page.locator("dialog[open] .rail-item").first().click();
+      await page.waitForFunction(() => document.activeElement?.id === "request-lookup");
+      expect(new URL(page.url()).pathname).toBe("/s16/chat/conversation");
+      const draft = page.locator("#message");
+      await draft.fill("Keep these notes");
+      await page.getByRole("button", {name:th["s16.files.attach"], exact:true}).click();
+      await page.locator(".account-confirm input").check();
+      await page.locator("dialog[open] .account-primary").first().click();
+      await page.locator(".account-confirm").waitFor({state:"detached"});
+      expect(await draft.inputValue()).toBe("Keep these notes");
+      expect(f.state.turns).toBe(4);
+      expect((await (await f.request("codex-account")).json()).workspace).toBe(true);
+    } finally { server.stop(true); await browser.close(); await f.close(); }
+  }, 60000);
 }

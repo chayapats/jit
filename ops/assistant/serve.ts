@@ -15,6 +15,7 @@ import { s15DefaultCatalog, s15SubscriptionModels } from "../../src/s15/policy/d
 import { s15InstallerConfig } from "../package/installer/s15";
 import { openAssistant, assistantDisclosure, assistantRoutes } from "../../src/s16/assistant/account";
 import { publicReader } from "../../src/s16/assistant/web";
+import { binaryFileRuntime, validateBinaryFileConfig } from "../../src/s16/files/runtime";
 import { validateVmm } from "../../src/s15/vm/vmm";
 import { githubConnectionRuntime } from "../../src/s15/github/runtime";
 import { s15GithubRecipient } from "../../src/s15/github/connection";
@@ -102,6 +103,18 @@ const catalogs: S15CompositionOptions["catalogs"] = {
         ),
     ),
 };
+const fileProfile = join(base, "files.json");
+function binaryFiles() {
+  if (!existsSync(fileProfile)) return {};
+  const stat = lstatSync(fileProfile);
+  if (!stat.isFile() || stat.mode & 0o077 || stat.size > 65536) throw Error("assistant_files_invalid");
+  const settings: unknown = JSON.parse(readFileSync(fileProfile, "utf8"));
+  validateBinaryFileConfig(settings);
+  return {
+    parserRuntime: binaryFileRuntime(settings, installationId, process.env),
+    imageProbes: settings.imageProbes,
+  };
+}
 const provider = await openProvider(join(base, "bin", "codex"), generation, join(root, "owner"), resolve(profiles));
 const pins = () => ({ route: null, model: null, effort: null });
 let ports: import("../../src/s15/policy").OwnerPort;
@@ -149,13 +162,14 @@ const options: S15CompositionOptions = {
   subscriptionModels: s15SubscriptionModels(assistant.chat.registry.list, 2),
   team: { maxConcurrentOperations: 2, retention: work => assistant.chat.assistant?.workspaceReady()
     ? { kind: "bot", botId: work.request.bot.id, origin: "s15" } : null },
-  files: { memory: true },
+  files: { memory: true, ...binaryFiles() },
   skills: {},
   bots: {},
   connections: { vault },
   routines: {},
   notifications: {},
   computers: { idleStopMs: 1800000 },
+  ...(vmm ? { screen: {} } : {}),
   vm: {
     id: config.vm.id,
     resource: config.vm.resource,
@@ -199,10 +213,12 @@ const server = Bun.serve({
         p = url.pathname;
       if (url.origin !== origin || request.headers.get("host") !== url.host) return new Response(null, { status: 403 });
       if (p === "/s14/login" || p === "/owner/setup" || p === "/s14/logout" || lookupS14Asset(p)) return auth(request);
-      if (p === "/" && request.method === "GET") {
+      const oldChat = /^\/chats\/([A-Za-z0-9_-]{1,128})$/.exec(p);
+      if (request.method === "GET" && (oldChat || ["/", "/setup", "/work", "/needs"].includes(p))) {
         const s = await service.fetch(new Request(origin + "/api/s16/client/session", { headers: request.headers }));
         await s.body?.cancel();
-        return redirect(s.ok ? "/s16" : "/s14/login");
+        if (!s.ok) return redirect("/s14/login");
+        return redirect(oldChat ? "/s16/chat/" + oldChat[1] : "/s16");
       }
       if (
         p === "/s16" ||
@@ -211,7 +227,7 @@ const server = Bun.serve({
         p === "/s15/forms/rules/review" ||
         p === "/s15/forms/rules/install" ||
         p.startsWith("/api/s16/client/") ||
-        (request.method === "GET" && ["/rules", "/setup", "/needs", "/work"].includes(p))
+        (request.method === "GET" && p === "/rules")
       ) {
         const response = await service.fetch(request);
         if (

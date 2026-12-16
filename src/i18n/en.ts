@@ -5831,7 +5831,7 @@ export const en: Record<MessageKey, string> = {
   "s16.codex.trialStart": "Confirm and enable chat",
   "s16.codex.trialBusy": "Checking account…",
   "s16.codex.trialStale": "The account or review changed. Check again before enabling chat.",
-  "s16.assistant.tools": "Tools & Bots",
+  "s16.assistant.tools": "Tools and Bots",
   "s16.assistant.news": "Latest news",
   "s16.assistant.newsText": "What are today’s top news stories? Summarize them with sources.",
   "s16.assistant.write": "Help me write",

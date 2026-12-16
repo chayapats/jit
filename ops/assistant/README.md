@@ -22,6 +22,10 @@ after starting a new installation. A configured installation returns its public 
   KVM and an installation-private `vmm.json` matching `QemuVmmOptions`. Use an independent
   image/overlay directory. Verified base images may be preloaded. The working desktop
   is prepared following workspace enrollment. Never share a guest disk or proxy socket.
+- An optional private `files.json` uses the validated S16 binary-file config. Pin the
+  sanitizer container by digest and provide rootless Podman with cgroups v2. An empty
+  image-probe list enables PDF extraction only. Image inputs require independent passing
+  probes for the actual model and route. A parser must remain installed after first use.
 - Only verified included use is offered. No API-key path, external credential import,
   automatic login, automatic renewal or paid fallback is installed. Optional accounts,
   reviewed tools and their exact permissions still belong to the owner.

@@ -320,6 +320,13 @@ export class ConversationApplication<OwnerActor, WorkContext> {
         if (this.options.harness) this.store.requireHarnessContract();
         this.store.db.query("INSERT INTO requests VALUES (?,?,?,?)").run(input.requestId, input.conversationId, request.state, canonical(request));
       }
+      // "Keep it short" and "choose a title" are ordinary requests for an answer.
+      // Never convert a task selection, file receipt or a proposed action into a grant.
+      if (this.options.harness?.assistant && intent.kind === "accept" && !intent.subject &&
+          !request.githubTarget && !request.routine && !decision && !request.fileInputs &&
+          !this.options.research?.connected?.(input.text) && !this.options.research?.report(input.text) &&
+          !/(?:\b(?:issue|task|accept)\b|#\d|ยอมรับ|งานที่)/iu.test(input.text))
+        intent = { kind: "answer", subject: null, instruction: input.text };
       request.intent = intent; request.interpretationRequest = input; request.revision++;
       // S16-D08 (ADR 0084): typed text never decides a held action, not even "approve" or "อนุมัติ" from the owner;
       // only the one-press exact decision command does. Any other text is an ordinary message.
@@ -333,8 +340,8 @@ export class ConversationApplication<OwnerActor, WorkContext> {
       else {
         // Inference-only authority exists before interpretation; no tool/retrieval path is open yet.
         // A clarification inherits the original choice. The reply cannot reset the model before interpretation.
-        const selectionInput = input.continuation && request.command.contract === "s16-selected-chat/v1" ?
-          { ...request.command, requestId: input.requestId, text: input.text } : input;
+        const selectionInput = input.continuation && "choice" in request.command && request.command.choice ?
+          { ...input, contract: "s16-selected-chat/v1" as const, choice: request.command.choice, continuation: null } : input;
         const decision = this.options.policy.prepareInterpretation(actor, selectionInput);
         this.owner(actor, request);
         if (decision.state === "admitted") {
@@ -438,8 +445,10 @@ export class ConversationApplication<OwnerActor, WorkContext> {
     try {
       this.store.transaction(() => {
         const steer = this.store.steers(row.request_id).find(item => item.id === steerId)!, target = this.store.request(row.request_id);
-        this.#submit(actor, { ...(target.command.contract === "s16-selected-chat/v1" ?
-          { contract: target.command.contract, choice: target.command.choice } : { contract: "s15-conversation/v1" }), requestId: followUp, conversationId: target.receipt.conversationId, text: steer.text, continuation: null }, null);
+        // Keep the owner's model preference, but never repeat a file grant or a public search.
+        const choice = "choice" in target.command ? target.command.choice : undefined;
+        this.#submit(actor, { ...(choice ? { contract: "s16-selected-chat/v1", choice } : { contract: "s15-conversation/v1" }),
+          requestId: followUp, conversationId: target.receipt.conversationId, text: steer.text, continuation: null }, null);
         this.store.setSteer(steerId, "resubmitted", followUp);
         this.store.event(target, "steer", this.clock.now(), "steer_resubmitted");
       });
