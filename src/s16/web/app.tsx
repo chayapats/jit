@@ -42,6 +42,11 @@ type Draft = { text: string; chips: Chip[]; pending?: ClientMessage; recoveryId?
 const refreshInterval = 4000, pollLead = 2000;
 const uid = () => crypto.randomUUID().replaceAll("-", "");
 const empty = (): Draft => ({ text: "", chips: [] });
+// A public lookup never consumes an unsent private message, even on lost-reply recovery.
+function afterSend(draft: Draft): Draft {
+  return draft.pending && "web" in draft.pending && draft.pending.web === "public-query/v1"
+    ? { text: draft.text, chips: draft.chips } : empty();
+}
 const searchPath = () => location.pathname === "/s16/search";
 const memoryPath = () => location.pathname === "/s16/memory";
 const artifactsPath = () => /^\/s16\/artifacts(?:\/([A-Za-z0-9_-]{1,128}))?$/.exec(location.pathname);
@@ -112,6 +117,7 @@ function App() {
   const workspaceReady = boot?.capabilities.harnessChat?.workspace === true;
   const [reviewWork, setReviewWork] = useState(false);
   const webSheet = useRef<HTMLDialogElement>(null);
+  const [terms, setTerms] = useState("");
   const choices = textOnly || assistant ? boot?.capabilities.harnessChat?.choices : undefined;
   const [preferredChoice, setPreferredChoice] = useState(readChatChoice);
   const picked = (draft.pending?.contract === "s16-selected-chat/v1" ? draft.pending.choice : undefined) ??
@@ -146,6 +152,7 @@ function App() {
     // A lost mutation reply alone does not revoke the established session needed to recover its exact identity.
     // Retain only capabilities in that case; private bootstrap metadata and every view still have to be read again.
     setBoot(current => retainMutationSession && current ? { contract: current.contract, capabilities: current.capabilities, conversations: [], needsYou: [] } : null);
+    setTerms(""); webSheet.current?.close();
     setAccountOpen(false); setExportOpen(false); setSnapshot(null); setBotsData(null); setConnectionsData(null); setRoutineAttention(null); setConnectionSeed(null); setRoutineSeed(null); setBotsPage(current => current?.kind === "new" ? { kind: "new" } : current?.kind === "bot" ? { kind: "bot", id: current.id } : current);
     searchSource.current = null; historicalTarget.current = null; historicalFocus.current = null; setHistoricalRow(null); needsYouReturnFocus.current = null; setNeedsYouScreen(null); setPreview(null);
   }
@@ -351,10 +358,13 @@ function App() {
   }
   function choose(files: FileList | null) {
     // A retained steer resends text only; no file may join the draft until it resolves.
-    if (!files || !capabilities?.available || pendingId || draft.pendingSteer) return;
+    if (!files?.length || !capabilities?.available || pendingId || draft.pendingSteer) return;
+    if (assistant && !workspaceReady) { reviewWorkspace(); return; }
     const id = conversation, selected = [...files];
     if (draft.chips.length + selected.length > capabilities.limits.messageFiles || draft.chips.reduce((sum, chip) => sum + chip.bytes, 0) + selected.reduce((sum, file) => sum + file.size, 0) > capabilities.limits.messageBytes) { setError("file_message_limit"); return; }
-    const chips = selected.map(file => ({ key: uid(), file, name: file.name, bytes: file.size, state: "selected" as const })); change(id, draft => ({ ...draft, chips: [...draft.chips, ...chips] }));
+    const chips = selected.map(file => ({ key: uid(), file, name: file.name, bytes: file.size, state: "selected" as const }));
+    change(id, draft => ({ ...draft, chips: [...draft.chips, ...chips],
+      text: assistant && !draft.text && !draft.chips.length ? t("s16.chat.starter.fileText") : draft.text }));
     for (const chip of chips) {
       const extension = chip.name.split(".").at(-1)!.toLowerCase(), limit = capabilities.formats?.find(format => format.extension === extension)?.bytes ?? capabilities.limits.fileBytes;
       if (!chip.bytes || chip.bytes > limit || !capabilities.extensions.includes(extension)) change(id, draft => ({ ...draft, chips: draft.chips.map(current => current.key === chip.key ? { ...current, state: "error", code: "file_type_or_size_unavailable" } : current) }));
@@ -363,7 +373,8 @@ function App() {
   }
   async function remove(chip: Chip) {
     const transfer = transfers.current.get(chip.key); if (transfer) { transfer.cancelled = true; transfer.stop.abort(); }
-    change(conversation, draft => ({ ...draft, chips: draft.chips.filter(current => current.key !== chip.key) }));
+    change(conversation, draft => ({ ...draft, chips: draft.chips.filter(current => current.key !== chip.key),
+      text: assistant && draft.chips.length === 1 && draft.text === t("s16.chat.starter.fileText") ? "" : draft.text }));
     if (chip.uploadId && chip.file) try { await client.withdrawUpload(chip.uploadId); } catch (error) { hidePrivate(error); }
   }
   async function selectReceipt(receipt: FileReceipt) {
@@ -395,8 +406,9 @@ function App() {
   function separateConversation() { const text = draft.text, next = uid(); change(conversation, current => ({ ...current, text: "" })); setDrafts(current => ({ ...current, [next]: { ...empty(), text } })); navigate(next); requestAnimationFrame(() => composer.current?.focus()); }
   /** Puts an unapplied steer back into the composer; the owner decides whether to send it. */
   function reuseSteer(item: ConversationSteer) { change(conversation, current => ({ ...current, text: item.text })); requestAnimationFrame(() => composer.current?.focus()); }
-  async function send(publicQuery = false) {
-    if (publicQuery && (!assistant || !selectable || !draft.text.trim() || draft.text.length > 280 || draft.chips.length || steerMode)) return;
+  async function send(query?: string) {
+    const publicQuery = query !== undefined;
+    if (publicQuery && (!assistant || !selectable || !query.trim() || query.length > 280 || draft.chips.length || steerMode)) return;
     if (textOnly && needsAccount) { openCodexSettings(); return; }
     if (steerMode) return sendSteer();
     if (sending || sendLock.current || pendingId || draft.chips.some(chip => chip.state !== "ready") || !boot) return;
@@ -430,9 +442,9 @@ function App() {
         if (selectable && (!picked || !current.choices?.some(m => m.model === picked.model && m.efforts.includes(picked.effort)))) return;
       }
       await bindChosen(id);
-      const command = client.prepareMessage(id, draft.text, draft.chips.map(chip => ({ id: chip.receipt!.id, sha256: chip.receipt!.sha256 })), selectable ? picked : undefined, publicQuery); change(id, draft => ({ ...draft, pending: command })); setSending(true); history.replaceState(null, "", `/s16/chat/${id}#${command.requestId}`);
+      const command = client.prepareMessage(id, query ?? draft.text, draft.chips.map(chip => ({ id: chip.receipt!.id, sha256: chip.receipt!.sha256 })), selectable ? picked : undefined, publicQuery); change(id, draft => ({ ...draft, pending: command })); setSending(true); history.replaceState(null, "", `/s16/chat/${id}#${command.requestId}`);
       await client.send(command); if (id === target.current) follow.current = true;
-      change(id, () => empty()); if (id === target.current) { history.replaceState(null, "", `/s16/chat/${id}`); await refresh(id); }
+      change(id, afterSend); if (id === target.current) { history.replaceState(null, "", `/s16/chat/${id}`); await refresh(id); }
       setVoiceSession(value => value + 1);
       await refreshMetadata();
     } catch (error) {
@@ -447,11 +459,11 @@ function App() {
   }
   async function recover(id = conversation, requestId = drafts[id]?.pending?.requestId ?? drafts[id]?.recoveryId) {
     if (!requestId) return; const epoch = privacyEpoch.current;
-    try { const found = await client.request(requestId); if (epoch !== privacyEpoch.current) return; if (found.conversationId !== id) throw new JitClientError("client_recovery_scope_mismatch", null, "response"); change(id, () => empty()); if (target.current === id) { history.replaceState(null, "", `/s16/chat/${id}`); await refresh(id); } }
+    try { const found = await client.request(requestId); if (epoch !== privacyEpoch.current) return; if (found.conversationId !== id) throw new JitClientError("client_recovery_scope_mismatch", null, "response"); change(id, afterSend); if (target.current === id) { history.replaceState(null, "", `/s16/chat/${id}`); await refresh(id); } }
     catch (error) { if (epoch !== privacyEpoch.current) return; if (error instanceof JitClientError && error.status === 404) change(id, draft => ({ ...draft, notFound: true })); else hidePrivate(error); }
   }
   function composeReplacement() { if (!draft.recoveryId || !draft.notFound) return; change(conversation, () => empty()); history.replaceState(null, "", `/s16/chat/${conversation}`); requestAnimationFrame(() => composer.current?.focus()); }
-  async function resend() { if (!draft.pending || !draft.notFound || sending) return; const id = conversation; setSending(true); try { await client.send(draft.pending); change(id, () => empty()); if (target.current === id) { history.replaceState(null, "", `/s16/chat/${id}`); await refresh(id); } } catch (error) { hidePrivate(error); } finally { setSending(false); } }
+  async function resend() { if (!draft.pending || !draft.notFound || sending) return; const id = conversation; setSending(true); try { await client.send(draft.pending); change(id, afterSend); if (target.current === id) { history.replaceState(null, "", `/s16/chat/${id}`); await refresh(id); } } catch (error) { hidePrivate(error); } finally { setSending(false); } }
   const status = (state: string) => t(state === "done" ? "s16.chat.done" : state === "working" || state === "inspecting" ? "s16.chat.working" : state === "understanding" ? "s16.chat.understanding" : state === "received" ? "s16.chat.received" : state === "stopped" ? "s16.chat.stopped" : "s16.chat.hold");
   const artifactCards = (items: FileArtifact[]) => { const epoch = privacyEpoch.current; return items.map(artifact => <ArtifactFileCard key={artifact.id} artifact={artifact} client={client} t={t} html={htmlPreview} onPreview={(file, focus) => { returnFocus.current = focus; setPreview(file); }} onFailure={error => { if (epoch === privacyEpoch.current) hidePrivate(error); }} />); };
   const fileDetails = (file: FileReceipt) => <details className="source-details"><summary>{t("s16.common.details")}</summary><p>{t("s16.files.original")} · {file.mime} · {file.bytes.toLocaleString()} bytes</p><code>{file.sha256}</code>{file.contract === "s16-file-receipt/v2" && <><p>{t("s16.files.transformed")} · {file.representation.mime} · {file.representation.bytes.toLocaleString()} bytes</p>{file.representation.pages !== null ? <p>{t("s16.files.pages", { count: file.representation.pages })}</p> : <p>{file.representation.originalWidth} × {file.representation.originalHeight} → {file.representation.width} × {file.representation.height} px</p>}<code>{file.representation.sha256}</code></>}</details>;
@@ -571,9 +583,10 @@ function App() {
               {t(account.state === "signedOut" ? "s16.codex.link" : account.state === "review" ? "s16.codex.reviewButton" : "s16.codex.manage")} <Icon name="external" />
             </button>
           </div> : null}{!snapshot.groupName && roster.filter(bot => bot.state === "active").length > 1 && <label className="talk-to">{t("s16.bots.talkTo")} <select value={currentBot?.id ?? ""} onChange={event => { const value = event.target.value; setChosenBot(current => ({ ...current, [conversation]: value })); }}>{roster.filter(bot => bot.state === "active").map(bot => <option key={bot.id} value={bot.id}>{botName(t, bot)}</option>)}</select></label>}{!needsAccount && !archivedBot && !draft.text && !draft.chips.length && !pendingId && !textOnly && <div className="starters">{(assistant && selectable ? quickStarts : starters).map(item => <button type="button" key={item.label} className="starter" onClick={() => {
-            if (assistant && selectable && item.label === "s16.chat.starter.file") {
+            if (assistant && item.label === "s16.chat.starter.file") {
               if (!workspaceReady) { reviewWorkspace(); return; }
               picker.current?.click();
+              return;
             }
             change(conversation, current => ({ ...current, text: t(item.text) })); requestAnimationFrame(() => { const field = composer.current; field?.focus(); field?.setSelectionRange(field.value.length, field.value.length); }); }}><Icon name={item.icon} /><span>{t(item.label)}</span></button>)}</div>}</div>}
           {snapshot?.needsYouCards?.filter(card => !rows.some(row => row.requestId === card.requestId)).map(card => <ComputerNeedsYouCard key={card.id} card={card} botName={nameOf(currentBot?.id)} onWatch={watchNeedsYou} onViewContinuation={id => void viewContinuation(id)} client={client} t={t} refresh={() => void refresh()} onFailure={hidePrivate} />)}
@@ -603,7 +616,7 @@ function App() {
               {boot?.capabilities.exactDecisions && row.slips.some(slip => slip.state === "pending") ? row.slips.filter(slip => slip.state === "pending").map(slip => <ActionCard key={`${slip.action.id}:${slip.action.revision}`} slip={slip} conversationId={conversation} client={client} t={t} onDecided={() => void refresh()} />)
                 : harnessChat && !row.github && !row.githubReport && !row.needsYou?.slip && !row.question && (row.needsYou || row.state === "unsupported" || !assistant && row.result) ?
                   <HarnessNotice t={t} code={row.needsYou?.code ?? (row.state === "unsupported" ? "tool_unavailable" : null)}
-                    onRestore={(textOnly || assistant) && row.choice && !row.result && !row.progress.active && !sending && !steerMode &&
+                    onRestore={(assistant || textOnly && row.choice) && row.ownerMessage && !row.result && !row.progress.active && !sending && !steerMode &&
                       !pendingId && !draft.text && !draft.chips.length && !archivedBot ? () => {
                         change(conversation, current => current.text ? current : { ...current, text: row.ownerMessage });
                         composer.current?.focus();
@@ -633,22 +646,22 @@ function App() {
         </>}
         {needsYouScreen && <ComputerScreen key="needs-you-screen" client={client} t={t} vmId={needsYouScreen.vmId} title={needsYouScreen.title} onClose={() => { needsYouReturnFocus.current = needsYouScreen.cardId; setNeedsYouScreen(null); void refresh(); }} onFailure={hidePrivate} />}
       </div>
-      {assistant && selectable && <dialog className="account-sheet" ref={webSheet} aria-labelledby="web-title" key={conversation}
+      {assistant && selectable && <dialog className="account-sheet" ref={webSheet} aria-labelledby="web-title" key={conversation} onClose={() => setTerms("")}
         onClick={event => { if (event.target === event.currentTarget) webSheet.current?.close(); }}>
         <div className="account-body"><div className="model-heading"><h2 id="web-title">{t("s16.assistant.search")}</h2>
           <button type="button" className="icon-button" aria-label={t("s16.common.close")} onClick={() => webSheet.current?.close()}><Icon name="close" /></button></div>
-          <textarea className="web-query" aria-label={t("s16.assistant.query")} maxLength={280} rows={3} value={draft.text}
-            placeholder={t("s16.assistant.query")} onChange={e => change(conversation, d => ({ ...d, text: e.target.value }))} />
+          <textarea className="web-query" aria-label={t("s16.assistant.query")} maxLength={280} rows={3} value={terms} autoComplete="off"
+            placeholder={t("s16.assistant.query")} onChange={e => setTerms(e.target.value)} />
           <p>{t("s16.assistant.disclosure")}</p>
-          <button type="button" className="account-primary" disabled={sending || !draft.text.trim() || draft.text.length > 280}
-            onClick={() => { webSheet.current?.close(); void send(true); }}>{t("s16.assistant.search")}</button>
+          <button type="button" className="account-primary" disabled={sending || !terms.trim() || terms.length > 280}
+            onClick={() => { webSheet.current?.close(); void send(terms); }}>{t("s16.assistant.search")}</button>
         </div>
       </dialog>}
       <form className="composer" onSubmit={event => { event.preventDefault(); void send(); }} onDragOver={event => event.preventDefault()} onDrop={event => { event.preventDefault(); if (!textOnly) choose(event.dataTransfer.files); }}>
         <div className="chips" aria-live="polite">{boot && draft.chips.map(chip => <div className="upload-chip" key={chip.key}><span>{chip.name} · {chip.bytes.toLocaleString()} bytes</span><small>{chip.state === "validating" ? t("s16.files.validating") : chip.state === "uploading" ? t("s16.files.uploading", { name: chip.name }) : chip.state === "ready" ? t("s16.files.ready") : chip.state === "error" ? t("s16.files.failed") : t("s16.files.selected")}</small>{(chip.state === "uploading" || chip.state === "validating") && <progress aria-label={chip.state === "validating" ? t("s16.files.validating") : t("s16.files.uploading", { name: chip.name })} />}{chip.receipt && fileDetails(chip.receipt)}{chip.state === "error" && <><code>{chip.code}</code><button type="button" onClick={() => void upload(conversation, chip)}>{t("s16.files.recover")}</button></>}<button type="button" aria-label={t("s16.files.removeFromMessage", { name: chip.name })} onClick={() => void remove(chip)}><Icon name="close" /></button></div>)}</div>
         {archivedBot && <p className="notice" role="status">{t("s16.bots.archivedChat", { name: currentBot ? botName(t, currentBot) : "" })}</p>}
         {steerMode && <p className="steer-hint" role="status">{t(harnessChat ? "s16.harness.followUp" : "s16.steer.hint")} {!draft.pendingSteer && <button type="button" className="memory-link" onClick={separateConversation}>{t("s16.steer.newChat")}</button>}</p>}<label className="visually-hidden" htmlFor="message">{t("s16.chat.prompt")}</label><textarea ref={composer} id="message" rows={1} value={boot ? draft.text : ""} disabled={!boot || !!pendingId || !!draft.pendingSteer || archivedBot} placeholder={t("s16.chat.prompt")} onChange={event => change(conversation, draft => ({ ...draft, text: event.target.value }))} onPaste={event => { if (event.clipboardData.files.length) { event.preventDefault(); if (!textOnly) choose(event.clipboardData.files); } }} onKeyDown={event => { if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing && event.keyCode !== 229) { event.preventDefault(); void send(); } }} />
-        {pendingId && !sending && <div className="notice"><p>{t(draft.recoveryId && draft.notFound ? "s16.chat.originalNotFound" : "s16.chat.unknown")}</p><button type="button" onClick={() => void recover()}>{t("s16.chat.recover")}</button>{draft.notFound && (draft.pending ? <button type="button" onClick={() => void resend()}>{t("s16.chat.resend")}</button> : <button type="button" onClick={composeReplacement}>{t("s16.chat.composeReplacement")}</button>)}<code>{pendingId}</code></div>}
+        {pendingId && !sending && <div className="notice"><p>{t(draft.recoveryId && draft.notFound ? "s16.chat.originalNotFound" : "s16.chat.unknown")}</p><button type="button" onClick={() => void recover()}>{t("s16.chat.recover")}</button>{draft.notFound && (draft.pending ? <button type="button" onClick={() => void resend()}>{"web" in draft.pending && draft.pending.web ? t("s16.assistant.search") + " · " + draft.pending.text : t("s16.chat.resend")}</button> : <button type="button" onClick={composeReplacement}>{t("s16.chat.composeReplacement")}</button>)}<code>{pendingId}</code></div>}
         {voiceEnabled && !call.active && <VoiceControls voice={voice} t={t} canCapture={canCapture} />}
         {callEnabled && <VoiceCallControls call={call} t={t} canStart={canCapture} />}
         <div className="composer-actions">
@@ -660,7 +673,7 @@ function App() {
               onClick={() => workspaceReady ? picker.current?.click() : reviewWorkspace()}><Icon name="clip" /></button>
             {selectable && <button type="button" className="icon-button web-trigger" title={t("s16.assistant.search")} aria-label={t("s16.assistant.search")}
               disabled={sending || !!pendingId || steerMode || !!draft.chips.length}
-              onClick={() => needsAccount ? openCodexSettings() : webSheet.current?.showModal()}><Icon name="globe" /></button>}
+              onClick={() => { if (needsAccount) { openCodexSettings(); return; } setTerms(""); webSheet.current?.showModal(); }}><Icon name="globe" /></button>}
           </>}
           {assistant && !selectable ? null : textOnly || assistant ? choices && picked ?
           <ChatModelPicker key={conversation} t={t} models={choices} choice={picked} disabled={sending || !!pendingId || steerMode}

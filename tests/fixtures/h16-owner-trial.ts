@@ -14,7 +14,8 @@ import { s15DefaultCatalog, s15SubscriptionModels } from "../../src/s15/policy/d
 import type { CodexLoginHost } from "../../src/s16/harness/account-protocol";
 
 /** Real owner route, policy, chat, budget and reload with an in-memory scripted app-server and a disposable store. */
-export async function trialFixture(origin = "http://localhost:3099", reader?: import("../../src/s16/assistant/web").PublicReader) {
+export async function trialFixture(origin = "http://localhost:3099", reader?: import("../../src/s16/assistant/web").PublicReader,
+  parserRuntime?: import("../../src/attachments/sanitizer-runtime").AttachmentSanitizerRuntime) {
   const root = mkdtempSync(join(tmpdir(), "h16-chat-"));
   const db = new Database(":memory:");
   const proof = {}, revision = crypto.randomUUID(), cookie = crypto.randomUUID(), csrf = crypto.randomUUID();
@@ -32,7 +33,7 @@ export async function trialFixture(origin = "http://localhost:3099", reader?: im
   const vault = new ConnectionVault(join(root, "vault"), { forbidden: [join(root, "runtime")] });
   const state = { generation: 1, now: Date.now(), balance: "0.00", account: "personal", user: "person",
     quota: false, matched: true, negotiated: true, rollingCredits: false, checks: 0, turns: 0, choices: [] as string[], drop: false, downgrade: false, lost: false,
-    assistant: !!reader, calls: [] as { tool: string; arguments: object }[], successes: [] as boolean[], warning: {} as Record<string, unknown>, moderation: {} as Record<string, unknown> };
+    assistant: !!reader, lastInput: "", calls: [] as { tool: string; arguments: object }[], successes: [] as boolean[], warning: {} as Record<string, unknown>, moderation: {} as Record<string, unknown> };
   const host: CodexLoginHost = {
     home: "/providers/qualification", sha256: "3a06dba71debee8e224a2456767df20081b94478eae5341af05a8ba5f132885f",
     launch() {
@@ -80,6 +81,7 @@ export async function trialFixture(origin = "http://localhost:3099", reader?: im
         emit({ method: "account/rateLimits/updated", params: { rateLimits: { limitId: "codex",
           credits: state.rollingCredits ? { hasCredits: true } : null, primary: { usedPercent: 10 } } } });
         const prompt = JSON.parse(params.input[0].text);
+        if (!prompt.data.purposes) state.lastInput = prompt.owner;
         const delta = prompt.data.purposes ? JSON.stringify({ intent: "answer", purposeId: "owner_requested_work",
           resourceIds: [], access: "read", subject: null }) : "Synthetic answer";
         let index = 0;
@@ -122,7 +124,7 @@ export async function trialFixture(origin = "http://localhost:3099", reader?: im
       disclosure: trialDisclosure(config.disclosure!, route, catalogs, undefined, trial.approvals),
       codexAccount: trial.account, codexChat: trial.chat, proposedPolicy: null, ...(reader ? { defaultPolicy: { concurrency: 2 } } : {}),
       subscriptionModels: s15SubscriptionModels(trial.chat.registry.list, state.assistant ? 2 : 1), team: { maxConcurrentOperations: 1, retention: () => null },
-      files: { memory: true }, bots: {}, skills: {}, connections: { vault }, routines: {}, notifications: {}, computers: { idleStopMs: 1800000 },
+      files: { memory: true, ...(parserRuntime ? { parserRuntime, imageProbes: [] } : {}) }, bots: {}, skills: {}, connections: { vault }, routines: {}, notifications: {}, computers: { idleStopMs: 1800000 },
       vm: { id: config.vm.id, resource: config.vm.resource, managers: new Map(), managementVault: vault,
         upperBound: () => config.vm.upperBound, destination: () => null },
     });
@@ -133,7 +135,7 @@ export async function trialFixture(origin = "http://localhost:3099", reader?: im
     ...(body ? { body: JSON.stringify(body) } : {}),
   }));
   return { state, request, cookie, get service() { return service; },
-    async upload(id: string, body: string) {
+    async upload(id: string, body: string | Buffer<ArrayBuffer>) {
       const response = await service.fetch(new Request(origin + "/api/s16/client/uploads/" + id + "/bytes", { method: "POST",
         headers: { cookie: "jit_s14=" + cookie, origin, "x-csrf-token": csrf, "content-type": "application/octet-stream" }, body }));
       return response.json();

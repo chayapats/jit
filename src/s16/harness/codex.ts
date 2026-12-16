@@ -40,6 +40,8 @@ const absentCodeHost = "Code Mode is unavailable because failed to spawn code-mo
 export interface CodexAttempt extends HarnessScope {
   readonly child: ChildProcessWithoutNullStreams;
   readonly model: string;
+  /** A larger owner message requires a connected workspace with an independently reserved input budget. */
+  readonly promptBytes?: 8192 | 24576;
   /** Protected host registrations only. Native execution environments remain empty. */
   readonly tools?: readonly { name: string; description: string; inputSchema: object }[];
   /** Revalidate tool metadata after asynchronous account negotiation, immediately before registration. */
@@ -291,7 +293,8 @@ export async function openCodexSession(input: CodexAttempt): Promise<HarnessSess
     capabilities: { interrupt: true, decisions: ["decline"] },
     events,
     async startTurn(text) {
-      if (closed || dispatched || typeof text !== "string" || !text.trim() || Buffer.byteLength(text) > 8192) {
+      const limit = input.connection && input.promptBytes === 24576 ? 24576 : 8192;
+      if (closed || dispatched || typeof text !== "string" || !text.trim() || Buffer.byteLength(text) > limit) {
         throw new Error("turn_refused");
       }
       dispatched = true;

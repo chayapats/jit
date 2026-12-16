@@ -12,16 +12,21 @@ export function HarnessNotice({ t, code, accountAvailable, onAccount, onRestore 
     code === "public_search_unavailable" ? "webUnavailable" :
     code === "public_query_private" ? "webPrivate" :
     code === "tool_unavailable" ? "unsupported" :
+    ["capacity_busy", "resource_busy", "sanitizer_busy"].includes(code) ? "busy" :
+    ["selection_pinned", "route_choice_refused", "effort_unproven", "effort_unsupported"].includes(code) ? "selection" :
+    ["artifact_required", "file_read_required", "file_work_required"].includes(code) ? "unfinishedFile" :
+    ["file_unavailable", "file_integrity_failed", "file_extraction_incomplete"].includes(code) ? "fileUnavailable" :
+    code === "quota_exceeded" ? "quota" :
     code === "harness_billing_unproven" ? "billing" :
     code === "harness_permission_blocked" ? "refused" :
-    code === "harness_unavailable" ? "incomplete" :
+    ["harness_unavailable", "route_unavailable", "conversation_run_incomplete", "conversation_unavailable"].includes(code) ? "incomplete" :
     code === "harness_input_limit" ? "length" :
-    ["quota_exceeded", "budget_exhausted", "harness_adoption_required", "harness_budget_exhausted"].includes(code) ? "budget" :
+    ["budget_exhausted", "harness_adoption_required", "harness_budget_exhausted"].includes(code) ? "budget" :
     ["memory_context_stale", "harness_fenced", "disclosure_changed", "lineage_withdrawn", "recipient_unapproved", "outside_scope"].includes(code) ? "privacy" :
     "failed";
   return <div className="notice" role="status">
     <p>{t(`s16.harness.${message}`)}</p>
-    {["incomplete", "webUnavailable", "webPrivate", "unsupported"].includes(message) && onRestore && <button type="button" onClick={onRestore}>{t("s16.harness.restore")}</button>}
+    {["incomplete", "webUnavailable", "webPrivate", "unsupported", "busy", "length", "selection", "unfinishedFile", "fileUnavailable", "quota"].includes(message) && onRestore && <button type="button" onClick={onRestore}>{t("s16.harness.restore")}</button>}
     {account && accountAvailable && <button type="button" onClick={onAccount}>{t("s16.harness.open")}</button>}
   </div>;
 }

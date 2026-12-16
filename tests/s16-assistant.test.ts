@@ -1,5 +1,8 @@
 import { expect, test } from "bun:test";
 import { trialFixture } from "./fixtures/h16-owner-trial";
+import { launchPdf } from "./fixtures/s16-binary";
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { publicReader, readFeed } from "../src/s16/assistant/web";
 
 const now = Date.UTC(2026, 11, 16, 2);
@@ -123,6 +126,61 @@ test("workspace delivers original private files and selected-file reports with t
     const path = "requests/notes/artifacts/" + row.files.artifacts[0].id;
     await f.restart();
     expect(await (await f.request(path)).text()).toContain(note);
+    await f.request("uploads/" + id + "/withdraw", {});
+    expect((await f.request(path)).status).toBe(409);
+  } finally { await f.close(); }
+}, 30000);
+
+test("a long multilingual message stays intact within the workspace grant only", async () => {
+  const f = await trialFixture(undefined, publicReader());
+  try {
+    const read = async () => (await f.request("codex-account")).json();
+    const text = "Summarize this passage.\n" + "Café. ".repeat(1650) + "End of passage.";
+    f.state.assistant = false;
+    await f.restart();
+    expect((await f.request("codex-account", { action: "confirmReloadOff", revision: (await read()).revision })).status).toBe(200);
+    f.state.assistant = true;
+    await f.restart();
+    expect((await f.message(text, "longtrial", choice)).needsYou.code).toBe("harness_input_limit");
+    expect(f.state.turns).toBe(0);
+    const review = await (await f.request("codex-account", { action: "reviewWorkspace", revision: (await read()).revision })).json();
+    expect((await f.request("codex-account", { action: "enableWorkspace", revision: review.revision })).status).toBe(200);
+    expect((await f.message(text, "longchat", choice)).state).toBe("done");
+    expect(f.state.turns).toBe(1);
+    expect(f.state.lastInput).toBe(text);
+  } finally { await f.close(); }
+}, 30000);
+
+test("PDF page separators survive guarded reading, citation, restart and withdrawal", async () => {
+  const f = await trialFixture(undefined, publicReader(), {
+    s16: { contract: "s16-isolated-file/v1", generation: "fixture" },
+    async available() { return true; }, async reset() {},
+    async run(job) {
+      expect(job.kind).toBe("pdf");
+      const info = { ok: true, validation: "s16-isolated-file/v1", encrypted: false, pages: 1, truncated: false };
+      writeFileSync(join(job.output, "result.json"), JSON.stringify(info), { mode: 0o600 });
+      writeFileSync(join(job.output, "text.txt"), "Launch: Friday.\n\f", { mode: 0o600 });
+    },
+  });
+  try {
+    const { revision } = await (await f.request("codex-account")).json();
+    expect((await f.request("codex-account", { action: "enableWorkspace", revision })).status).toBe(200);
+    const body = Buffer.from(launchPdf());
+    const pending = await (await f.request("conversations/conversation/uploads", { requestId: "pdf_upload", conversationId: "conversation",
+      name: "notes.pdf", bytes: body.length, sha256: new Bun.CryptoHasher("sha256").update(body).digest("hex") })).json();
+    const { receipt } = await f.upload(pending.id, body);
+    expect(receipt.representation.bytes).toBe(Buffer.byteLength("Launch: Friday.\n\f"));
+    const { id, sha256 } = receipt;
+    f.state.calls = [{ tool: "file_read", arguments: { id, offset: 0 } },
+      { tool: "file_create", arguments: { findings: [{ source: 1, quote: "Launch: Friday." }], assessment: "" } }];
+    expect((await f.request("conversations/conversation/messages", { contract: "s16-conversation/v2", choice, requestId: "pdf",
+      conversationId: "conversation", text: "Create a report from this PDF", continuation: null, files: [{ id, sha256 }] })).status).toBe(202);
+    await f.service.conversation.drain();
+    const row = (await (await f.request("conversations/conversation")).json()).conversation.rows.at(-1);
+    expect(row.state).toBe("done");
+    const path = "requests/pdf/artifacts/" + row.files.artifacts[0].id;
+    await f.restart();
+    expect(await (await f.request(path)).text()).toContain("Launch: Friday.");
     await f.request("uploads/" + id + "/withdraw", {});
     expect((await f.request(path)).status).toBe(409);
   } finally { await f.close(); }

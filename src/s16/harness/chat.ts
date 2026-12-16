@@ -39,7 +39,7 @@ export interface CodexChatHost {
   launch: CodexLoginHost["launch"];
 }
 
-function prompt(input: Input, capabilities: unknown, profile?: { name: string; responsibility: string }, sources?: PublicSource[] | null, now?: number) {
+function prompt(input: Input, capabilities: unknown, profile?: { name: string; responsibility: string }, sources?: PublicSource[] | null, now?: number, maximumBytes = 8192) {
   const { request, history } = input;
   const interpretation = request.phase === "interpretation";
   const instruction = interpretation ?
@@ -68,10 +68,10 @@ function prompt(input: Input, capabilities: unknown, profile?: { name: string; r
   const encode = () => JSON.stringify({ instruction, data, ...(now ? { currentTime: new Date(now).toISOString() } : {}),
     ...(evidence ? { sources: evidence } : {}), history: messages, owner: request.interpretationRequest.text });
   let text = encode();
-  while (now && messages.length && Buffer.byteLength(text) > 8192) { messages.shift(); text = encode(); }
-  while (evidence && evidence.length > 1 && Buffer.byteLength(text) > 8192) { evidence.pop(); sources!.pop(); text = encode(); }
-  if (Buffer.byteLength(text) > 8192) throw new AppError("harness_input_limit");
-  content(text, 8192);
+  while (now && messages.length && Buffer.byteLength(text) > maximumBytes) { messages.shift(); text = encode(); }
+  while (evidence && evidence.length > 1 && Buffer.byteLength(text) > maximumBytes) { evidence.pop(); sources!.pop(); text = encode(); }
+  if (Buffer.byteLength(text) > maximumBytes) throw new AppError("harness_input_limit");
+  content(text, maximumBytes);
   return text;
 }
 
@@ -154,9 +154,12 @@ export function openCodexChat(options: {
       return result;
     };
     const sources = direct ? await readPublic() : null;
+    // The composer accepts 16 KiB. Only an enrolled workspace can accommodate that
+    // plus bounded context. Earlier text grants, assignments and probes keep their own limits.
+    const promptBytes = direct && host.assistant?.workspaceReady() ? 24576 : 8192;
     const text = prompt(input, request.phase === "interpretation" && !request.githubTarget ?
       options.capabilities?.(request.interpretation!.resources) : undefined,
-      request.phase === "work" ? options.profile?.(work.authority.request.bot.id) : undefined, sources, direct ? options.now() : undefined);
+      request.phase === "work" ? options.profile?.(work.authority.request.bot.id) : undefined, sources, direct ? options.now() : undefined, promptBytes);
     input.guard(text);
     if (account?.view().state === "expired") {
       await account.command({ action: "refresh", revision: account.view().revision }, () => input.guard(text));
@@ -221,7 +224,7 @@ export function openCodexChat(options: {
       const child = launch(connection);
       exited = false;
       child.once("close", () => { exited = true; });
-      session = await openCodexSession({ instanceId, attemptId, child, cwd: "/empty", model: route.modelId,
+      session = await openCodexSession({ instanceId, attemptId, child, cwd: "/empty", model: route.modelId, promptBytes,
         ...(host.verifyUsage ? { verifyUsage: (snapshot, rolling) => host.verifyUsage!(connection, snapshot, rolling) } : {}),
         userId: connection.userId, connection: { ...connection, effort: route.selection.effort },
         ...(catalog ? { tools: catalog, beforeRegister() {
