@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Explicit offline experiment. Never select or attach an installed Jit computer.
 set -euo pipefail
+# The initramfs uses root-owned executable files, independent of the invoking owner's umask.
+umask 022
 if [[ ${H16_DISPOSABLE_VM:-} != 1 || $# != 1 ]]; then
   echo 'Use H16_DISPOSABLE_VM=1 bash ops/evidence/h16-isolation.sh /path/to/verified/kernel' >&2
   exit 2
