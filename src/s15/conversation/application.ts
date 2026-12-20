@@ -682,6 +682,26 @@ export class ConversationApplication<OwnerActor, WorkContext> {
       request.state === "running" && this.#running.has(request.receipt.rootRequestId) ? "settling" : "review";
     return { version: request.control?.version ?? 0, state } as const;
   }
+  /** Change navigation only. This never acknowledges work, removes history, or suppresses an inbox item. */
+  setRecent(actor: OwnerActor, id: string, visible: boolean) {
+    identity(id);
+    return this.store.transaction(() => {
+      const request = this.store.request(id);
+      this.owner(actor, request);
+      const latest = this.store.db.query<{ id: string }, [string]>(
+        "SELECT id FROM requests WHERE conversation_id=? ORDER BY rowid DESC LIMIT 1").get(request.receipt.conversationId);
+      if (this.#closing || typeof visible !== "boolean" || request.delegation || latest?.id !== id ||
+          request.actions.length || request.control?.paused || request.routine || request.githubTarget ||
+          !(request.state === "completed" && !request.code || request.state === "held" &&
+            request.code === "harness_unavailable" && request.intent.scope?.access === "read" &&
+            (request.intent.kind === "answer" || request.fileInputs?.length)))
+        throw new AppError("conversation_changed", 409);
+      if (visible) delete request.hiddenFromRecent;
+      else request.hiddenFromRecent = true;
+      this.store.save(request);
+      return { visible };
+    });
+  }
   /** Exact owner intent. A duplicate transition is inert and an old resume cannot release a later pause. */
   controlWork(actor: OwnerActor, id: string, paused: boolean, version: number) {
     identity(id); integer(version, 0);
@@ -1204,6 +1224,9 @@ export class ConversationApplication<OwnerActor, WorkContext> {
         if (current.code) throw new AppError(current.code);
         const completionHold = tools?.completionHold?.(); if (completionHold) throw new AppError(completionHold);
         if (findings) content(output.text, current.authority!.limits.outputBytes);
+        if (findings?.excerptStart && !findings.partial && current.fileInputs?.length &&
+            current.intent.scope?.access === "read" && !current.actions.length)
+          current.excerptStart = findings.excerptStart;
         if (!(harness && current.delegation) && current.intent.kind !== "answer" && !evidence.some(item => !item.isError)) throw new AppError("result_unavailable");
         if (current.fileInputs) current.artifacts = this.options.files!.complete(work!, current, evidence);
         if (current.memory) { const retained = this.options.memory?.complete(work!, id, output.text); if (retained?.length) current.memory.retained.push(...retained); }

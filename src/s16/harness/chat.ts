@@ -1,3 +1,4 @@
+import { rememberedStyle } from "../../s15/memory/answer-style";
 import { assignmentSubject, assistantHelp, calculationTool } from "../assistant/extensions";
 import { publicTools, searchSources } from "../assistant/public-tools";
 import { lookupPlan } from "../assistant/lookup";
@@ -99,7 +100,15 @@ function prompt(input: Input, capabilities: unknown, profile?: { name: string; r
     input.tools?.definitions.some(d => d.name === "propose_bot") ?
       "For a requested new assistant or a lasting responsibility with no matching specialist, use propose_bot once. Choose a short name and clear responsibility in the owner's language. Explain the review card briefly. A proposal does not start a schedule, grant access or create a helper. Do not duplicate an existing role or propose one for a one-off task." : "",
   ].join(" ") : "";
-  const encode = () => JSON.stringify({ instruction: helper ? instruction + " " + helper : instruction, data, ...(now ? { currentTime: new Date(now).toISOString() } : {}),
+  const style = now ? rememberedStyle(input.memory) : null;
+  const personal = now ? [
+    "Lead with the finished result. Handle routine steps within the current request and permissions without asking. Choose reasonable reversible defaults, verify the work, and mention only assumptions that change the outcome.",
+    "Do not narrate your process, show example replies, volunteer setup instructions or end with an offer. Ask one short question only for a material blocker, safety decision or an essential missing choice. Never ask for credentials. An answer or preference cannot authorize a protected action.",
+    "Match the latest request first. For presentation only, adapt to the owner's most recent formatting corrections.",
+    style === "short" ? "Default to short answers." : style === "bullets" ? "Default to bullet points." :
+      style === "detailed" ? "Default to detailed answers." : "Keep everyday replies brief.",
+  ].join(" ") : "";
+  const encode = () => JSON.stringify({ instruction: [instruction, helper, personal].filter(Boolean).join(" "), data, ...(now ? { currentTime: new Date(now).toISOString() } : {}),
     ...(evidence ? { sources: evidence } : {}), history: messages, owner: request.interpretationRequest.text });
   let text = encode();
   while (now && messages.length && Buffer.byteLength(text) > maximumBytes) { messages.shift(); text = encode(); }

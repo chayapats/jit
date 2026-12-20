@@ -31,6 +31,31 @@ async function inspect(client: JitClient, id: string, botId: string, candidate: 
   return { record, name: pkg.name, method };
 }
 
+async function findMethod(client: JitClient, botId: string, signal: AbortSignal) {
+  const list = await client.skills(signal);
+  return list.items.find(({ record, name }) => {
+    const scope = record.review?.availability;
+    return record.state !== "revoked" && /^jit-report-[a-f0-9]{12}$/.test(name) &&
+      record.importSource?.kind === "folder" && record.importSource.label === "Jit report method" &&
+      (!scope || scope.kind === "bots" && scope.botIds.length === 1 && scope.botIds[0] === botId);
+  });
+}
+
+/** Use only a verified built-in format for an uncaptioned file. Never put imported text into the owner's message. */
+export async function reportDefault(client: JitClient, botId: string, t: Copy): Promise<string | null> {
+  const signal = AbortSignal.timeout(3000);
+  try {
+    const item = await findMethod(client, botId, signal);
+    if (!item?.record.activePin || item.record.candidatePin) return null;
+    const active = await inspect(client, item.record.id, botId, false, signal);
+    if (active.record.revision !== item.record.revision) return null;
+    return instruction(active.method, t);
+  } catch (error) {
+    if (error instanceof JitClientError && [401, 403].includes(error.status ?? 0)) throw error;
+    return null;
+  }
+}
+
 /** One personal instruction-only skill. Each change goes through existing import, disclosure and pin review. */
 export function ReportMethod({ client, t, botId, onFailure, onUse, schedule, library = false }: {
   client: JitClient; t: Copy; botId: string; onFailure(error: unknown): void;
@@ -52,25 +77,36 @@ export function ReportMethod({ client, t, botId, onFailure, onUse, schedule, lib
       else setError(true);
     } finally { pending.current = null; setBusy(false); }
   }
-  async function preview(id: string, signal: AbortSignal) {
+  async function activate(review: Review, signal: AbortSignal) {
+    const receipt = await client.skillCommand({ contract: "s16-skill-command/v1", requestId: uid(), kind: "skill.review",
+      skillId: review.record.id, expectedRevision: review.record.revision, pin: review.pin, recipientsHash: review.hash,
+      availability: { kind: "bots", botIds: [botId] }, executable: false, dependencies: {} }, signal);
+    const next = await inspect(client, receipt.skillId, botId, false, signal);
+    setSaved(next); setReview(null);
+  }
+  async function preview(id: string, signal: AbortSignal, edit?: { previous: Saved; revision: number }) {
     const info = await inspect(client, id, botId, true, signal);
     const pin = info.record.candidatePin!;
     const sharing = await client.skillRecipients(id, pin, {}, signal);
     setMethod(info.method);
-    setReview({ ...info, pin, hash: sharing.hash, recipients: sharing.recipients.map(r => r.id) });
+    const candidate = { ...info, pin, hash: sharing.hash, recipients: sharing.recipients.map(r => r.id) };
+    // A Save click can replace this exact built-in format if the reviewed audience is unchanged.
+    // Never promote a pre-existing candidate merely by opening the sheet or after a conflicting edit.
+    const prior = edit?.previous, audience = prior?.record.review?.recipients;
+    if (prior && edit && info.record.revision === edit.revision && info.method === method && info.name === prior.name &&
+        info.record.activePin === prior.record.activePin && prior.record.id === id &&
+        audience?.length === sharing.recipients.length && sharing.recipients.every((recipient, index) => {
+          const existing = audience[index];
+          return existing?.id === recipient.id && existing.revision === recipient.revision && existing.generation === recipient.generation;
+        })) await activate(candidate, signal);
+    else setReview(candidate);
   }
   function toggle() {
     setOpen(!open);
     if (open) return;
     setSaved(null); setReview(null);
     void run(async signal => {
-      const list = await client.skills(signal);
-      const item = list.items.find(({ record, name }) => {
-        const scope = record.review?.availability;
-        return record.state !== "revoked" && /^jit-report-[a-f0-9]{12}$/.test(name) &&
-          record.importSource?.kind === "folder" && record.importSource.label === "Jit report method" &&
-          (!scope || scope.kind === "bots" && scope.botIds.length === 1 && scope.botIds[0] === botId);
-      });
+      const item = await findMethod(client, botId, signal);
       if (!item) return;
       if (item.record.activePin) {
         const active = await inspect(client, item.record.id, botId, false, signal);
@@ -85,7 +121,7 @@ export function ReportMethod({ client, t, botId, onFailure, onUse, schedule, lib
       const base = { contract: "s16-skill-command/v1" as const, requestId: uid(), input };
       const result = await client.skillCommand(saved ? { ...base, kind: "skill.update", skillId: saved.record.id,
         expectedRevision: saved.record.revision } : { ...base, kind: "skill.import" }, signal);
-      await preview(result.skillId, signal);
+      await preview(result.skillId, signal, saved ? { previous: saved, revision: result.revision } : undefined);
     });
   }
   const current = !!saved && saved.method === method;
@@ -101,17 +137,13 @@ export function ReportMethod({ client, t, botId, onFailure, onUse, schedule, lib
         <small>{t("s16.report.scope")}</small>
         {review ? <>
           <p>{t("s16.report.review")}</p>
-          <code>{review.name} · {review.pin.slice(0, 12)} · {review.recipients.join(", ")}</code>
-          <details><summary>SKILL.md</summary><pre>{atob(reportPackage(review.method, review.name).files[0]!.base64)}</pre></details>
+          <p>{review.recipients.join(", ")}</p>
+          <details><summary>SKILL.md</summary><code>{review.name} · {review.pin.slice(0, 12)}</code><pre>{atob(reportPackage(review.method, review.name).files[0]!.base64)}</pre></details>
           <button type="button" className="primary activate-method" onClick={() => void run(async signal => {
-            const receipt = await client.skillCommand({ contract: "s16-skill-command/v1", requestId: uid(), kind: "skill.review",
-              skillId: review.record.id, expectedRevision: review.record.revision, pin: review.pin, recipientsHash: review.hash,
-              availability: { kind: "bots", botIds: [botId] }, executable: false, dependencies: {} }, signal);
-            const next = await inspect(client, receipt.skillId, botId, false, signal);
-            setSaved(next); setReview(null);
+            await activate(review, signal);
           })}>{t("s16.report.activate")}</button>
         </> : current && saved ? <>
-          <p role="status">{t("s16.report.saved")} · {saved.name}</p>
+          <p role="status">{t("s16.report.saved")}</p>
           <div className="method-actions">
             <button type="button" className="primary use-method" onClick={() => void run(async signal => {
               const active = await inspect(client, saved.record.id, botId, false, signal);
@@ -126,7 +158,7 @@ export function ReportMethod({ client, t, botId, onFailure, onUse, schedule, lib
             })}>{t("s16.report.disable")}</button>
           </div>
           <small>{t("s16.report.attach")}</small>
-        </> : <button type="button" className="prepare-method primary" onClick={prepare}>{t("s16.report.prepare")}</button>}
+        </> : <button type="button" className="prepare-method primary" onClick={prepare}>{t(saved ? "s16.report.activate" : "s16.report.prepare")}</button>}
         {schedule && !review && <><button type="button" className="schedule-method" onClick={schedule}>{t("s16.report.schedule")}</button><small>{t("s16.report.scheduleHint")}</small></>}
       </>}
     </section>}

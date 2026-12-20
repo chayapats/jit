@@ -1,5 +1,7 @@
 # S16 assistant service
 
+Use the [operator guide](OPERATIONS.md) for installation, diagnosis, update, backup and recovery.
+
 This Linux x86-64 entry point uses the S16 protected Codex adapter, S14 owner authentication
 and the persistent S15 services. The former isolated qualification path remains a separate
 test configuration. No legacy installation is selected or migrated by default.

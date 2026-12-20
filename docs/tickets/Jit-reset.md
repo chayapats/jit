@@ -40,8 +40,16 @@ owner could still send a key after Stop and access loss removed the frame.
 Use `JIT_S16_BROWSER_TESTS=1` with `JIT_BROWSER_EXECUTABLE` and
 `JIT_WEBKIT_EXECUTABLE` set to the respective Playwright-compatible browsers.
 
-Independent durable pause, recovery without repeating actions and a real
-computer trial remain open. No default runtime or deployment change is included.
+## Follow-up implementation · #523 through #526
+
+[ADR 0141](../adr/0141-everyday-personal-assistant.md) records the owner's follow-up. Start with a blank personal chat. Attach a file and press Send. The answer menu contains sources and reusable formats. A future attachment can use a reviewed format automatically. Explicit preferences can change the response style within existing memory scope.
+
+- [#523](https://github.com/chayapats/jit/issues/523) adds durable Pause and Resume independently of Take over and Hand back. A lost running operation needs review before a new request.
+- [#524](https://github.com/chayapats/jit/issues/524) adds reviewed report formats, daily schedule review and a [read-only MCP example](../../examples/report-source/README.md).
+- [#525](https://github.com/chayapats/jit/issues/525) adds [operator commands](../../ops/assistant/OPERATIONS.md) for a single installation. Recovery on another machine remains open.
+- [#526](https://github.com/chayapats/jit/issues/526) removes the sample and visible diagnostics, applies harmless owner preferences and keeps read-only service failures out of the approval inbox.
+
+Preserve the distinction between live service checks, scripted failures and independent owner acceptance. The default runtime remains unchanged.
 
 ## Reset record
 

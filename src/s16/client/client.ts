@@ -395,6 +395,11 @@ export class JitClient {
     const result = await this.call(`/requests/${id(requestId)}/${paused ? "pause" : "resume"}`, "POST", { version }, undefined, requestId);
     if (!record(result) || result.version !== version + 1 || !(paused ? ["paused", "settling"].includes(String(result.state)) : result.state === "available")) invalid();
   }
+  /** Hide or restore a settled conversation in navigation, bound to the current last request. */
+  async setRecent(requestId: string, visible: boolean, signal?: AbortSignal): Promise<void> {
+    const data = await this.call(`/requests/${id(requestId)}/recent`, "POST", { visible }, signal, requestId);
+    if (!record(data) || data.visible !== visible) throw new JitClientError("client_protocol_invalid", null, "unknown", requestId);
+  }
   /** Stops only the named work. The acknowledgement does not certify external process/effect settlement. */
   async stop(requestId: string, signal?: AbortSignal): Promise<void> {
     const data = await this.call(`/requests/${id(requestId)}/stop`, "POST", {}, signal, requestId);

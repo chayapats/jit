@@ -48,6 +48,7 @@ export const researchInstruction = [
   "Use approved search tools to discover sources and protected_browser to navigate and read pages. Use file_inputs for selected files and images. Read all text chunks.",
   "When public_lookup is available, call it once before file_create. Use its numbered excerpts and exact dates. Never invent current facts.",
   "For a report call file_create once after reading. Otherwise return JSON {findings:[{source:1,quote:'exact excerpt'}],assessment:'inference or limitation'}.",
+  "For a file summary put the useful answer in assessment, with the key numbers and their meaning. Keep findings to short exact supporting excerpts. Do not include links or bracketed reference numbers in assessment.",
   "Use the source numbers returned by tools, up to 8 excerpts of at most 512 bytes each. An image uses an empty quote. Do not add links or claim any action succeeded.",
   "Use the owner's language. Jit supplies links and action status. Only perform explicitly requested connected changes. Never retry a held or uncertain action.",
 ].join(" ");
@@ -136,6 +137,7 @@ export function createResearchPort(options: Options): ResearchPort<Work> {
       const calendarWrite = write && /(?:(?:^|\b(?:and|then)\s+)(?:create|edit|update|add)\s+(?:(?:an?|my|the|new|google)\s+){0,3}calendar\b|(?:^|แล้ว|และ)\s*(?:เพิ่ม|อัปเดต|แก้ไข)\s*ปฏิทิน)/iu.test(command(instruction));
       let actionExpected = calendarWrite;
       const attempts = new Set<string>();
+      let excerptStart: number | undefined;
       function render(value: unknown): string {
         exact(value, ["findings", "assessment"]);
         if (!Array.isArray(value.findings) || !value.findings.length || value.findings.length > 8) unavailable();
@@ -156,7 +158,10 @@ export function createResearchPort(options: Options): ResearchPort<Work> {
         if (value.assessment.trim() && !actionExpected && !attempts.size && !statusClaim) {
           content(value.assessment, 2048);
           if (/https?:|www\.|\]\(|\[\d+\]/i.test(value.assessment)) unavailable();
-          lines.push(dictionary["s16.research.assessment"] + " — " + value.assessment);
+          if (request.fileInputs?.length && !request.research?.report && !connectors.length && !calendarRequested) {
+            lines.unshift(value.assessment);
+            if (!evidence.some(source => source.truncated)) excerptStart = value.assessment.length;
+          } else lines.push(dictionary["s16.research.assessment"] + " — " + value.assessment);
         }
         if (evidence.some(source => source.truncated)) lines.push(dictionary["s16.research.truncated"]);
         return lines.join("\n\n");
@@ -438,7 +443,8 @@ export function createResearchPort(options: Options): ResearchPort<Work> {
             const findings = generated ?? (evidence.length ? render(parseCommandJson(raw)) : "");
             if (!findings && !outcomes.length) unavailable();
             if (partial && !outcomes.length) outcomes.push(dictionary["s16.research.incomplete"]);
-            return { text: [findings, ...outcomes].filter(Boolean).join("\n\n"), partial };
+            return { text: [findings, ...outcomes].filter(Boolean).join("\n\n"), partial,
+              ...(!generated && !partial && !outcomes.length && excerptStart ? { excerptStart } : {}) };
           },
         };
       } catch (error) { await release("cancel"); await release("close"); throw error; }

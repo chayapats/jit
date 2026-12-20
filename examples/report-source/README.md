@@ -1,6 +1,6 @@
 # Extend Jit with a read-only weekly report
 
-This TypeScript example is an ordinary streamable HTTP MCP server. It uses the same two synthetic weeks as the chat starter. Jit uses built-in discovery and review. No change to its dispatch code is needed.
+This TypeScript example is an ordinary streamable HTTP MCP server. It uses the same two synthetic weeks as the browser test. Jit uses built-in discovery and review. No change to its dispatch code is needed.
 
 1. Run `bun test tests/s16-connections-import.test.ts`. The last test initializes the example via Jit's MCP client, reviews the discovered catalog, requests week 2 and checks invalid input.
 2. Adapt `campaign_week` and its handler in [index.ts](index.ts). Keep the schema narrow. Use a separate read-only service account and enforce the same checks in the handler. Do not put credentials in a tool description or a result.

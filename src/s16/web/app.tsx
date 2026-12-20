@@ -1,4 +1,3 @@
-import { TaskArt } from "./Illustrations";
 import { ChatModelPicker, readChatChoice } from "./ChatModelPicker";
 import { HarnessNotice } from "./HarnessNotice";
 import { CodexSettings } from "./CodexSettings";
@@ -10,7 +9,7 @@ import type { SearchLabelCommand } from "../client";
 import type { ClientArtifactItem, ClientBootstrap, ClientMessage, ClientRequest, ClientSnapshot, ClientSteer } from "../client/contracts";
 import type { ConversationSteer } from "../../s15/conversation/types";
 import type { FileArtifact, FileReceipt, FileUploadCommand } from "../files/types";
-import { ReportMethod } from "./ReportMethod";
+import { ReportMethod, reportDefault } from "./ReportMethod";
 import { ChatWorkspace, WorkPause, type WorkspaceTarget } from "./ChatWorkspace";
 import { ProtectedBrowser } from "./ProtectedBrowser";
 import { ComputerNeedsYouCard } from "./ComputerNeedsYouCard";
@@ -35,7 +34,7 @@ import { useNotifications } from "./useNotifications";
 import { OwnerExportDialog } from './OwnerExportDialog';
 import { DesktopSettings } from "./DesktopSettings";
 import { SearchView } from "./SearchView";
-import { BotAvatar, Icon, JitBloom, JitMark, type IconName } from "./icons";
+import { BotAvatar, Icon, JitBloom } from "./icons";
 import { Markdown } from "./Markdown";
 import type { SearchSource } from "../search/contracts";
 
@@ -70,17 +69,6 @@ const chatPath = () => !searchPath() && !memoryPath() && !artifactsPath() && !ro
 const recoveryHash = () => /^#[A-Za-z0-9_-]{1,128}$/.test(location.hash) ? location.hash.slice(1) : undefined;
 const errorCode = (error: unknown) => error instanceof JitClientError ? error.code : "client_unavailable";
 const client = new JitClient({ origin: location.origin });
-/** First-message starters: each only fills the composer; the owner still reviews and sends. */
-const starters: { icon: IconName; label: "s16.chat.starter.plan" | "s16.chat.starter.research" | "s16.chat.starter.file" | "s16.chat.starter.routine"; text: "s16.chat.starter.planText" | "s16.chat.starter.researchText" | "s16.chat.starter.fileText" | "s16.chat.starter.routineText" }[] = [
-  { icon: "calendar", label: "s16.chat.starter.plan", text: "s16.chat.starter.planText" }, { icon: "search", label: "s16.chat.starter.research", text: "s16.chat.starter.researchText" },
-  { icon: "file", label: "s16.chat.starter.file", text: "s16.chat.starter.fileText" }, { icon: "repeat", label: "s16.chat.starter.routine", text: "s16.chat.starter.routineText" }];
-
-const quickStarts = [
-  { icon: "globe", label: "s16.assistant.news", text: "s16.assistant.newsText" },
-  starters[0]!, starters[2]!,
-  { icon: "spark", label: "s16.assistant.write", text: "s16.assistant.writeText" },
-] as const;
-
 /** Implements the required S16 conversation/file handoff over real protected service contracts. */
 function App() {
   const [locale, setLocale] = useState<Locale>(initialLanguage), t = copy(locale);
@@ -371,15 +359,14 @@ function App() {
     } catch (error) { if (!transfer.cancelled) { update({ state: "error", code: errorCode(error) }); if (error instanceof JitClientError && (error.status === 401 || error.status === 403)) hidePrivate(error); } }
     finally { clearInterval(timer); polling.abort(); if (transfers.current.get(chip.key) === transfer) transfers.current.delete(chip.key); }
   }
-  function choose(files: FileList | File[] | null, template = t("s16.chat.starter.fileText")) {
+  function choose(files: FileList | File[] | null) {
     // A retained steer resends text only; no file may join the draft until it resolves.
     if (!files?.length || !capabilities?.available || pendingId || draft.pendingSteer) return;
     if (assistant && !workspaceReady) { reviewWorkspace(); return; }
     const id = conversation, selected = [...files];
     if (draft.chips.length + selected.length > capabilities.limits.messageFiles || draft.chips.reduce((sum, chip) => sum + chip.bytes, 0) + selected.reduce((sum, file) => sum + file.size, 0) > capabilities.limits.messageBytes) { setError("file_message_limit"); return; }
     const chips = selected.map(file => ({ key: uid(), file, name: file.name, bytes: file.size, state: "selected" as const }));
-    change(id, draft => ({ ...draft, chips: [...draft.chips, ...chips],
-      text: assistant && !draft.text && !draft.chips.length ? template : draft.text }));
+    change(id, draft => ({ ...draft, chips: [...draft.chips, ...chips] }));
     for (const chip of chips) {
       const extension = chip.name.split(".").at(-1)!.toLowerCase(), limit = capabilities.formats?.find(format => format.extension === extension)?.bytes ?? capabilities.limits.fileBytes;
       if (!chip.bytes || chip.bytes > limit || !capabilities.extensions.includes(extension)) change(id, draft => ({ ...draft, chips: draft.chips.map(current => current.key === chip.key ? { ...current, state: "error", code: "file_type_or_size_unavailable" } : current) }));
@@ -388,8 +375,7 @@ function App() {
   }
   async function remove(chip: Chip) {
     const transfer = transfers.current.get(chip.key); if (transfer) { transfer.cancelled = true; transfer.stop.abort(); }
-    change(conversation, draft => ({ ...draft, chips: draft.chips.filter(current => current.key !== chip.key),
-      text: assistant && draft.chips.length === 1 && [t("s16.chat.starter.fileText"), t("s16.report.samplePrompt")].includes(draft.text) ? "" : draft.text }));
+    change(conversation, draft => ({ ...draft, chips: draft.chips.filter(current => current.key !== chip.key) }));
     if (chip.uploadId && chip.file) try { await client.withdrawUpload(chip.uploadId); } catch (error) { hidePrivate(error); }
   }
   async function selectReceipt(receipt: FileReceipt) {
@@ -457,7 +443,15 @@ function App() {
         if (selectable && (!picked || !current.choices?.some(m => m.model === picked.model && m.efforts.includes(picked.effort)))) return;
       }
       await bindChosen(id);
-      const command = client.prepareMessage(id, query ?? draft.text, draft.chips.map(chip => ({ id: chip.receipt!.id, sha256: chip.receipt!.sha256 })), selectable ? picked : undefined, publicQuery); change(id, draft => ({ ...draft, pending: command })); setSending(true); history.replaceState(null, "", `/s16/chat/${id}#${command.requestId}`);
+      // Attaching never starts work. An explicit Send with an empty caption asks for a summary.
+      let text = query ?? draft.text;
+      if (assistant && !text.trim() && draft.chips.length) {
+        const method = reportTools && currentBot && boot.capabilities.skills?.available
+          ? await reportDefault(client, currentBot.id, t) : null;
+        if (id !== target.current || privacyEpoch.current !== handoffPrivacy || draftsRef.current[id] !== draft) return;
+        text = method ?? t("s16.report.summarize");
+      }
+      const command = client.prepareMessage(id, text, draft.chips.map(chip => ({ id: chip.receipt!.id, sha256: chip.receipt!.sha256 })), selectable ? picked : undefined, publicQuery); change(id, draft => ({ ...draft, pending: command })); setSending(true); history.replaceState(null, "", `/s16/chat/${id}#${command.requestId}`);
       await client.send(command); if (id === target.current) follow.current = true;
       change(id, afterSend); if (id === target.current) { history.replaceState(null, "", `/s16/chat/${id}`); await refresh(id); }
       setVoiceSession(value => value + 1);
@@ -482,7 +476,7 @@ function App() {
   const canStopGitHub = (row: ClientRequest["row"]) => !!row.github && ["active", "waiting_ci", "waiting_review", "waiting_owner", "remediating"].includes(row.github.state);
   const status = (state: string) => t(state === "done" ? "s16.chat.done" : state === "working" || state === "inspecting" ? "s16.chat.working" : state === "understanding" ? "s16.chat.understanding" : state === "received" ? "s16.chat.received" : state === "stopped" ? "s16.chat.stopped" : "s16.chat.hold");
   const artifactCards = (items: FileArtifact[]) => { const epoch = privacyEpoch.current; return items.map(artifact => <ArtifactFileCard key={artifact.id} artifact={artifact} client={client} t={t} html={htmlPreview} onPreview={(file, focus) => { returnFocus.current = focus; setPreview(file); }} onFailure={error => { if (epoch === privacyEpoch.current) hidePrivate(error); }} />); };
-  const fileDetails = (file: FileReceipt) => <details className="source-details"><summary>{t("s16.common.details")}</summary><p>{t("s16.files.original")} · {file.mime} · {file.bytes.toLocaleString()} bytes</p><code>{file.sha256}</code>{file.contract === "s16-file-receipt/v2" && <><p>{t("s16.files.transformed")} · {file.representation.mime} · {file.representation.bytes.toLocaleString()} bytes</p>{file.representation.pages !== null ? <p>{t("s16.files.pages", { count: file.representation.pages })}</p> : <p>{file.representation.originalWidth} × {file.representation.originalHeight} → {file.representation.width} × {file.representation.height} px</p>}<code>{file.representation.sha256}</code></>}</details>;
+  const fileDetails = (file: FileReceipt) => <details className="source-details"><summary>{t("s16.files.about")}</summary><p>{t("s16.files.original")} · {file.mime} · {file.bytes.toLocaleString()} bytes</p><code>{file.sha256}</code>{file.contract === "s16-file-receipt/v2" && <><p>{t("s16.files.transformed")} · {file.representation.mime} · {file.representation.bytes.toLocaleString()} bytes</p>{file.representation.pages !== null ? <p>{t("s16.files.pages", { count: file.representation.pages })}</p> : <p>{file.representation.originalWidth} × {file.representation.originalHeight} → {file.representation.width} × {file.representation.height} px</p>}<code>{file.representation.sha256}</code></>}</details>;
   const handoffView = viewTurn.current, handoffPrivacy = privacyEpoch.current;
   const watchNeedsYou = (vmId: string, title: string, cardId: string, takeoverId: string | null) => { if (handoffView === viewTurn.current && handoffPrivacy === privacyEpoch.current && chatPath()) { needsYouReturnFocus.current = null; closePreview(); setWorkspace({ vmId, title, cardId, takeoverId }); } };
   const voiceEnabled = !searching && !!boot?.capabilities.voice?.available && !authHidden && !connections && !botsPage && !computers && !routines && !memory && !library;
@@ -584,6 +578,41 @@ function App() {
       {notes.map(item => <p key={item.id}><code>{item.tool}</code> · {item.isError ? t("s16.chat.hold") : t("s16.chat.done")}</p>)}
     </details>;
   }
+  function answerText(result: NonNullable<ClientRequest["row"]["result"]>) {
+    return assistant && result.excerptStart ? result.text.slice(0, result.excerptStart) : result.text;
+  }
+  function answerOptions(row: ClientRequest["row"]) {
+    const records = snapshot?.modelUsage?.records.filter(step => step.requestId === row.requestId) ?? [];
+    const evidence = toolEvidence(row);
+    const report = reportTools && currentBot && workspaceReady && row.result && row.state === "done" && !!row.files?.inputs.length &&
+      boot?.capabilities.skills?.available && <ReportMethod client={client} t={t} botId={currentBot.id} onFailure={hidePrivate} onUse={useMethod}
+        schedule={boot.capabilities.routines?.available ? () => openRoutines(null, { conversationId: conversation, instruction: t("s16.report.daily"), nonce: Date.now() }) : undefined} />;
+    const excerpts = assistant && row.result?.excerptStart ? row.result.text.slice(row.result.excerptStart).trim() : "";
+    const navigation = assistant && row.requestId === rows.at(-1)?.requestId &&
+      !row.routine && !row.delegation && !row.github && !row.githubReport && !row.slips.length &&
+      (row.state === "done" || row.serviceNotice === "harness_unavailable") &&
+      <button type="button" className="memory-link recent-toggle" onClick={async () => {
+        try {
+          await client.setRecent(row.requestId, !!row.hiddenFromRecent);
+          if (handoffPrivacy !== privacyEpoch.current) return;
+          await refreshMetadata();
+          if (handoffPrivacy === privacyEpoch.current && target.current === conversation) await refresh(conversation);
+        } catch (error) { if (handoffPrivacy === privacyEpoch.current) hidePrivate(error); }
+      }}>{t(row.hiddenFromRecent ? "s16.chat.showRecent" : "s16.chat.hideRecent")}</button>;
+    if (!navigation && !excerpts && !report && !evidence && !row.skills?.length && !records.length && !snapshot?.modelUsage?.truncated) return null;
+    const body = <>
+      {report}
+      {excerpts && <section className="answer-sources"><strong>{t("s16.artifact.sources")}</strong><p>{excerpts}</p></section>}
+      {snapshot?.modelUsage && <ModelUsage records={records} truncated={snapshot.modelUsage.truncated} t={t} />}
+      {!!row.skills?.length && <details><summary>{t("s16.skills.used", { count: row.skills.length })}</summary><ul>{row.skills.map((use, index) => <li key={index}><code>{use.skillId}</code><br /><code>{use.pin}</code>{use.unitId && <p className="meta">{use.unitId}</p>}</li>)}</ul></details>}
+      {evidence}
+      {navigation}
+    </>;
+    return assistant ? <details className="answer-options">
+      <summary className="icon-button" aria-label={t("s16.chat.options")} title={t("s16.chat.options")}><Icon name="more" /></summary>
+      <div>{body}</div>
+    </details> : body;
+  }
   const activeChild = (state: string) => ["working", "inspecting", "understanding", "received"].includes(state);
   function childSummary(children: { state: string }[]) {
     const done = children.filter(child => child.state === "done").length;
@@ -623,7 +652,7 @@ function App() {
     </dialog>}
     <a className="skip-link" href="#conversation-main">{t("s16.nav.chats")}</a>
     <div className="scrim" aria-hidden="true" onClick={() => setMenu(false)} />
-    <nav className="rail" id="chat-navigation" aria-label={t("s16.common.menu")}><a className="brand" href="/s16"><JitMark /><span>Jit</span></a><button className="rail-item rail-new" onClick={() => navigate(uid())}><Icon name="plus" /><span className="rail-label">{t("s16.chat.new")}</span></button><button type="button" className="rail-item search-entry" aria-keyshortcuts="Meta+K Control+K" aria-current={searching ? "page" : undefined} disabled={!boot?.capabilities.search?.available} onClick={openSearch}><Icon name="search" /><span className="rail-label">{t("s16.search.title")}</span> <kbd>⌘ K</kbd></button>
+    <nav className="rail" id="chat-navigation" aria-label={t("s16.common.menu")}><a className="brand" href="/s16"><JitBloom /><span>Jit</span></a><button className="rail-item rail-new" onClick={() => navigate(uid())}><Icon name="plus" /><span className="rail-label">{t("s16.chat.new")}</span></button><button type="button" className="rail-item search-entry" aria-keyshortcuts="Meta+K Control+K" aria-current={searching ? "page" : undefined} disabled={!boot?.capabilities.search?.available} onClick={openSearch}><Icon name="search" /><span className="rail-label">{t("s16.search.title")}</span> <kbd>⌘ K</kbd></button>
       {!textOnly && <>
       {assistant && !workspaceReady && account?.state === "connected" && <button type="button" className="rail-item" onClick={reviewWorkspace}><Icon name="spark" /><span>{t("s16.assistant.enable")}</span></button>}
       <button className="rail-item files-entry" aria-current={library && libraryAvailable ? "page" : undefined} onClick={() => { if (libraryAvailable) { openLibrary(); return; } if (memory) navigate(conversation); setComputers(false); setConnections(false); setBotsPage(null); setRoutines(false); setSearching(false); setLibrary(true); setMenu(false); }}><Icon name="file" /><span className="rail-label">{t("s16.nav.artifacts")}</span></button>
@@ -654,6 +683,9 @@ function App() {
         {account?.available && <button type="button" className="rail-item account-entry" onClick={() => { preferences.current?.close(); openCodexSettings(); }} aria-haspopup="dialog">
           <Icon name="plug" /><span className="rail-label">{t(account.state === "connected" ? "s16.codex.ready" : "s16.codex.title")}</span>{account.state === "connected" && <Icon name="check" />}
         </button>}
+        {reportTools && workspaceReady && chatView && currentBot && boot?.capabilities.skills?.available &&
+          <ReportMethod key={conversation} client={client} t={t} botId={currentBot.id} onFailure={hidePrivate}
+            onUse={text => { preferences.current?.close(); useMethod(text); }} library />}
         {assistant && <details className="tool-menu" onClickCapture={event => {
           if (event.target instanceof Element && event.target.closest("button,a")) preferences.current?.close();
         }}>
@@ -679,29 +711,29 @@ function App() {
         {error && <div ref={notice} tabIndex={-1} role="alert" className="notice"><p>{t(authHidden ? "s16.common.authenticationRequired" : "s16.common.error")}</p></div>}
         {boot?.capabilities.search?.available ? <SearchView key={privacyEpoch.current} client={client} t={t} locale={locale} kinds={boot.capabilities.search.kinds} bots={roster.map(bot => ({ id: bot.id, name: botName(t, bot) }))} pending={searchPending} onPendingChange={setSearchPending} onOpen={openSearchSource} onClose={() => navigate(conversation)} onFailure={hidePrivate} /> : !error && <p role="status">{t(boot ? "s16.common.error" : "s16.common.loading")}</p>}
       </div> : connections ? <div className="memory-main">
-        {error && <div ref={notice} tabIndex={-1} role="alert" className="notice"><p>{t(authHidden ? "s16.common.authenticationRequired" : "s16.common.error")}</p><details><summary>{t("s16.common.details")}</summary><code>{error}</code></details></div>}
+        {error && <div ref={notice} tabIndex={-1} role="alert" className="notice"><p>{t(authHidden ? "s16.common.authenticationRequired" : "s16.common.error")}</p>{!assistant && <details><summary>{t("s16.common.details")}</summary><code>{error}</code></details>}</div>}
         {boot ? <ConnectionsView key={`${privacyEpoch.current}:${connectionSeed?.requestId ?? ""}`} client={client} t={t} locale={locale} available={!!boot.capabilities.connections?.available} skillsAvailable={!!boot.capabilities.skills?.available} seed={connectionSeed} oauth={oauthReturn()} onFailure={hidePrivate} onOpenConversation={navigate} /> : !error && <p role="status">{t("s16.common.loading")}</p>}
       </div> : botsPage ? <div className="memory-main">
-        {error && <div ref={notice} tabIndex={-1} role="alert" className="notice"><p>{t(authHidden ? "s16.common.authenticationRequired" : "s16.common.error")}</p><details><summary>{t("s16.common.details")}</summary><code>{error}</code></details></div>}
+        {error && <div ref={notice} tabIndex={-1} role="alert" className="notice"><p>{t(authHidden ? "s16.common.authenticationRequired" : "s16.common.error")}</p>{!assistant && <details><summary>{t("s16.common.details")}</summary><code>{error}</code></details>}</div>}
         {boot ? <BotsView key={privacyEpoch.current} client={client} t={t} locale={locale} available={!!boot.capabilities.bots?.available} modelsAvailable={!!boot.capabilities.models?.available} page={botsPage} onNavigate={openBots} onStartChat={startChat} onOpenConversation={navigate} onChanged={() => { if (handoffPrivacy === privacyEpoch.current) void refreshMetadata(); }} onFailure={hidePrivate} /> : !error && <p role="status">{t("s16.common.loading")}</p>}
       </div> : computers ? <div className="memory-main">
-        {error && <div ref={notice} tabIndex={-1} role="alert" className="notice"><p>{t(authHidden ? "s16.common.authenticationRequired" : "s16.common.error")}</p><details><summary>{t("s16.common.details")}</summary><code>{error}</code></details></div>}
+        {error && <div ref={notice} tabIndex={-1} role="alert" className="notice"><p>{t(authHidden ? "s16.common.authenticationRequired" : "s16.common.error")}</p>{!assistant && <details><summary>{t("s16.common.details")}</summary><code>{error}</code></details>}</div>}
         {boot ? <ComputersView key={privacyEpoch.current} client={client} t={t} locale={locale} names={Object.fromEntries(roster.filter(bot => !bot.main).map(bot => [bot.id, bot.name]))} available={!!boot.capabilities.computers?.available} files={!!(boot.capabilities.computers?.available && boot.capabilities.computers.files)} screen={!!(boot.capabilities.computers?.available && boot.capabilities.computers.screen)} onFailure={hidePrivate} /> : !error && <p role="status">{t("s16.common.loading")}</p>}
       </div> : routines ? <div className="memory-main">
-        {error && <div ref={notice} tabIndex={-1} role="alert" className="notice"><p>{t(authHidden ? "s16.common.authenticationRequired" : "s16.common.error")}</p><details><summary>{t("s16.common.details")}</summary><code>{error}</code></details></div>}
+        {error && <div ref={notice} tabIndex={-1} role="alert" className="notice"><p>{t(authHidden ? "s16.common.authenticationRequired" : "s16.common.error")}</p>{!assistant && <details><summary>{t("s16.common.details")}</summary><code>{error}</code></details>}</div>}
         {boot ? <RoutinesView key={`${privacyEpoch.current}:${routineId ?? ""}`} client={client} t={t} locale={locale} available={!!boot.capabilities.routines?.available} artifacts={!!(boot.capabilities.routines?.available && boot.capabilities.routines.reactions.artifacts)} initialRoutine={routinesPath()?.[1] ?? null} seed={routineSeed} onFailure={hidePrivate} onOpenConversation={navigate} onAttention={value => { if (handoffPrivacy === privacyEpoch.current) setRoutineAttention(value); }} onSelect={id => { if (routinesPath()) history.replaceState(null, "", `/s16/routines${id ? '/' + id : ''}`); }} /> : !error && <p role="status">{t("s16.common.loading")}</p>}
       </div> : memory ? <div className="memory-main">
-        {error && <div ref={notice} tabIndex={-1} role="alert" className="notice"><p>{t(authHidden ? "s16.common.authenticationRequired" : "s16.common.error")}</p><details><summary>{t("s16.common.details")}</summary><code>{error}</code></details></div>}
+        {error && <div ref={notice} tabIndex={-1} role="alert" className="notice"><p>{t(authHidden ? "s16.common.authenticationRequired" : "s16.common.error")}</p>{!assistant && <details><summary>{t("s16.common.details")}</summary><code>{error}</code></details>}</div>}
         {boot ? <MemoryView key={`${privacyEpoch.current}:${memoryClaim ?? ""}`} client={client} t={t} locale={locale} available={!!boot.capabilities.memory?.available} initialClaim={memoryPath() ? recoveryHash() ?? null : null} onFailure={hidePrivate} onOpenConversation={navigate} onSelect={claim => { if (memoryPath()) history.replaceState(null, "", `/s16/memory${claim ? '#' + claim : ''}`); }} /> : !error && <p role="status">{t("s16.common.loading")}</p>}
       </div> : library && (libraryAvailable || !boot && artifactsPath()) ? <div className="memory-main">
-        {error && <div ref={notice} tabIndex={-1} role="alert" className="notice"><p>{t(authHidden ? "s16.common.authenticationRequired" : "s16.common.error")}</p><details><summary>{t("s16.common.details")}</summary><code>{error}</code></details></div>}
+        {error && <div ref={notice} tabIndex={-1} role="alert" className="notice"><p>{t(authHidden ? "s16.common.authenticationRequired" : "s16.common.error")}</p>{!assistant && <details><summary>{t("s16.common.details")}</summary><code>{error}</code></details>}</div>}
         {boot ? <ArtifactLibrary key={`${privacyEpoch.current}:${libraryArtifact ?? ""}`} refresh={libraryRefresh} client={client} t={t} locale={locale} revisions={artifactCaps?.revisions === true && !!capabilities?.available} html={htmlPreview} initialArtifact={artifactsPath()?.[1] ?? null} onFailure={hidePrivate} onOpenConversation={navigate} onRevise={reviseArtifact} onSelect={artifact => { if (artifactsPath()) history.replaceState(null, "", `/s16/artifacts${artifact ? '/' + artifact : ''}`); }} /> : !error && <p role="status">{t("s16.common.loading")}</p>}
       </div> : <>
       <div className="transcript" ref={transcript} onScroll={event => {
         const list = event.currentTarget;
         if (snapshot) follow.current = list.scrollHeight - list.scrollTop - list.clientHeight < 72;
       }} aria-busy={!snapshot && !error}>
-        {error && <div ref={notice} tabIndex={-1} role="alert" className="notice"><p>{t(authHidden ? "s16.common.authenticationRequired" : "s16.common.error")}</p><details><summary>{t("s16.common.details")}</summary><code>{error}</code></details></div>}
+        {error && <div ref={notice} tabIndex={-1} role="alert" className="notice"><p>{t(authHidden ? "s16.common.authenticationRequired" : "s16.common.error")}</p>{!assistant && <details><summary>{t("s16.common.details")}</summary><code>{error}</code></details>}</div>}
         {!snapshot && !error && <p role="status">{t("s16.common.loading")}</p>}
         {boot?.policyUpdate && (!assistant || workspaceReady) && !library && <section className="notice policy-update" aria-labelledby="policy-update-title"><h2 id="policy-update-title">{t("s16.policy.updateTitle")}</h2><p>{t("s16.policy.updateBody")}</p><a className="button-link" href="/rules">{t("s16.policy.review")}</a></section>}
         {library ? <section><h2>{t("s16.artifact.current")}</h2>{artifactCards(rows.flatMap(row => row.files?.artifacts ?? []))}{!rows.some(row => row.files?.artifacts.length) && <p>{t("s16.artifact.empty")}</p>}</section> : <>
@@ -712,19 +744,11 @@ function App() {
               {t(account.state === "signedOut" ? "s16.codex.link" : account.state === "review" ? "s16.codex.reviewButton" : "s16.codex.manage")} <Icon name="external" />
             </button>
           </div> : null}
-          {reportTools && currentBot && !draft.text && !draft.chips.length && !pendingId && <div className="first-report">
-            <button type="button" className="sample-report" onClick={() => {
-              if (!workspaceReady) { reviewWorkspace(); return; }
-              choose([new File(["week,views,saves\n1,1200,100\n2,1500,128\n"], "Jit-sample.csv", { type: "text/csv" })], t("s16.report.samplePrompt"));
-            }}><Icon name="file" />{t("s16.report.example")}</button>
-            {workspaceReady && boot?.capabilities.skills?.available && <ReportMethod key={conversation} client={client}
-              t={t} botId={currentBot.id} onFailure={hidePrivate} onUse={useMethod} library />}
-          </div>}
           {!assistant && !snapshot.groupName && roster.filter(bot => bot.state === "active").length > 1 && <label className="talk-to">{t("s16.bots.talkTo")} <select value={currentBot?.id ?? ""} onChange={event => { const value = event.target.value; setChosenBot(current => ({ ...current, [conversation]: value })); }}>{roster.filter(bot => bot.state === "active").map(bot => <option key={bot.id} value={bot.id}>{botName(t, bot)}</option>)}</select></label>}</div>}
           {snapshot?.needsYouCards?.filter(card => !rows.some(row => row.requestId === card.requestId)).map(card => <ComputerNeedsYouCard key={card.id} card={card} botName={nameOf(currentBot?.id)} onWatch={watchNeedsYou} onViewContinuation={id => void viewContinuation(id)} client={client} t={t} refresh={() => void refresh()} onFailure={hidePrivate} />)}
           {snapshot?.browserCards?.filter(card => !rows.some(row => row.requestId === card.requestId)).map(card => <BrowserActionCard key={card.id} card={card} client={client} t={t} refresh={() => void refresh()} onFailure={hidePrivate} />)}
-          {rows.map(row => <article className="exchange" id={`request-${row.requestId}`} tabIndex={-1} key={row.requestId}><div className={`${row.computerContinuation ? "continuation-message" : "owner-message"} ${row.routine ? "routine-message" : ""} ${row.delegation ? "assignment-message" : ""}`}>{row.computerContinuation && <p className="meta">{t("s16.continuation.label")}</p>}{row.delegation && <p className="meta">{t("s16.bots.assignmentFrom", { name: nameOf(row.delegation.fromBotId) })} · <button type="button" className="memory-link" onClick={() => navigate(row.delegation!.parentConversationId)}>{t("s16.bots.openChild")}</button></p>}{row.routine && <button type="button" className="memory-link routine-badge" onClick={() => openRoutines(row.routine!.routineId)}>{t("s16.chat.routineRun")}</button>}<p>{row.ownerMessage}</p>{!!row.steers?.length && <ul className="steers" aria-label={t("s16.steer.label")}>{row.steers.map(item => <li key={item.id} className={`steer steer-${item.state}`}><p>{item.text}</p><span className="steer-state">{t(`s16.steer.${item.state}`)}</span>{item.state === "unapplied" && <button type="button" className="memory-link" onClick={() => reuseSteer(item)}>{t("s16.steer.resend")}</button>}</li>)}</ul>}{row.files?.inputs.map(file => <div className="source-chip" key={file.id}><span>{file.name} · {file.bytes.toLocaleString()} bytes</span>{fileDetails(file)}<button disabled={!!pendingId || draft.chips.some(chip => chip.receipt?.id === file.id)} onClick={() => void selectReceipt(file)}>{t("s16.files.useNext")}</button><button title={t("s16.files.withdrawImpact")} onClick={() => void client.withdrawUpload(file.id).then(() => refresh()).catch(error => hidePrivate(error))}>{t("s16.files.withdraw")}</button></div>)}</div>
-            <div className="bot-message" data-working={row.progress.active && !paused(row) || undefined}><div className="bot-head"><BotAvatar chat name={row.delegation?.kind === "temporary" ? t("s16.bots.temporary") : nameOf(row.delegation?.botId ?? row.responderId ?? currentBot?.id)} main={row.responderId ? !!roster.find(bot => bot.id === row.responderId)?.main : row.delegation ? row.delegation.kind !== "temporary" && !!roster.find(bot => bot.id === row.delegation!.botId)?.main : !currentBot || currentBot.main} /><strong>{row.delegation?.kind === "temporary" ? t("s16.bots.temporary") : nameOf(row.delegation?.botId ?? row.responderId ?? currentBot?.id)}</strong>{(!assistant || row.state !== "done") && <span role="status" className={`status status-${row.state}`}>{paused(row) ? t("s16.control.paused") : status(row.state)}</span>}</div>{row.result ? (row.routine && /^\s*\{\s*"outcome"\s*:\s*"no_update"\s*\}\s*$/.test(row.result.text) ? <p className="result">{t("s16.chat.nothingNew")}</p> : <Markdown className="result" text={row.result.text} />) : row.files && row.state === "received" ? <p>{t("s16.chat.receivedFiles")}</p> : row.progress.active && !paused(row) ? <div className="thinking" aria-hidden="true"><span /><span /><span /></div> : null}
+          {rows.map(row => <article className="exchange" id={`request-${row.requestId}`} tabIndex={-1} key={row.requestId}><div className={`${row.computerContinuation ? "continuation-message" : "owner-message"} ${row.routine ? "routine-message" : ""} ${row.delegation ? "assignment-message" : ""}`}>{row.computerContinuation && <p className="meta">{t("s16.continuation.label")}</p>}{row.delegation && <p className="meta">{t("s16.bots.assignmentFrom", { name: nameOf(row.delegation.fromBotId) })} · <button type="button" className="memory-link" onClick={() => navigate(row.delegation!.parentConversationId)}>{t("s16.bots.openChild")}</button></p>}{row.routine && <button type="button" className="memory-link routine-badge" onClick={() => openRoutines(row.routine!.routineId)}>{t("s16.chat.routineRun")}</button>}<p>{row.ownerMessage}</p>{!!row.steers?.length && <ul className="steers" aria-label={t("s16.steer.label")}>{row.steers.map(item => <li key={item.id} className={`steer steer-${item.state}`}><p>{item.text}</p><span className="steer-state">{t(`s16.steer.${item.state}`)}</span>{item.state === "unapplied" && <button type="button" className="memory-link" onClick={() => reuseSteer(item)}>{t("s16.steer.resend")}</button>}</li>)}</ul>}{row.files?.inputs.map(file => <div className="source-chip" key={file.id}><details className="file-options" open={!assistant}><summary><Icon name="file" />{file.name}<Icon name="chevron" /></summary>{fileDetails(file)}<button disabled={!!pendingId || draft.chips.some(chip => chip.receipt?.id === file.id)} onClick={() => void selectReceipt(file)}>{t("s16.files.useNext")}</button><button title={t("s16.files.withdrawImpact")} onClick={() => void client.withdrawUpload(file.id).then(() => refresh()).catch(error => hidePrivate(error))}>{t("s16.files.withdraw")}</button></details></div>)}</div>
+            <div className="bot-message" data-working={row.progress.active && !paused(row) || undefined}><div className="bot-head"><BotAvatar chat name={row.delegation?.kind === "temporary" ? t("s16.bots.temporary") : nameOf(row.delegation?.botId ?? row.responderId ?? currentBot?.id)} main={row.responderId ? !!roster.find(bot => bot.id === row.responderId)?.main : row.delegation ? row.delegation.kind !== "temporary" && !!roster.find(bot => bot.id === row.delegation!.botId)?.main : !currentBot || currentBot.main} /><strong>{row.delegation?.kind === "temporary" ? t("s16.bots.temporary") : nameOf(row.delegation?.botId ?? row.responderId ?? currentBot?.id)}</strong>{(!assistant || !row.serviceNotice && row.state !== "done" && row.state !== "unsupported" && row.state !== "blocked" && row.state !== "denied" && row.state !== "partial") && <span role="status" className={`status status-${row.state}`}>{paused(row) ? t("s16.control.paused") : status(row.state)}</span>}</div>{row.result ? (row.routine && /^\s*\{\s*"outcome"\s*:\s*"no_update"\s*\}\s*$/.test(row.result.text) ? <p className="result">{t("s16.chat.nothingNew")}</p> : <Markdown className="result" text={answerText(row.result)} />) : row.files && row.state === "received" ? <p>{t("s16.chat.receivedFiles")}</p> : row.progress.active && !paused(row) ? <div className="thinking" aria-hidden="true"><span /><span /><span /></div> : null}
               {row.githubReport && <p className="limits">{t(row.result?.text === "—" ? "s16.github.noneReady" : "s16.github.readyIssues")}</p>}
               {row.github && <div className="limits" role="status">
                 <p>{t("s16.github.verified", { count: row.github.tests })}</p>
@@ -738,12 +762,9 @@ function App() {
                 {canStopGitHub(row) &&
                   <button className="stop-work" onClick={() => void stopRequest(row.requestId)}>{t("s16.github.stop")}</button>}
               </div>}
-              {row.result && <div className="message-actions"><button type="button" className={copied === row.requestId ? "icon-button copied" : "icon-button"} aria-label={t(copied === row.requestId ? "s16.chat.copied" : "s16.chat.copy")} title={t(copied === row.requestId ? "s16.chat.copied" : "s16.chat.copy")} onClick={() => copyReply(row.requestId, row.result!.text)}><Icon name={copied === row.requestId ? "check" : "copy"} /></button></div>}
-              {reportTools && currentBot && workspaceReady && row.result && row.state === "done" && !!row.files?.inputs.length &&
-                boot?.capabilities.skills?.available && <ReportMethod client={client} t={t} botId={currentBot.id} onFailure={hidePrivate} onUse={useMethod}
-                  schedule={boot.capabilities.routines?.available ? () => openRoutines(null, { conversationId: conversation, instruction: t("s16.report.daily"), nonce: Date.now() }) : undefined} />}
+              {row.result && <div className="message-actions"><button type="button" className={copied === row.requestId ? "icon-button copied" : "icon-button"} aria-label={t(copied === row.requestId ? "s16.chat.copied" : "s16.chat.copy")} title={t(copied === row.requestId ? "s16.chat.copied" : "s16.chat.copy")} onClick={() => copyReply(row.requestId, answerText(row.result!))}><Icon name={copied === row.requestId ? "check" : "copy"} /></button>{assistant && answerOptions(row)}</div>}
+              {(!assistant || !row.result) && answerOptions(row)}
               {voiceEnabled && !call.active && row.result && <button type="button" className="memory-link voice-listen" onClick={() => voice.playing === row.requestId ? voice.cancel() : void voice.play({ requestId: row.requestId, revision: row.revision, text: row.result!.text })}><Icon name="speaker" />{t(voice.playing === row.requestId ? "s16.voice.interrupt" : "s16.voice.listen")}</button>}
-              {snapshot?.modelUsage && <ModelUsage records={snapshot.modelUsage.records.filter(step => step.requestId === row.requestId)} truncated={snapshot.modelUsage.truncated} t={t} />}
               {artifactCards(row.files?.artifacts ?? [])}{!!row.memory?.retained.length && <p className="limits">{boot?.capabilities.memory?.available ? <button type="button" className="memory-link" onClick={() => openMemory(row.memory!.retained[0]!.id)}>{t("s16.memory.review", { count: row.memory.retained.length })}</button> : <a href={`/memory?claim=${encodeURIComponent(row.memory.retained[0]!.id)}`}>{t("s16.memory.review", { count: row.memory.retained.length })}</a>}</p>}{(row.progress.active || row.control) && <div className="work-controls">
                 <WorkPause key={row.control?.version} row={row} t={t} onControl={changePause} />
                 {hasScreen && !studio && <button type="button" className="view-work" onClick={() => openWorkspace(row.requestId)}><Icon name="computer" />{t("s16.workspace.title")}</button>}
@@ -761,9 +782,7 @@ function App() {
                         composer.current?.focus();
                       } : undefined}
                     accountAvailable={!!boot?.capabilities.codexAccount} onAccount={openCodexSettings} />
-                : row.needsYou && <div className="notice">{row.needsYou.code === "skill_private_computer_required" ? <><p>{t("s16.skills.privateComputerRequired")}</p>{boot?.capabilities.computers?.available ? <button type="button" onClick={openComputers}>{t("s16.nav.computers")}</button> : <p>{t("s16.skills.privateComputerUnavailable")}</p>}</> : <p>{t("s16.chat.hold")}</p>}{row.needsYou.slip && <a href={`/actions/${row.needsYou.slip.action.id}`}>{t("s16.chat.review")}</a>}<details><summary>{t("s16.common.details")}</summary><code>{row.needsYou.code}</code></details></div>}
-              {!!row.skills?.length && <details><summary>{t("s16.skills.used", { count: row.skills.length })}</summary><ul>{row.skills.map((use, index) => <li key={index}><code>{use.skillId}</code><br /><code>{use.pin}</code>{use.unitId && <p className="meta">{use.unitId}</p>}</li>)}</ul></details>}
-              {toolEvidence(row)}
+                : row.needsYou && <div className="notice">{row.needsYou.code === "skill_private_computer_required" ? <><p>{t("s16.skills.privateComputerRequired")}</p>{boot?.capabilities.computers?.available ? <button type="button" onClick={openComputers}>{t("s16.nav.computers")}</button> : <p>{t("s16.skills.privateComputerUnavailable")}</p>}</> : <p>{t("s16.chat.hold")}</p>}{row.needsYou.slip && <a href={`/actions/${row.needsYou.slip.action.id}`}>{t("s16.chat.review")}</a>}{!assistant && <details><summary>{t("s16.common.details")}</summary><code>{row.needsYou.code}</code></details>}</div>}
               {row.responderId && row.question && <p role="status">{t("s16.groups.address")}</p>}
               {/* DELEG16-01: assignments this request handed to other Bots, with their own state; stopping one leaves the others. */}
               {!!row.children?.length && <section className="children" aria-label={t("s16.bots.children")}><details open={!assistant && !row.responderId}>
@@ -803,9 +822,9 @@ function App() {
         </div>
       </dialog>}
       <form className="composer" onSubmit={event => { event.preventDefault(); void send(); }} onDragOver={event => event.preventDefault()} onDrop={event => { event.preventDefault(); if (!textOnly) choose(event.dataTransfer.files); }}>
-        <div className="chips" aria-live="polite">{boot && draft.chips.map(chip => <div className="upload-chip" key={chip.key}><span>{chip.name} · {chip.bytes.toLocaleString()} bytes</span><small>{chip.state === "validating" ? t("s16.files.validating") : chip.state === "uploading" ? t("s16.files.uploading", { name: chip.name }) : chip.state === "ready" ? t("s16.files.ready") : chip.state === "error" ? t("s16.files.failed") : t("s16.files.selected")}</small>{(chip.state === "uploading" || chip.state === "validating") && <progress aria-label={chip.state === "validating" ? t("s16.files.validating") : t("s16.files.uploading", { name: chip.name })} />}{chip.receipt && fileDetails(chip.receipt)}{chip.state === "error" && <><code>{chip.code}</code><button type="button" onClick={() => void upload(conversation, chip)}>{t("s16.files.recover")}</button></>}<button type="button" aria-label={t("s16.files.removeFromMessage", { name: chip.name })} onClick={() => void remove(chip)}><Icon name="close" /></button></div>)}</div>
+        <div className="chips" aria-live="polite">{boot && draft.chips.map(chip => <div className="upload-chip" key={chip.key}><span>{chip.name}{!assistant && ` · ${chip.bytes.toLocaleString()} bytes`}</span><small>{chip.state === "validating" ? t("s16.files.validating") : chip.state === "uploading" ? t("s16.files.uploading", { name: chip.name }) : chip.state === "ready" ? t("s16.files.ready") : chip.state === "error" ? t("s16.files.failed") : t("s16.files.selected")}</small>{(chip.state === "uploading" || chip.state === "validating") && <progress aria-label={chip.state === "validating" ? t("s16.files.validating") : t("s16.files.uploading", { name: chip.name })} />}{chip.receipt && !assistant && fileDetails(chip.receipt)}{chip.state === "error" && <>{!assistant && <code>{chip.code}</code>}<button type="button" onClick={() => void upload(conversation, chip)}>{t("s16.files.recover")}</button></>}<button type="button" aria-label={t("s16.files.removeFromMessage", { name: chip.name })} onClick={() => void remove(chip)}><Icon name="close" /></button></div>)}</div>
         {archivedBot && <p className="notice" role="status">{t("s16.bots.archivedChat", { name: currentBot ? botName(t, currentBot) : "" })}</p>}
-        {steerMode && <p className="steer-hint" role="status">{t(harnessChat ? "s16.harness.followUp" : "s16.steer.hint")} {!draft.pendingSteer && <button type="button" className="memory-link" onClick={separateConversation}>{t("s16.steer.newChat")}</button>}</p>}<label className="visually-hidden" htmlFor="message">{t("s16.chat.prompt")}</label><textarea ref={composer} id="message" rows={1} value={boot ? draft.text : ""} disabled={!boot || !!pendingId || !!draft.pendingSteer || archivedBot} placeholder={t(assistant ? "s16.assistant.automatic" : "s16.chat.prompt")} onChange={event => change(conversation, draft => ({ ...draft, text: event.target.value }))} onPaste={event => { if (event.clipboardData.files.length) { event.preventDefault(); if (!textOnly) choose(event.clipboardData.files); } }} onKeyDown={event => { if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing && event.keyCode !== 229) { event.preventDefault(); void send(); } }} />
+        {steerMode && <p className="steer-hint" role="status">{t(harnessChat ? "s16.harness.followUp" : "s16.steer.hint")} {!draft.pendingSteer && <button type="button" className="memory-link" onClick={separateConversation}>{t("s16.steer.newChat")}</button>}</p>}<label className="visually-hidden" htmlFor="message">{t("s16.chat.prompt")}</label><textarea ref={composer} id="message" rows={1} value={boot ? draft.text : ""} disabled={!boot || !!pendingId || !!draft.pendingSteer || archivedBot} placeholder={t(assistant ? draft.chips.length ? "s16.report.summarize" : "s16.assistant.automatic" : "s16.chat.prompt")} onChange={event => change(conversation, draft => ({ ...draft, text: event.target.value }))} onPaste={event => { if (event.clipboardData.files.length) { event.preventDefault(); if (!textOnly) choose(event.clipboardData.files); } }} onKeyDown={event => { if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing && event.keyCode !== 229) { event.preventDefault(); void send(); } }} />
         {pendingId && !sending && <div className="notice"><p>{t(draft.recoveryId && draft.notFound ? "s16.chat.originalNotFound" : "s16.chat.unknown")}</p><button type="button" onClick={() => void recover()}>{t("s16.chat.recover")}</button>{draft.notFound && (draft.pending ? <button type="button" onClick={() => void resend()}>{"web" in draft.pending && draft.pending.web ? t("s16.assistant.search") + " · " + draft.pending.text : t("s16.chat.resend")}</button> : <button type="button" onClick={composeReplacement}>{t("s16.chat.composeReplacement")}</button>)}<code>{pendingId}</code></div>}
         {voiceEnabled && !call.active && <VoiceControls voice={voice} t={t} canCapture={canCapture} />}
         {callEnabled && <VoiceCallControls call={call} t={t} canStart={canCapture} />}
@@ -824,13 +843,6 @@ function App() {
           <details className="composer-info"><summary className="icon-button" aria-label={t("s16.files.about")} title={t("s16.files.about")}><Icon name="info" /></summary><div className="composer-info-body"><p className="limits">{capabilities?.available ? t("s16.files.limits", { count: capabilities.limits.messageFiles, bytes: (capabilities.textBytes ?? capabilities.limits.fileBytes).toLocaleString() }) : t("s16.files.unavailable")}</p>{capabilities?.available && <>{capabilities.binary && <p className="limits">{t("s16.files.binaryLimits", { formats: capabilities.extensions.filter(ext => ["pdf", "png", "jpg", "jpeg"].includes(ext)).join(", "), bytes: capabilities.binary.limits.originalBytes.toLocaleString(), pages: capabilities.binary.limits.pages, pixels: capabilities.binary.limits.pixels.toLocaleString(), dimension: capabilities.binary.limits.dimension })}</p>}<p className="limits">{t(capabilities.memoryContract === "s16-file-memory/v1" ? "s16.files.memoryEnabled" : "s16.files.memory")}</p>{capabilities.unavailableBinary && <p className="limits">{t(capabilities.unavailableBinary === "sanitizer_unavailable" ? "s16.files.parserUnavailable" : "s16.files.imagesUnavailable")}</p>}</>}</div></details></>}
           <button className="primary send" type="submit" aria-label={t(sending ? "s16.chat.sending" : steerMode ? "s16.steer.send" : "s16.chat.send")} title={t(sending ? "s16.chat.sending" : steerMode ? "s16.steer.send" : "s16.chat.send")} disabled={!boot || sending || archivedBot || !!pendingId || draft.chips.some(chip => chip.state !== "ready") || (!draft.text.trim() && !draft.chips.length) || !!(selectable && choices && picked && !choices.some(m => m.model === picked.model && m.efforts.includes(picked.effort)))}><Icon name="send" /></button></div>
       </form>
-      {chatView && snapshot && !rows.length && !library && !needsAccount && !archivedBot && !pendingId && !textOnly && <div className="starters" hidden={!!draft.text || !!draft.chips.length}>{(assistant && selectable ? quickStarts : starters).map(item => <button type="button" key={item.label} className="starter" data-task={item.icon} onClick={() => {
-            if (assistant && item.label === "s16.chat.starter.file") {
-              if (!workspaceReady) { reviewWorkspace(); return; }
-              picker.current?.click();
-              return;
-            }
-            change(conversation, current => ({ ...current, text: t(item.text) })); requestAnimationFrame(() => { const field = composer.current; field?.focus(); field?.setSelectionRange(field.value.length, field.value.length); }); }}><TaskArt name={item.icon} /><span>{t(item.label)}</span></button>)}</div>}
       <p className="composer-hint">{t("s16.common.keyboard")}</p></>}
     </main>
     {studio && <ChatWorkspace key={conversation} target={studio} t={t} client={client} botName={nameOf} botId={assistant ? currentBot?.id : undefined}

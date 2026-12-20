@@ -20,7 +20,17 @@ run("first file, reviewed method, another file draft, correction, rollback and r
     });
     const start = performance.now();
     await page.goto(origin + "/s16/chat/conversation");
-    await page.locator(".sample-report").click();
+    await page.locator(".empty-mark").waitFor();
+    expect(await page.locator(".starter,.sample-report,.first-report").count()).toBe(0);
+    const attach = async () => {
+      await page.locator(".composer input[type=file]").setInputFiles({
+        name: "Campaign.csv", mimeType: "text/csv", buffer: Buffer.from("week,views,saves\n1,1200,100\n2,1500,128\n"),
+      });
+      await page.waitForFunction(() => !document.querySelector<HTMLButtonElement>("button.send")?.disabled);
+      expect(await page.locator("#message").inputValue()).toBe("");
+      expect(await page.locator(".upload-chip summary").count()).toBe(0);
+    };
+    await attach();
     await page.waitForFunction(() => !document.querySelector<HTMLButtonElement>("button.send")?.disabled);
     expect(file.length).toBeGreaterThan(0);
     expect(f.state.turns).toBe(0);
@@ -30,18 +40,26 @@ run("first file, reviewed method, another file draft, correction, rollback and r
     await page.locator(".result").first().waitFor();
     expect(await page.locator(".result").first().innerText()).toContain("128");
     expect(performance.now() - start).toBeLessThan(300000);
-    const sheet = page.locator(".method-sheet");
-    await page.locator(".method-toggle").click();
-    const confirm = async () => {
+    expect(await page.locator(".exchange .source-details:visible,.exchange .model-usage:visible,.exchange .method-toggle:visible").count()).toBe(0);
+    expect(await page.locator(".exchange").innerText()).not.toContain("Details");
+    expect(await page.locator(".exchange").innerText()).not.toContain("2,1500,128");
+    const sheet = page.locator("main .method-sheet");
+    const options = async () => {
+      await page.locator(".answer-options > summary").first().click();
+      await page.locator("main .method-toggle").first().click();
+    };
+    await options();
+    expect(await page.locator(".answer-sources").innerText()).toContain("2,1500,128");
+    const confirm = async (first = false) => {
       await sheet.locator(".prepare-method").click();
-      await sheet.locator(".activate-method").click();
+      if (first) await sheet.locator(".activate-method").click();
       await sheet.locator(".use-method").waitFor();
       const { items } = await (await f.request("skills")).json();
       expect(items[0].record.review.executable).toBe(false);
       expect(items[0].record.review.availability.kind).toBe("bots");
       return items[0].record.activePin;
     };
-    const pin = await confirm();
+    const pin = await confirm(true);
     await sheet.locator(".method-actions").first().locator("button").last().click();
     expect(await confirm()).not.toBe(pin);
     await sheet.getByText("Restore previous method").click();
@@ -51,13 +69,20 @@ run("first file, reviewed method, another file draft, correction, rollback and r
     const draft = await page.locator("#message").inputValue();
     expect(draft).toContain("three findings");
     expect(draft).not.toContain("128");
+    await page.locator("#message").fill("");
+    await attach();
+    f.state.calls = [{ tool: "file_read", arguments: { id: file, offset: 0 } }];
+    await page.locator("button.send").click();
+    await page.locator(".result").nth(1).waitFor();
+    expect(await page.locator(".owner-message").nth(1).innerText()).toContain("three findings");
+    expect(f.state.turns).toBe(2);
     await page.reload();
-    await page.locator(".method-toggle").click();
+    await options();
     await sheet.locator(".schedule-method").click();
     await page.locator(".routine-sheet").waitFor();
     expect(await page.locator(".routine-sheet").innerText()).not.toContain("Jit-sample.csv");
     await page.goto(origin + "/s16/chat/conversation");
-    await page.locator(".method-toggle").click();
+    await options();
     await sheet.locator(".disable-method").click();
     await sheet.waitFor({ state: "hidden" });
     expect((await (await f.request("skills")).json()).items[0].record.state).toBe("revoked");

@@ -204,6 +204,10 @@ export interface ConversationRequest {
   routine?: ConversationRoutinePin;
   /** Present only on a delegated child; immutable for the request's lifetime. */
   delegation?: ConversationDelegationPin;
+  /** Cosmetic owner choice on this turn. A later message makes the conversation recent again. */
+  hiddenFromRecent?: true;
+  /** UTF-16 boundary of host-verified excerpts in a completed read-only file summary. */
+  excerptStart?: number;
   modelCalls: number; toolCalls: number; result: string | null; usage: HostRunUsage | null;
   /** Usage evidence of the latest interpretation run, kept on failure too. Absent before MODEL15-02. */
   interpretationUsage?: HostRunUsage;
@@ -236,7 +240,7 @@ export interface ResearchTools extends ConversationTools {
   /** Only validated, selected pixels may accompany a tool response. */
   images(): readonly string[];
   /** Host-generated results cite actual observations and distinguish held and failed effects. */
-  finish(raw: string): { text: string; partial: boolean };
+  finish(raw: string): { text: string; partial: boolean; excerptStart?: number };
   effectsKnown(): boolean;
 }
 

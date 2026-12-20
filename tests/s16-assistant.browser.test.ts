@@ -22,15 +22,12 @@ for (const [name, engine, executablePath] of [
       page.setDefaultTimeout(7000);
       await page.context().addCookies([{ name: "jit_s14", value: f.cookie, url: origin, httpOnly: true, sameSite: "Strict" }]);
       await page.goto(origin + "/s16/chat/conversation");
-      const shortcuts = page.locator(".starter");
-      await shortcuts.first().waitFor();
-      expect(await shortcuts.count()).toBe(4);
-      expect(await shortcuts.last().evaluate(el => el.getBoundingClientRect().bottom <= innerHeight)).toBe(true);
+      await page.locator(".empty-mark").waitFor();
+      expect(await page.locator(".starter,.first-report,.sample-report,main .method-toggle").count()).toBe(0);
       expect(await page.locator(".header-needs").count()).toBe(0);
-      await shortcuts.first().click();
       const draft = page.locator("#message");
-      expect(await draft.inputValue()).toBe(en["s16.assistant.newsText"]);
-      expect(await shortcuts.first().isVisible()).toBe(false);
+      expect(await draft.inputValue()).toBe("");
+      await draft.fill("Draft to keep");
       await page.locator(".menu-toggle").click();
       expect(await page.locator(".files-entry").isVisible()).toBe(true);
       expect(await page.locator(".web-trigger").isVisible()).toBe(false);
@@ -41,7 +38,7 @@ for (const [name, engine, executablePath] of [
       await settings.getByRole("heading", { name: th["s16.nav.settings"] }).waitFor();
       await settings.locator(".account-entry").click();
       await page.locator("#codex-settings .account-close").click();
-      expect(await draft.inputValue()).toBe(en["s16.assistant.newsText"]);
+      expect(await draft.inputValue()).toBe("Draft to keep");
       await page.reload();
       await page.getByRole("heading", { name: th["s16.chat.empty"] }).waitFor();
       await page.locator(".menu-toggle").click();
@@ -181,7 +178,8 @@ for (const [name, engine, executablePath] of [
       const model = page.locator("#chat-model");
       await model.waitFor();
       const draft = page.locator("#message");
-      await page.locator(".starters .starter").first().waitFor();
+      await page.locator(".empty-mark").waitFor();
+      expect(await page.locator(".starter,.sample-report").count()).toBe(0);
       for (const width of [320,375,430,1024,375]) {
         await page.setViewportSize({width, height:740});
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth &&

@@ -34,7 +34,7 @@ export async function trialFixture(origin = "http://localhost:3099", reader?: im
   const vault = new ConnectionVault(join(root, "vault"), { forbidden: [join(root, "runtime")] });
   const state = { generation: 1, now: Date.now(), balance: "0.00", account: "personal", user: "person",
     quota: false, matched: true, negotiated: true, rollingCredits: false, checks: 0, turns: 0, choices: [] as string[], drop: false, downgrade: false, lost: false,
-    childCalls: [] as { tool: string; arguments: object }[], mcpCalls: 0, appLink: "first", answer: "Synthetic answer", assistant: !!reader, offers: [] as string[][], publicQueries: [] as string[], webEvents: "normal", batch: false, missingHost: false, history: [] as string[], rpcResults: [] as number[], lastInput: "", calls: [] as { tool: string; arguments: object }[], successes: [] as boolean[], warning: {} as Record<string, unknown>, moderation: {} as Record<string, unknown> };
+    childCalls: [] as { tool: string; arguments: object }[], mcpCalls: 0, appLink: "first", answer: "Synthetic answer", assistant: !!reader, offers: [] as string[][], publicQueries: [] as string[], webEvents: "normal", batch: false, missingHost: false, history: [] as string[], rpcResults: [] as number[], lastInput: "", retain: false, instruction: "", calls: [] as { tool: string; arguments: object }[], successes: [] as boolean[], warning: {} as Record<string, unknown>, moderation: {} as Record<string, unknown> };
   const host: CodexLoginHost = {
     home: "/providers/qualification", sha256: "3a06dba71debee8e224a2456767df20081b94478eae5341af05a8ba5f132885f",
     launch() {
@@ -110,6 +110,7 @@ export async function trialFixture(origin = "http://localhost:3099", reader?: im
           emit({ method: "turn/completed", params: { threadId, turn: { id: turnId, status: "completed", error: null } } });
           return;
         }
+        state.instruction = prompt.instruction;
         state.history = prompt.history.map((item: {text: string}) => item.text);
         if (!prompt.data.purposes) state.lastInput = prompt.owner;
         const delta = prompt.data.purposes ? JSON.stringify({ intent: "answer", purposeId: "owner_requested_work",
@@ -162,7 +163,7 @@ export async function trialFixture(origin = "http://localhost:3099", reader?: im
       catalogs, conversation: config.conversation, model: { limits: config.modelLimits, registry: { list: () => [], current: () => null, pins: trial.chat.registry.pins } },
       disclosure: trialDisclosure(config.disclosure!, route, catalogs, undefined, trial.approvals),
       codexAccount: trial.account, codexChat: trial.chat, proposedPolicy: null, ...(reader ? { defaultPolicy: { concurrency: 2 } } : {}),
-      subscriptionModels: s15SubscriptionModels(trial.chat.registry.list, state.assistant ? 2 : 1), team: { maxConcurrentOperations: 1, retention: () => null },
+      subscriptionModels: s15SubscriptionModels(trial.chat.registry.list, state.assistant ? 2 : 1), team: { maxConcurrentOperations: 1, retention: work => state.retain ? { kind: "bot", botId: work.request.bot.id, origin: "s15" } : null },
       files: { memory: true, ...(parserRuntime ? { parserRuntime, imageProbes: [] } : {}) }, bots: {}, skills: {}, connections: { vault }, routines: {}, notifications: {}, computers: { idleStopMs: 1800000 },
       ...(screen ? { screen: {} } : {}),
       vm: { id: config.vm.id, resource: config.vm.resource, managers: new Map<string, import("../../src/s15/vm/types").VmManagement>(), managementVault: vault,
