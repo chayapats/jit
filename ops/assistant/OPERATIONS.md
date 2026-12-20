@@ -143,26 +143,40 @@ Review affected schedules and sources before enabling replacements. A revoked
 policy needs separate owner review. Never reset policy to make a restore pass.
 
 Run `bun test tests/jit-assistant-operations.test.ts tests/jit-assistant-recovery.test.ts`
-with the frozen dependencies. For a two-process rehearsal with two checkouts
-of the same revision, use an empty private directory on each host:
+with the frozen dependencies. For a two-host rehearsal, use the same revision
+on both hosts. Start a dedicated shell at each checkout root and run this
+block on **both** hosts. Keep each shell open for its next step.
 
 ```sh
+set -eu
 umask 077
+mkdir -p .local
+private=$(mktemp -d "$PWD/.local/rehearsal.XXXXXXXX")
+printf '%s\n' "$private"
+```
+
+On the source (Linux or macOS), create and park a synthetic installation.
+
+```sh
 point=$(bun tests/fixtures/assistant-recovery.ts seed "$private/source")
 test -f "$private/source/recovery.hold"
 test "$(cat "$point/trial/id")" = trial_fixture
 if [ "$(uname -s)" = Darwin ]; then
   COPYFILE_DISABLE=1 tar --no-xattrs -C "$point" -cf "$private/fixture.tar" fixture.json manifest.json trial
+  (cd "$private" && shasum -a 256 fixture.tar >fixture.sha256)
 else
   tar -C "$point" -cf "$private/fixture.tar" fixture.json manifest.json trial
+  (cd "$private" && sha256sum fixture.tar >fixture.sha256)
 fi
 ```
 
-Transfer only this freshly generated synthetic archive over a trusted channel
-to the isolated test directory. Keep the source stopped. On the other host:
+Keep the source stopped. Transfer only `fixture.tar` and `fixture.sha256` from
+the printed source directory to the printed target directory over a trusted
+channel. The checksum detects a damaged transfer. It cannot authenticate the
+sender. On the isolated Linux target, verify the archive before extraction.
 
 ```sh
-umask 077
+(cd "$private" && sha256sum --check --strict fixture.sha256)
 mkdir "$private/incoming"
 tar -C "$private/incoming" -xpf "$private/fixture.tar"
 bun tests/fixtures/assistant-recovery.ts check "$private/incoming" "$private/target"
