@@ -690,7 +690,15 @@ export class JitClient {
   private skillRecord(value: unknown): value is import("../skills/types").SkillRecord {
     return record(value) && value.contract === "s16-skill/v1" && identifier(value.id) && count(value.revision) && count(value.ownerGeneration) && ["needs_review", "active", "revoked"].includes(value.state as string) && (value.activePin === null || sha256(value.activePin)) && (value.candidatePin === null || sha256(value.candidatePin)) && modelRef(value.resource) && modelRef(value.source) && (value.review === null || record(value.review) && sha256(value.review.pin) && sha256(value.review.recipientsHash) && Array.isArray(value.review.recipients) && value.review.recipients.every(modelRef) && record(value.review.availability) && ["team", "bots"].includes(value.review.availability.kind as string) && typeof value.review.executable === "boolean" && record(value.review.dependencies));
   }
-  /** CONN16-01 connections: GitHub, tool sources (with their review state) and open chat cards. Reading connects nothing. */
+  /** List the current ChatGPT account's available app names and tool counts without adding a source. */
+  async codexApps(signal?: AbortSignal) {
+    const data = await this.call("/connections/codex-apps", "GET", undefined, signal);
+    if (!record(data) || !Array.isArray(data.apps) || data.apps.length > 256 ||
+      !data.apps.every(app => record(app) && typeof app.name === "string" && /^[a-z0-9][a-z0-9_-]{0,63}$/.test(app.name) &&
+        count(app.tools) && typeof app.plugin === "boolean")) return invalid();
+    return data.apps as import("../harness/apps").AppEntry[];
+  }
+  /** CONN16-01 connections include GitHub, reviewed tool sources and open chat cards. Reading connects nothing. */
   async connections(signal?: AbortSignal): Promise<ClientConnectionsView> {
     const data = await this.call("/connections", "GET", undefined, signal);
     if (!record(data) || data.contract !== "s16-client-connections/v1" || data.github !== null && !record(data.github) || !Array.isArray(data.sources) || data.sources.length > 64 || !data.sources.every(source => this.sourceView(source)) || !Array.isArray(data.requests) || data.requests.length > 64 || !record(data.limits) || typeof data.oauthRedirect !== "string") return invalid();

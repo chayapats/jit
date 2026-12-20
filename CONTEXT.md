@@ -24,6 +24,8 @@ S15/S16 target terms below refine product intent. Definitions explicitly marked 
 
 **Model pin (S16, MODEL16-01):** An owner's exact Bot route/model/effort choice. An unavailable or withdrawn choice holds new work instead of silently selecting the installation default. An explicit profile update affects new admission; already admitted work retains its POLICY pin. Recorded usage distinguishes conservative charges, measured subtotals and unknown values; it is evidence rather than authority. See ADR 0093 and `s16-client-models/v1`.
 
+**Hands-off completion (S16, 2026-12-16).** An owner-started task reaches its verified result without another decision, clarification or required handoff. A public price read and an approved-scope private draft can finish this way. A payment awaiting a card cannot. Count the task once across retries and continuations. See [ADR 0136](docs/adr/0136-s16-automatic-lookup-and-chat-desktop.md).
+
 **Jit (main Bot):** The default conversational assistant and coordinator. It understands requested outcomes, chooses tools and approved team/model resources, and remains responsible for authorized work and evidence. It cannot widen policy or approve its own held actions. In implemented S14, coordinator-only chat has no tools or warm computer; work uses its separate grant path.
 
 **Team:** Bots using installation-approved work resources/accounts for the assigned purpose. S15 defaults to shared team access without repeated per-Bot setup; explicit narrower restrictions still apply. This does not retroactively declassify S14-private sources or expose raw session/credential material.
@@ -92,6 +94,8 @@ S15/S16 target terms below refine product intent. Definitions explicitly marked 
 **Delegation:** A bounded assignment to an enabled Bot under the originating authority and current restrictions. S15 may use team-shared approved resources without another sharing ceremony. It grants no new purpose, account, provider or permanent Bot. S14 retains its per-Bot capability/share intersection.
 
 **Temporary worker (S16):** A short-lived helper a Bot starts through delegation. It works as the assigning Bot, with that Bot's route, only on the task text and inside the parent request's scope and charged slice; it has no memory and is never kept as a Bot. A *peer* assignment instead goes to another persistent Bot that accepts assignments (ADR 0088).
+
+**Delegated read (S16):** A temporary helper can use local arithmetic or a read exposed by its waiting parent for this work. A read reuses the parent’s permitted resource and is charged to the child assignment. It gives no independent account, guest lease, history or permission to change data. See [ADR 0138](docs/adr/0138-s16-delegated-reads.md).
 
 **Context handoff:** A labelled subset of accessible command, evidence and memory references supplied to a delegated run. It is not unrestricted transcript/session sharing.
 

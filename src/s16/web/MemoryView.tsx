@@ -1,3 +1,4 @@
+import { TaskArt } from "./Illustrations";
 import { useEffect, useRef, useState } from "react";
 import type { Locale } from "../../i18n";
 import { JitClientError, type JitClient } from "../client";
@@ -108,7 +109,7 @@ export function MemoryView({ client, t, locale, available, initialClaim = null, 
     {command.state === "error" && <><p>{t(command.code === "stale_revision" ? "s16.memory.stale" : "s16.memory.failed")}</p>{command.code === "stale_revision" && <button type="button" onClick={() => { setCommand(null); setReload(value => value + 1); }}>{t("s16.memory.reopen")}</button>}<details><summary>{t("s16.common.details")}</summary><code>{command.code}</code></details></>}
   </div>;
 
-  if (!available) return <section className="memory" aria-labelledby="memory-title"><h2 id="memory-title">{t("s16.memory.title")}</h2><p className="memory-empty">{t("s16.memory.unavailable")}</p></section>;
+  if (!available) return <section className="memory" aria-labelledby="memory-title"><h2 id="memory-title">{t("s16.memory.title")}</h2><p className="memory-empty"><TaskArt name="spark" />{t("s16.memory.unavailable")}</p></section>;
   const from = list && list.total ? list.query.offset + 1 : 0, to = list ? list.query.offset + list.items.length : 0;
   const item = detail?.item;
   return <section className={`memory ${selected ? "memory-has-detail" : ""}`} aria-labelledby="memory-title">
@@ -116,18 +117,22 @@ export function MemoryView({ client, t, locale, available, initialClaim = null, 
     <form className="memory-search" role="search" onSubmit={event => { event.preventDefault(); setQuery(current => ({ ...current, q: text.trim(), offset: 0 })); }}>
       <label htmlFor="memory-q">{t("s16.memory.search")}</label>
       <input id="memory-q" type="search" maxLength={256} value={text} placeholder={t("s16.memory.searchPlaceholder")} onChange={event => setText(event.target.value)} />
-      <fieldset className="memory-filters"><legend className="visually-hidden">{t("s16.memory.filters")}</legend>
+      <button className="primary" type="submit">{t("s16.search.submit")}</button>
+      <details className="advanced search-options">
+        <summary>{t("s16.memory.filters")}</summary>
+        <fieldset className="memory-filters"><legend className="visually-hidden">{t("s16.memory.filters")}</legend>
         <label>{t("s16.memory.filterState")}<select value={query.state} onChange={event => setQuery(current => ({ ...current, state: event.target.value as ClientMemoryQuery["state"], offset: 0 }))}><option value="active">{t("s16.memory.stateActive")}</option><option value="inactive">{t("s16.memory.stateInactive")}</option><option value="all">{t("s16.memory.stateAll")}</option></select></label>
         <label>{t("s16.memory.filterKind")}<select value={query.kind} onChange={event => setQuery(current => ({ ...current, kind: event.target.value as ClientMemoryQuery["kind"], offset: 0 }))}><option value="all">{t("s16.memory.anyKind")}</option><option value="fact">{t("s16.memory.kindFact")}</option><option value="inference">{t("s16.memory.kindInference")}</option></select></label>
         <label>{t("s16.memory.filterCategory")}<select value={query.category} onChange={event => setQuery(current => ({ ...current, category: event.target.value as ClientMemoryQuery["category"], offset: 0 }))}><option value="all">{t("s16.memory.anyCategory")}</option><option value="preference">{t("s16.memory.categoryPreference")}</option><option value="fact">{t("s16.memory.categoryFact")}</option><option value="working_knowledge">{t("s16.memory.categoryKnowledge")}</option></select></label>
         <label>{t("s16.memory.filterBot")}<select value={query.bot ?? ""} onChange={event => setQuery(current => ({ ...current, bot: event.target.value || null, offset: 0 }))}><option value="">{t("s16.memory.anyBot")}</option>{(list?.bots ?? (query.bot ? [query.bot] : [])).map(bot => <option key={bot} value={bot}>{t("s16.memory.botOption", { bot })}</option>)}</select></label>
-      </fieldset>
+        </fieldset>
+      </details>
     </form>
     {!selected && commandNotice}
     <div className="memory-results" aria-busy={listState === "loading"}>
       {listState === "loading" && !list && <p role="status">{t("s16.common.loading")}</p>}
       {listState === "error" && <div className="notice" role="alert"><p>{t("s16.common.error")}</p><button type="button" onClick={() => setReload(value => value + 1)}>{t("s16.common.refresh")}</button><details><summary>{t("s16.common.details")}</summary><code>{listError}</code></details></div>}
-      {list && listState !== "error" && (list.total === 0 ? <p className="memory-empty">{t(query.q || query.kind !== "all" || query.category !== "all" || query.state !== "active" || query.bot ? "s16.memory.noResults" : "s16.memory.empty")}</p> : <>
+      {list && listState !== "error" && (list.total === 0 ? <p className="memory-empty"><TaskArt name="spark" />{t(query.q || query.kind !== "all" || query.category !== "all" || query.state !== "active" || query.bot ? "s16.memory.noResults" : "s16.memory.empty")}</p> : <>
         <p className="memory-count" role="status">{t("s16.memory.count", { from, to, total: list.total })}</p>
         <ul className="memory-list">{list.items.map(entry => <li key={entry.id}><button type="button" className="memory-row" data-memory-id={entry.id} aria-current={entry.id === selected ? "true" : undefined} aria-label={entry.snippet ? t("s16.memory.open", { text: entry.snippet }) : t("s16.memory.openErased")} onClick={event => open(entry, event.currentTarget)}>
           {entry.snippet ? <span className="memory-snippet">{entry.snippet}</span> : <span className="memory-snippet memory-erased">{t("s16.memory.erased")}</span>}

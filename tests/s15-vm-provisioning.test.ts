@@ -31,6 +31,14 @@ test("host detection fixtures name exactly one missing item and never infer read
   expect(probeLocalVmHost("/protected", legacy)).toMatchObject({ state: "missing", code: "vm_kvm_unavailable" });
 });
 
+test("new desktops fit a smaller controller without spending its reserve or changing headless defaults", () => {
+  const sized = (free: number) => probeLocalVmHost("/protected", probe({ total: 60 * GiB, free }), true);
+  expect(sized(37 * GiB)).toMatchObject({ state: "ready", resources: { diskGiB: 32 } });
+  expect(sized(22 * GiB)).toMatchObject({ state: "ready", resources: { diskGiB: 20 } });
+  expect(sized(22 * GiB - 1)).toMatchObject({ state: "missing", code: "vm_disk_insufficient" });
+  expect(probeLocalVmHost("/protected", probe(), true)).toMatchObject({ resources: { diskGiB: 60 } });
+});
+
 const status = (id: string): VmStatus => ({ id, generation: 1, state: "ready", networkIsolated: true, recoveryAvailable: true, activeSessions: 0, maxSessions: 2, reason: null, capabilities: [], facts: null });
 /**
  * Scripted local manager with the real store and a fake clock. `fail` throws at one step once; `crash` aborts

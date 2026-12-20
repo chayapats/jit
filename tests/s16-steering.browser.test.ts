@@ -63,6 +63,7 @@ browserTest.each([1440, 390])("actual S16 steering of running work and notificat
     await page.getByRole("button", { name: copy["s16.chat.send"], exact: true }).waitFor();
     // Notifications: the owner-facing control is present with an honest device state.
     if (width === 390) await page.getByRole("button", { name: copy["s16.common.menu"] }).first().click();
+    await page.locator(".settings-entry").click();
     await page.getByText(`${copy["s16.notify.settings"]}:`, { exact: false }).waitFor();
     expect(await noOverflow()).toBe(true);
     expect(errors).toEqual([]); expect(external).toEqual([]);

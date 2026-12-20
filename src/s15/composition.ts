@@ -1,5 +1,7 @@
 import { withGithubEditor } from './github/workspace';
 import { githubChat } from '../s16/harness/github';
+import { codexApps } from "../s16/harness/apps";
+import { visualPort } from "../s16/assistant/computer-use";
 import { createResearchPort } from "../s16/harness/research";
 import { openCodexChat, type CodexChatHost } from "../s16/harness/chat";
 import { createOwnerExport } from '../s16/export/owners';
@@ -58,6 +60,7 @@ import { AppError } from '../errors';
 import { openPolicyService, type ActionAdapter, type AuthenticatedOwner, type CatalogPort, type OwnerActor, type PolicyInput, type ReadHandler, type Ref, type S15PolicyService, type SubscriptionModels, type WorkActor } from './policy';
 import { canonical, digest, equal, unknownUsage } from './policy/validation';
 import { ConversationApplication, ConversationStore, conversationOwnerView, conversationRequestView, createConversationHandler, createConversationPolicy, createConversationVmTools, type ConversationPolicyWork, type ConversationToolPort } from './conversation';
+import { runNativeApp, type NativeTask } from '../s16/assistant/native';
 import { WorkingVmService, VmEnrollment, VmManagers, VmPolicyIntegration, VmPool, VmStore, LocalVmProvisioning, createVmApi, isVmLocalManagement, placeWorkingVm, probeLocalVmHost, startLocalVmControl, type LocalVmControlOptions, type WorkingVmOptions } from './vm';
 import { privateLocalVmResources } from './vm/local';
 import { registerProtectedBrowser, type BrowserOptions, type BrowserRegistration } from './browser';
@@ -119,7 +122,7 @@ export interface S15CompositionOptions {
   /** DESK16-01 watch and take over a desktop working computer (`s16-computer-screen/v1`). Requires `computers`;
    * the local manager must also start VMs with the desktop profile (`vm.local.desktop`). `leaseMs` is how long
    * owner control lasts without a renewal (default 30 s). Opt-in; it changes no installed policy. */
-  screen?: { leaseMs?: number; needsYouMinutes?: number };
+  screen?: { leaseMs?: number; needsYouMinutes?: number; stream?: typeof vmDesktopCdpStream; native?: typeof runNativeApp };
   /** Explicit S16 persistent Bots and delegation (`s16-bots/v1`, BOT16-01/DELEG16-01, ADR 0088). Opt-in; it adds
    * `bots.sqlite`. A new Bot joins the standing policy only when the owner accepts its exact proposal. */
   bots?: Record<string, never>;
@@ -328,6 +331,8 @@ export async function composeS15(options: S15CompositionOptions) {
         remove: (requestId: string, expectedRevision: number) => { gc.remove(requestId, expectedRevision); },
       }))(githubConnections) : undefined;
       connections = new ConnectionDirectory<OwnerActor>({ path: join(root, 'connections.sqlite'), installationId: options.installationId, create: options.create || created.includes('connections.sqlite'), now: clockNow,
+        ...(options.codexChat?.assistant && options.codexAccount && options.codexChat.verifyUsage ?
+          { apps: codexApps(options.codexChat, options.codexAccount) } : {}),
         vault: options.connections.vault, network: sourceNetwork!, redirectUri: `${options.origin}/s16/connections/oauth/callback`, ownerGeneration: options.owner.generation,
         requireOwner: owner => { policy.owner.current(owner); },
         membership: (owner, requestId) => connectionMembership(owner, requestId),
@@ -469,7 +474,7 @@ export async function composeS15(options: S15CompositionOptions) {
           const manager = row.managerId ? managers.get(row.managerId) : undefined;
           if (!isVmScreenManagement(manager)) return 'vm_desktop_unavailable';
           return manager.screen().unavailable();
-        }, stream: (id, signal) => vmDesktopCdpStream(vmStore.registration(id).endpoint, { signal }),
+        }, stream: (id, signal) => (options.screen?.stream ?? vmDesktopCdpStream)(vmStore.registration(id).endpoint, { signal }),
         tier: hostname => websiteHostSensitive(options.browser?.approved?.sites.list() ?? [], hostname) ? 'sensitive' : undefined });
       browserCards = new BrowserActionCards({ store: vmStore, browser: computerBrowser, requireOwner, ownerGeneration: options.owner.generation, ...(options.clock ? { now: options.clock.now } : {}) });
       cleanup.push(() => computerBrowser!.close());
@@ -503,11 +508,11 @@ export async function composeS15(options: S15CompositionOptions) {
     // SETUP15-01: the durable job that creates the default working computer on a KVM controller. Only the
     // owner's `setup --s15`, the protected controller boot and the owner's authenticated setup form start it.
     const provisioning = localVm && managers instanceof VmManagers ? new LocalVmProvisioning({ store: vmStore, vmId: options.vm.id,
-      host: () => probeLocalVmHost(localVm.host.directory, localVm.host.probe), manager: () => managers.ensureLocal(),
+      host: () => probeLocalVmHost(localVm.host.directory, localVm.host.probe, localVm.host.desktop), manager: () => managers.ensureLocal(),
       enroll: input => enrollment.provisionLocal(input), ...(options.clock ? { now: options.clock.now } : {}) }) : null;
     if (provisioning) cleanup.push(() => provisioning.close());
     // TEAM16-01: owner directory of shared/private working computers, private setup jobs and idle release.
-    const localHostProbe = () => probeLocalVmHost(localVm!.host.directory, localVm!.host.probe);
+    const localHostProbe = () => probeLocalVmHost(localVm!.host.directory, localVm!.host.probe, localVm!.host.desktop);
     const computers = scopes ? new ComputerDirectory<OwnerActor>({ store: vmStore, pool, scopes, vm, requireOwner, workingState: () => workingState !== null, status: (owner, id) => enrollment.status(owner, id),
       bots: owner => { const current = policy.owner.current(owner); return (current?.bots ?? [options.conversation.bot]).map(bot => ({ id: bot.id, main: bot.id === options.conversation.bot.id })); },
       ...(localVm && managers instanceof VmManagers ? { local: {
@@ -526,7 +531,7 @@ export async function composeS15(options: S15CompositionOptions) {
     const enrolledManagers = () => new Set(vmStore.db.query<{ data: string }, []>('SELECT data FROM vm_registry').all().map(row => (JSON.parse(row.data) as { managerId: string | null }).managerId));
     const localHost = (owner: OwnerActor) => {
       requireOwner(owner); if (!localVm) return null;
-      const host = probeLocalVmHost(localVm.host.directory, localVm.host.probe), facts = host.facts;
+      const host = probeLocalVmHost(localVm.host.directory, localVm.host.probe, localVm.host.desktop), facts = host.facts;
       return { state: host.state, code: host.state === 'missing' ? host.code : null, facts: facts ? { cpus: facts.cpus, memoryGiB: Math.floor(facts.memoryBytes / 1_073_741_824), diskFreeGiB: Math.floor(facts.diskFreeBytes / 1_073_741_824) } : null,
         resources: host.state === 'ready' ? host.resources : null };
     };
@@ -646,9 +651,37 @@ export async function composeS15(options: S15CompositionOptions) {
         // Placement is protected VM state, never a model-selected endpoint/member.
         const placed = vmStore.db.query<{ vm_id: string }, [string]>('SELECT vm_id FROM vm_sessions WHERE id=?').get(session.id);
         if (!placed || await computerBrowser!.options.unavailable(placed.vm_id)) return null;
-        guard(); const generation = vmStore.registration(placed.vm_id).generation;
-        const run = computerBrowser!.open(placed.vm_id, () => { guard(); const row = vmStore.registration(placed.vm_id); if (row.state !== 'ready' || row.generation !== generation) throw new AppError('vm_fenced', 409); }, signal, disclosure ? { input: () => disclosure.vmInput(actor, placed.vm_id), output: () => disclosure.vmOutput(actor, placed.vm_id) } : undefined, request ? { ...request, vmGeneration: generation } : undefined);
-        return { tools: run.tools(), completionHold: () => run.completionHold(), close: () => run.close() };
+        guard();
+        const vm = placed.vm_id, initial = vmStore.registration(vm);
+        const check = () => {
+          guard();
+          const row = vmStore.registration(vm);
+          if (signal.aborted || row.state !== 'ready' || row.generation !== initial.generation) throw new AppError('vm_fenced', 409);
+        };
+        const manager = initial.managerId ? managers.get(initial.managerId) : undefined;
+        const native = options.codexChat?.assistant && screen && disclosure && (options.screen?.native || isVmLocalManagement(manager))
+          ? async (task: NativeTask) => {
+            check();
+            const ticket = screen.agentInput(vm);
+            try {
+              await (options.screen?.native ?? runNativeApp)(initial.endpoint, task, () => {
+                check(); ticket.current(); disclosure.vmInput(actor, vm);
+              }, signal);
+              check(); ticket.current(); disclosure.vmOutput(actor, vm);
+            } finally { ticket.end(); }
+          } : undefined;
+        const generation = initial.generation;
+        const run = computerBrowser!.open(vm, check, signal, disclosure ? { input: () => disclosure.vmInput(actor, placed.vm_id), output: () => disclosure.vmOutput(actor, placed.vm_id) } : undefined, request ? { ...request, vmGeneration: generation } : undefined);
+        const device = screen && disclosure && options.codexChat?.assistant && screen.options.device(vm);
+        const visual = device && screen && disclosure ? (() => {
+          const epoch = screen.agentGeneration(vm);
+          return visualPort(device, {
+            signal, ticket: () => screen.agentInput(vm),
+            check() { check(); if (screen.agentGeneration(vm) !== epoch) throw new AppError("takeover_active", 409); },
+            input: () => disclosure.vmInput(actor, vm), output: () => disclosure.vmOutput(actor, vm),
+          });
+        })() : undefined;
+        return { ...(visual ? { visual } : {}), ...(native ? { native } : {}), tools: run.tools(), completionHold: () => run.completionHold(), close: () => run.close() };
       } } : {}) }) };
     const githubPorts = new Map<string, ConversationToolPort<ConversationPolicyWork>>();
     // Repository ports follow the live selection; each stays scoped to its one repository resource.
@@ -670,10 +703,23 @@ export async function composeS15(options: S15CompositionOptions) {
       disclosure, sources: options.disclosure.workSources,
       resource(current, id, operation) { team.resource(team.bind(current.actor), id, operation); },
       files: fileWorkflow, browser: options.browser?.resource, calendar: calendarResource,
+      ...(options.codexChat?.assistant ? { reader: options.codexChat.assistant.reader, workspace: { resource: options.vm.resource, port: vmPort.port } } : {}),
+      ...(computerBrowser && options.codexChat?.assistant ? { desktop: { resource: options.vm.resource, port: vmPort.port } } : {}),
       ...(bots && options.codexChat?.delegation ? { assignments: { open: (work, input) => botTools!.port.open(work, input) } } : {}),
+      ...(skills && skillRuntime && options.codexChat?.assistant ? { packages: {
+        port: skillRuntime.port,
+        list: () => skills!.records().flatMap(record => {
+          if (record.state !== "active" || !record.activePin || !record.review || record.ownerGeneration !== options.owner.generation()) return [];
+          const deps = Object.values(record.review.dependencies).map(dep => connections?.record(dep.sourceId)?.resource);
+          if (deps.some(ref => !ref)) return [];
+          return [{ kind: "plugin" as const, label: skills!.package(record.activePin).name, resource: record.resource,
+            dependencies: deps as Ref[], executable: record.review.executable }];
+        }),
+      } } : {}),
       effects: effects.tools,
       reviewed: () => connections && sourceRuntime ? connections.reviewed().filter(s => s.state === "active").map(s => ({
-        resource: s.resource, label: s.label, fence: connections!.fence(s), port: sourceRuntime!.port(s.resource.id),
+        resource: s.resource, label: s.label, native: s.endpoint.startsWith("https://codex-apps.invalid/"),
+        fence: connections!.fence(s), port: sourceRuntime!.port(s.resource.id),
       })) : [],
     }) : undefined;
     if (bots && harness) bots.groups = new GroupDirectory(bots, {
@@ -713,12 +759,7 @@ export async function composeS15(options: S15CompositionOptions) {
         const source = store.request(proof.requestId); return source.authority && pool.holder(source.authority.id) === proof.vmId ? proof : null;
       } } } : {}), memory: createConversationMemory(memory, options.files?.memory && fileWorkflow && disclosure ? { ...fileWorkflow.memory, disclose(current, pins) { for (const pin of pins) disclosure!.read(current.actor, pin.source); } } : undefined, dataMemory?.conversation), ...(filePort ? { files: filePort } : {}), ...(skillRuntime ? { skills: { guard: skillRuntime.guard } } : {}), nativeDirectory: join(root, 'native-chat'), routeAuth, ...(options.interpreter ? { interpreterModel: options.interpreter } : {}), ...(options.clock ? { clock: options.clock } : {}),
       ...(bots?.groups ? { groups: bots.groups } : {}),
-      ...(bots?.groups && options.codexChat?.delegation && disclosure ? { groupTools: {
-        async open(work, input) {
-          const opened = await botTools!.port.open(work, input);
-          return { ...opened, tools: opened.tools.filter(item => item.definition.name === "delegate") };
-        },
-      } } : {}), ...(bots ? { useMemory: (id: string) => !bots!.groups?.get(id) && bots!.profile(bots!.conversationBot(id))?.memory !== false, admitConversation: (conversationId: string) => bots!.admitConversation(conversationId), maxDelegatedRuns: delegationLimits.installationConcurrent, delegationSessions: () => { try { return vmStore.registration(options.vm.id).maxSessions; } catch { return 0; } } } : {}),
+      ...(bots && options.codexChat?.delegation && disclosure ? { groupTools: { open: (work, input) => botTools!.port.open(work, input) } } : {}), ...(bots ? { useMemory: (id: string) => !bots!.groups?.get(id) && bots!.profile(bots!.conversationBot(id))?.memory !== false, admitConversation: (conversationId: string) => bots!.admitConversation(conversationId), maxDelegatedRuns: delegationLimits.installationConcurrent, delegationSessions: () => { try { return vmStore.registration(options.vm.id).maxSessions; } catch { return 0; } } } : {}),
       ...(disclosure && modelDisclosure && options.disclosure ? { guardInterpretation(current: ConversationPolicyWork, payload: unknown, files: readonly import('./file-lineage').FileSourcePin[] = [], data: readonly Ref[] = []) {
         const candidate = chatRegistry.current(current.authority.request.selection); if (!candidate || candidate.availability !== 'available') throw new AppError('route_unavailable');
         const standing = policy.control.policyForWork(current.authority.id);

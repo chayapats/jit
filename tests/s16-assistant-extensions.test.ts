@@ -1,0 +1,308 @@
+import { expect, test } from "bun:test";
+import { trialFixture } from "./fixtures/h16-owner-trial";
+import { chatFixture } from "./fixtures/h16-chat";
+import { visualPort, visualTask } from "../src/s16/assistant/computer-use";
+import { assistantDelegation, assistantHelp, selectExtension } from "../src/s16/assistant/extensions";
+import { deflateSync } from "node:zlib";
+
+const choice = { model: "gpt-6.2-sol", effort: "low" };
+async function enrolled() {
+  const f = await trialFixture(undefined, { lookup: async () => null });
+  const { revision } = await (await f.request("codex-account")).json();
+  expect((await f.request("codex-account", { action: "enableWorkspace", revision })).ok).toBe(true);
+  return f;
+}
+
+test("Codex app inventory, reviewed large MCP catalog, bound read and link drift in normal chat", async () => {
+  const f = await enrolled();
+  try {
+    expect(await (await f.request("connections/codex-apps")).json()).toEqual({ apps: [{ name: "tracker", tools: 35, plugin: false }] });
+    const command = async (action: object) => (await f.request("connections/commands", {
+      contract: "s16-connection-command/v1", requestId: crypto.randomUUID(), ...action,
+    })).json();
+    const common = { kind: "source.add", sourceKind: "mcp", endpoint: "https://codex-apps.invalid/tracker",
+      label: "Tracker", document: null, origin: null };
+    expect((await command({ ...common, auth: { kind: "oauth" } })).source).toBeUndefined();
+    const { source } = await command({ ...common, auth: { kind: "none" } });
+    expect(source.state).toBe("needs_review");
+    expect(source.tools.find((t: {name: string}) => t.name === "tracker_get_0").allowed).toEqual(["approval", "off"]);
+    const before = await f.message("Use MCP Tracker to read recent events", "absent", choice);
+    expect(before.result).toBeNull();
+    const review = await command({ kind: "source.review", expectedRevision: source.revision, sourceId: source.id,
+      catalogHash: source.catalogHash, decisions: Object.fromEntries(source.tools.map((t: {name: string; suggested: string}) => [t.name, t.suggested])) });
+    expect(review.policy).toBe("installed");
+    const name = "tracker_" + source.id.slice(4, 8) + "__tracker_get_1";
+    f.state.calls = [{ tool: "mcp_catalog", arguments: { offset: 0 } },
+      { tool: "mcp_read", arguments: { name: name.slice(0, -1) + "0", arguments: {} } },
+      { tool: "mcp_read", arguments: { name, arguments: {} } }];
+    f.state.answer = JSON.stringify({ findings: [{ source: 1, quote: "Observed event" }], assessment: "" });
+    const r = await f.message("Use MCP Tracker to read recent events", "read", choice);
+    expect({ state: r.state, code: r.code, calls: f.state.mcpCalls, successes: f.state.successes }).toMatchObject({
+      state: "done", calls: 1, successes: [true, false, true],
+    });
+    expect(r.result.text).toContain("Observed event");
+    f.state.calls = [{ tool: "mcp_read", arguments: { name, arguments: {} } }];
+    expect((await f.message("Use plugin Tracker to read recent events", "alias", choice)).result.text).toContain("Observed event");
+    f.state.childCalls = f.state.calls;
+    f.state.calls = [{ tool: "delegate", arguments: { assignments: [{ to: "temporary", task: "Read one Tracker event" }] } }];
+    const delegated = await f.message("Use a subagent to use MCP Tracker to read recent events", "delegated", choice);
+    expect([delegated.state, delegated.code, f.state.offers.findLast(tools => tools.includes("jit_calculate"))]).toEqual(["done", undefined, ["jit_calculate", "mcp_catalog", "mcp_read"]]);
+    expect(delegated.result.text).toContain("Observed event");
+    f.state.calls = f.state.childCalls;
+    f.state.appLink = "changed";
+    const changed = await f.message("Use MCP Tracker to read recent events", "drift", choice);
+    expect(changed.result).toBeNull();
+    expect(f.state.mcpCalls).toBe(3);
+  } finally { await f.close(); }
+}, 30000);
+
+test("a reviewed plugin loads its pinned unit without a shell, and revocation prevents reuse", async () => {
+  const f = await enrolled();
+  try {
+    const command = async (action: object) => (await f.request("skills/commands", {
+      contract: "s16-skill-command/v1", requestId: crypto.randomUUID(), ...action,
+    })).json();
+    const text = "---\nname: playbook\ndescription: A review guide.\n---\nCheck the result twice.";
+    const { skillId } = await command({ kind: "skill.import", input: { kind: "folder", label: "Guide",
+      files: [{ path: "SKILL.md", base64: Buffer.from(text).toString("base64") }] } });
+    const { candidate, record } = await (await f.request("skills/" + skillId)).json();
+    const { hash } = await (await f.request("skills/" + skillId + "/review-preview", { pin: candidate.pin, dependencies: {} })).json();
+    const review = await command({ kind: "skill.review", skillId, expectedRevision: record.revision, pin: candidate.pin,
+      availability: { kind: "team" }, executable: false, dependencies: {}, recipientsHash: hash });
+    expect(review.policy).toBe("installed");
+    f.state.calls = [{ tool: "skills_list", arguments: {offset: 0} },
+      { tool: "skill_load", arguments: {skillId, unitId: candidate.units[0].id, offset: 0} }];
+    const msg = "Use plugin " + candidate.name + " to review my plan";
+    const result = await f.message(msg, "use", choice);
+    expect({ state: result.state, code: result.code, successes: f.state.successes }).toMatchObject({ state: "done", successes: [true, true] });
+    expect(f.state.offers.at(-1)).not.toContain("bash");
+    f.state.childCalls = f.state.calls;
+    f.state.calls = [{ tool: "delegate", arguments: { assignments: [{ to: "temporary", task: "Check the guide" }] } }];
+    const delegated = await f.message("Ask a subagent to " + msg, "workerplugin", choice);
+    expect([delegated.state, delegated.code]).toEqual(["done", undefined]);
+    expect(f.state.offers.at(-1)).toContain("skill_load");
+    expect(f.state.offers.at(-1)).not.toContain("skill_run");
+    expect(f.state.offers.at(-1)).not.toContain("delegate");
+    await command({ kind: "skill.revoke", skillId, expectedRevision: review.revision });
+    expect((await f.message(msg, "after", choice)).result).toBeNull();
+  } finally { await f.close(); }
+}, 25000);
+
+test("direct chat can request a bounded Codex subagent with no tools, history, guest or recursion", async () => {
+  const { f, script, offers, prompts, replies } = await chatFixture(undefined, { tune(options) {
+    const host = options.codexChat!;
+    const parent = { turns: 1, activeMs: 30000, inputBytes: 60000, outputBytes: 16384, tools: 8 };
+    return { ...options, bots: {}, codexChat: { ...host,
+      assistant: { reader: { lookup: async () => null }, workspaceReady: () => true, fileResource: "computer" },
+      delegation: { parent, child: { ...parent, tools: 0 } },
+      current(work, binding) { const adoption = host.current(work, binding); return adoption && { ...adoption, parentReserve: parent }; },
+    } };
+  } });
+  try {
+    script.calls = [{tool: "delegate", arguments: {assignments: [{ to: "temporary", task: "Check step 1" }]}}];
+    const row = await f.chat("Use a subagent to review this plan", "worker");
+    expect([row.state, row.code]).toEqual(["completed", null]);
+    expect(offers[0]).toContain("delegate");
+    expect(offers[1]).toEqual([]);
+    expect(prompts[1]).toMatchObject({ owner: "Check step 1", history: [], data: { memory: null } });
+    expect(replies[0]!.contentItems[0]!.text).toContain("completed");
+    expect(f.vmCalls).toHaveLength(0);
+  } finally { await f.close(); }
+}, 20000);
+
+function frame() {
+  const n = (v: number) => { const b = Buffer.alloc(4); b.writeUInt32BE(v); return b; };
+  const chunk = (id: string, bytes: Buffer) => {
+    const value = Buffer.concat([Buffer.from(id), bytes]);
+    return Buffer.concat([n(bytes.length), value, n(Bun.hash.crc32(value))]);
+  };
+  return Buffer.concat([Buffer.from([137,80,78,71,13,10,26,10]),
+    chunk("IHDR", Buffer.concat([n(1280), n(800), Buffer.from([8,2,0,0,0])])),
+    chunk("IDAT", deflateSync(Buffer.alloc(800 * (1 + 1280 * 3)))), chunk("IEND", Buffer.alloc(0))]);
+}
+test("computer use sees transient images and accepts one in-bounds action per current frame", async () => {
+  const inputs: object[] = [];
+  const { f, script, offers, replies } = await chatFixture(undefined, { tune(options) {
+    const screen = () => ({ async unavailable() { return null; }, async capture() { return frame(); }, async send(v: object) { inputs.push(v); } });
+    const parent = { turns: 1, activeMs: 30000, inputBytes: 100000, outputBytes: 16384, tools: 10 };
+    return { ...options, computers: { idleStopMs: 1800000, sweepMs: 0 }, screen: {},
+      vm: { ...options.vm, managers: new Map([...options.vm.managers].map(([id, manager]) => [id, Object.assign(manager, { screen })])) },
+      codexChat: { ...options.codexChat!, assistant: { reader: { lookup: async () => null }, fileResource: "computer", workspaceReady: () => true },
+        delegation: { parent, child: parent }, screenImages: () => true } };
+  } });
+  const shot = { tool: "computer_use", arguments: { action: "screenshot" } };
+  const click = { tool: "computer_use", arguments: { action: "click", x: 480, y: 300, frame: 1 } };
+  try {
+    script.calls = [click, shot, { ...click, arguments: { ...click.arguments, x: 10000 } }, click, click, shot,
+      { ...click, arguments: { ...click.arguments, frame: 2 } }];
+    const row = await f.chat("Look at the working screen and click the button", "picture");
+    expect([row.state, row.code, offers[0]]).toEqual(["completed", null, ["computer_use"]]);
+    expect(inputs).toEqual([{kind:"click", x:640, y:400, button:"left", double:false}]);
+    expect(replies.map(r=>r.success)).toEqual([false,true,false,true,false,true,false]);
+    expect(replies[1]!.contentItems[1]!.imageUrl).toStartWith("data:image/jpeg;base64,");
+    expect(JSON.stringify(row)).not.toContain("base64");
+  } finally { await f.close(); }
+}, 20000);
+
+test("old messages, sensitive operations and ambiguous plugins cannot confer authority", () => {
+  expect(assistantDelegation("Do not use subagents")).toBe(false);
+  expect(assistantDelegation("What is a subagent?")).toBe(false);
+  expect(visualTask("Describe the desktop screen")?.actions).toEqual([]);
+  expect(visualTask('Use computer use to type "sample text"')).toEqual({ actions: ["type"], literal: "sample text" });
+  expect(() => visualTask('Use computer use to type "hello" and "bye"')).toThrow();
+  expect(() => visualTask("Use computer use to type my password")).toThrow();
+  expect(() => selectExtension("Use plugin missing", () => [])).toThrow();
+});
+
+test("a changed guest frame consumes the observation without sending an input", async () => {
+  const image = frame();
+  let sent = 0, tickets = 0;
+  const port = visualPort({ unavailable: async () => null, capture: async () => image, send: async () => { sent++; } }, {
+    ticket() { tickets++; return { current() {}, end() { tickets--; } }; },
+    signal: new AbortController().signal, check() {}, input() {}, output() {},
+  });
+  const input = { kind: "key" as const, keys: ["tab"] };
+  await port.frame();
+  image[40] = image[40]! ^ 1;
+  expect(await port.send(input)).toBe(false);
+  expect(await port.send(input)).toBe(false);
+  expect([sent, tickets]).toEqual([0, 0]);
+  await port.frame();
+  await port.send(input);
+  expect([sent, tickets]).toEqual([1, 0]);
+});
+
+const worker = { tool: "delegate", arguments: { assignments: [{ to: "temporary", task: "Check 137 times 13." }] } };
+test("the enrolled helper uses arithmetic offline and only searches the owner's screened public topic", async () => {
+  const seen: string[] = [];
+  const f = await trialFixture(undefined, { lookup: async (subject, _signal, explicit) => {
+    if (explicit) seen.push(subject);
+    return explicit ? [{ title: "Headline", url: "https://example.org/news", excerpt: "Observed news", published: null }] : null;
+  } });
+  try {
+    const { revision } = await (await f.request("codex-account")).json();
+    expect((await f.request("codex-account", { action: "enableWorkspace", revision })).ok).toBe(true);
+    f.state.calls = [worker];
+    f.state.childCalls = [{ tool: "jit_calculate", arguments: { operation: "multiply", a: 137, b: 13 } }];
+    const row = await f.message("Use a subagent to check 137 times 13 offline", "offline", choice);
+    expect([row.state,row.code??null,f.state.offers.slice(-2),f.state.successes]).toEqual(["done",null,[["delegate"],["jit_calculate"]],[true,true]]);
+    expect(f.state.turns).toBe(2);
+    expect(seen).toEqual([]);
+    f.state.childCalls = [{ tool: "jit_search", arguments: { focus: "primary" } }];
+    const next = await f.message("Use a subagent to research the latest technology news", "public", choice);
+    expect([next.state,next.code??null]).toEqual(["done",null]);
+    expect(f.state.offers.at(-1)).toEqual(["jit_calculate","jit_search","jit_open","jit_find_in_page"]);
+    expect(f.state.turns).toBe(4);
+    expect(f.state.publicQueries).toEqual([]);
+    expect(seen).toEqual(["research the latest technology news"]);
+    expect(f.state.successes).toEqual([true, true, true, true]);
+  } finally { await f.close(); }
+}, 30000);
+
+test("workspace delegation uses the current guest's scoped reads and does not offer writes or recursion", async () => {
+  const { f, script, offers, replies } = await chatFixture(undefined, { tune(options) {
+    const host = options.codexChat!;
+    const parent = { turns: 1, activeMs: 20000, inputBytes: 60000, outputBytes: 16384, tools: 8 };
+    return { ...options, bots: {}, codexChat: { ...host,
+      assistant: { reader: { lookup: async () => null }, workspaceReady: () => true, fileResource: "computer" },
+      delegation: { parent, child: { ...parent, tools: 0 }, reader: { ...parent, tools: 3 } },
+      current(work, binding) { const adoption = host.current(work, binding); return adoption && { ...adoption, parentReserve: parent }; },
+    } };
+  } });
+  try {
+    script.calls = [{ tool: "delegate", arguments: { assignments: [{ to: "temporary", task: "List files" }] } }];
+    script.childCalls = [{ tool: "ls", arguments: { path: "." } }];
+    const result = await f.chat("Use a subagent to list files in the workspace", "subfiles");
+    expect({ state: result.state, code: result.code, offers: offers.at(-1)?.toSorted(), results: replies.map(r => r.success) })
+      .toEqual({ state: "completed", code: null, offers: ["find", "grep", "jit_calculate", "ls", "read"], results: [true, true] });
+    expect(f.vmCalls.filter(op => op === "list")).toHaveLength(1);
+    expect(f.vmCalls).not.toContain("spawn");
+    script.childCalls = [{ tool: "bash", arguments: { command: "echo forbidden" } }];
+    const denied = await f.chat("Use a subagent to list files in the workspace", "subrefused");
+    expect(denied.result).toBeNull();
+    expect(f.vmCalls).not.toContain("spawn");
+  } finally { await f.close(); }
+}, 30000);
+
+test("a sixth helper tool attempt cannot spend the parent reserve or dispatch another call", async () => {
+  const f = await enrolled();
+  try {
+    f.state.calls = [worker];
+    f.state.childCalls = Array.from({ length: 6 }, () => ({
+      tool: "jit_calculate", arguments: { operation: "multiply", a: 137, b: 13 },
+    }));
+    const row = await f.message("Use a subagent to check 137 times 13 offline", "bounded", choice);
+    const db = f.service.conversation.store.db;
+    const attempts = db.query(`SELECT tool FROM tool_calls WHERE request_id IN
+      (SELECT id FROM requests WHERE json_type(record_json, '$.delegation')='object')`).all();
+    expect(attempts).toHaveLength(5);
+    expect(f.state.successes).toEqual([true, true, true, true, true, false, true]);
+    expect(row.state).toBe("done");
+    expect(db.query("SELECT state FROM requests WHERE json_type(record_json, '$.delegation')='object'").get()).toEqual({ state: "completed" });
+    expect(f.state.turns).toBe(2);
+  } finally { await f.close(); }
+}, 20000);
+
+test("automatic help considers only the current task and distinguishes standing work from one-off requests", () => {
+  for (const text of ["Hi", "What is a subagent?", "Explain how to create an assistant", "Do not delegate. Compare costs",
+    "Compare options yourself", "Summarize this yourself", '> Create a research assistant', '"Review the accounts every week"']) {
+    expect(assistantHelp(text)).toBeNull();
+  }
+  expect(assistantHelp("Review two independent proposals")).toBe("optional");
+  expect(assistantHelp("Please polish this paragraph")).toBe("optional");
+  expect(assistantHelp("Summarize this bot guide")).toBe("optional");
+  expect(assistantHelp("Create an assistant for my accounts")).toBe("ongoing");
+  expect(assistantHelp("Review my accounts every month")).toBe("ongoing");
+  expect(assistantHelp("Remind me to review my expenses weekly")).not.toBe("ongoing");
+});
+
+test("Jit can use a temporary reader without a command, and simple or solo requests start no helper", async () => {
+  const f = await enrolled();
+  try {
+    const catalog = async () => (await (await f.request("bots")).json()).bots;
+    const before = await catalog();
+    f.state.calls = [worker];
+    f.state.childCalls = [{ tool: "jit_calculate", arguments: { operation: "multiply", a: 137, b: 13 } }];
+    const row = await f.message("Compare two offline estimates and verify 137 times 13", "compare", choice);
+    expect([row.state, row.code ?? null, row.children?.[0]?.state]).toEqual(["done", null, "done"]);
+    expect(row.children[0].kind).toBe("temporary");
+    expect(f.state.offers.at(-2)).toContain("delegate");
+    expect(f.state.offers.at(-2)).not.toContain("propose_bot");
+    expect(f.state.offers.at(-1)).toEqual(["jit_calculate"]);
+    expect(f.state.successes).toEqual([true,true]);
+    expect(await catalog()).toEqual(before);
+    f.state.calls = [];
+    for (const [id,text] of [["hello", "Hi"], ["solo", "Review this yourself"], ["plain", "Compare the two colors"]] as const) {
+      expect((await f.message(text, id, choice)).state).toBe("done");
+      expect(f.state.offers.at(-1)?.includes("delegate")).toBe(id === "plain");
+    }
+    expect(f.state.turns).toBe(5);
+  } finally { await f.close(); }
+}, 30000);
+
+test("a standing role is drafted in chat, accepted once and reused from the original Jit conversation", async () => {
+  const f = await enrolled();
+  try {
+    const catalog = async () => (await (await f.request("bots")).json());
+    const initial = await catalog();
+    f.state.calls = [{ tool: "propose_bot", arguments: { name: "Proofreader", responsibility: "Review my copy" } }];
+    const draft = await f.message("Review my writing every week", "weekly", choice);
+    expect([draft.state, draft.code ?? null, draft.evidence.map((e: { tool: string }) => e.tool)]).toEqual(["done", null, ["propose_bot"]]);
+    const pending = await catalog();
+    expect(pending.bots).toEqual(initial.bots);
+    expect(pending.proposals).toHaveLength(1);
+    const card = pending.proposals[0];
+    expect(card.source).toEqual({ kind: "chat", conversationId: "conversation", requestId: "weekly" });
+    const accepted = await f.request("bots/commands", { contract: "s16-bot-command/v1", requestId: "acceptreviewer",
+      kind: "bot.accept", proposalId: card.id, proposalHash: card.proposalHash });
+    expect(accepted.ok).toBe(true);
+    const peer = (await accepted.json()).bot;
+    f.state.calls = [{ tool: "delegate", arguments: { assignments: [{ to: peer.id, task: "Check the opening paragraph" }] } }];
+    const result = await f.message("Please polish this paragraph", "review", choice);
+    expect([result.state, result.code ?? null, result.children?.[0]?.state, result.children?.[0]?.code ?? null]).toEqual(["done",null,"done",null]);
+    expect(result.children[0]).toMatchObject({ kind: "peer", botId: peer.id });
+    expect(f.state.offers.at(-1)).toEqual([]);
+    expect((await catalog()).proposals).toHaveLength(0);
+    expect((await catalog()).bots).toHaveLength(initial.bots.length + 1);
+  } finally { await f.close(); }
+}, 30000);

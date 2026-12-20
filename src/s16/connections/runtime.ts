@@ -4,7 +4,8 @@ import { canonical } from "../../s15/conversation/validation";
 import type { ActionAdapter, ActionRef, AdapterResult, BudgetVector, JsonValue, PreparedAction, ReadHandler, Ref, S15PolicyService, WorkActor, WorkAuthority } from "../../s15/policy";
 import { digest, equal, exact, unknownUsage } from "../../s15/policy/validation";
 import { decisionOf, sourceText } from "./catalog";
-import { McpHttpSession, type McpHttpResult } from "./mcp";
+import type { McpHttpResult } from "./mcp";
+import type { AppSession } from "../harness/apps";
 import type { SourceNetwork, SourceRoute } from "./net";
 import { openApiRequest, toolName } from "./openapi";
 import { validateArguments } from "./schema";
@@ -62,7 +63,7 @@ function resultText(value: unknown): string {
  */
 export function createSourceRuntime<Owner>(options: SourceRuntimeOptions<Owner>) {
   const { directory, network } = options;
-  const sessions = new Map<string, { sourceId: string; workId: string; session: Promise<McpHttpSession> }>();
+  const sessions = new Map<string, { sourceId: string; workId: string; session: Promise<AppSession> }>();
   const key = (workId: string, sourceId: string) => `${workId}\u0000${sourceId}`;
   /** Works whose run currently has this runtime's tools open (their session may be kept for the run). */
   const runs = new Map<string, number>();
@@ -75,10 +76,10 @@ export function createSourceRuntime<Owner>(options: SourceRuntimeOptions<Owner>)
     return { record, ...found };
   }
   /** The run's session of a source. `keep: false` (a dispatch after the run ended) opens a one-call session instead. */
-  async function session(record: SourceRecord, workId: string, keep = true): Promise<{ session: McpHttpSession; ephemeral: boolean }> {
+  async function session(record: SourceRecord, workId: string, keep = true): Promise<{ session: AppSession; ephemeral: boolean }> {
     const existing = sessions.get(key(workId, record.id));
     if (existing) return { session: await existing.session, ephemeral: false };
-    const opening = McpHttpSession.open(network, record.endpoint, () => directory.auth(record));
+    const opening = directory.openMcp(record);
     if (!keep) return { session: await opening, ephemeral: true };
     sessions.set(key(workId, record.id), { sourceId: record.id, workId, session: opening });
     try { return { session: await opening, ephemeral: false }; } catch (error) { sessions.delete(key(workId, record.id)); throw error; }

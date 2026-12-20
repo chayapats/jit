@@ -44,6 +44,7 @@ export interface GithubAppPort {
 export interface ConnectionDirectoryOptions<Owner> {
   path: string; installationId: string; create: boolean; now: () => number;
   vault: ConnectionVault; network: SourceNetwork;
+  apps?: import("../harness/apps").AppDirectory;
   /** Exact OAuth redirect URI of this installation (`<origin>/s16/connections/oauth/callback`). */
   redirectUri: string;
   ownerGeneration(): number;
@@ -162,7 +163,7 @@ export class ConnectionDirectory<Owner> {
   /** Owner projection. */
   view(owner: Owner): ConnectionsView {
     this.options.requireOwner(owner);
-    return { contract: "s16-client-connections/v1", github: this.options.github ? this.#github(owner) : null, sources: this.records().filter(r => r.state !== "removed").map(r => this.sourceView(owner, r)),
+    return { contract: "s16-client-connections/v1", ...(this.options.apps ? { codexApps: true as const } : {}), github: this.options.github ? this.#github(owner) : null, sources: this.records().filter(r => r.state !== "removed").map(r => this.sourceView(owner, r)),
       requests: this.#requests().filter(r => r.state === "open").slice(-32), limits: connectionLimits, oauthRedirect: this.options.redirectUri };
   }
   #github(owner: Owner): GithubAppView {
@@ -321,6 +322,9 @@ export class ConnectionDirectory<Owner> {
           document = { text: command.document, sha256: sha256(command.document) };
         } else if (command.document !== null) throw new AppError("invalid_connection_command");
         const endpoint = this.options.network.validate(command.endpoint === "" && base ? base : command.endpoint);
+        if (new URL(endpoint).hostname === "codex-apps.invalid" &&
+            (!this.options.apps || !/^https:\/\/codex-apps\.invalid\/[a-z0-9][a-z0-9_-]{0,63}$/.test(endpoint) ||
+              auth.kind !== "none" || command.sourceKind !== "mcp")) throw new AppError("source_endpoint_invalid");
         let origin: SourceRecord["origin"] = { kind: "owner" };
         if (command.origin !== null) { exact(command.origin, ["conversationId", "requestId"]); identity(command.origin.conversationId); identity(command.origin.requestId); origin = { kind: "chat", conversationId: command.origin.conversationId, requestId: command.origin.requestId }; }
         const key = this.#sourceKey(command.requestId);
@@ -356,6 +360,7 @@ export class ConnectionDirectory<Owner> {
       case "source.reconnect": {
         const record = this.#current(command.sourceId, command.expectedRevision);
         const auth = this.#auth(command.auth);
+        if (new URL(record.endpoint).hostname === "codex-apps.invalid" && auth.kind !== "none") throw new AppError("source_endpoint_invalid");
         if (auth.kind === "oauth" && record.kind !== "mcp") throw new AppError("source_oauth_mcp_only");
         await this.options.closeSessions?.(record.id);
         const next: SourceRecord = { ...record, revision: record.revision + 1, auth: this.#storeSecret(record.id, auth), state: "unavailable", code: "discovering", updatedAt: now() };
@@ -450,12 +455,31 @@ export class ConnectionDirectory<Owner> {
     const same = record.review !== null && record.review.catalogHash === catalog.hash;
     return commit({ catalog, state: same ? "active" : "needs_review", code: null, verifiedAt: this.options.now() });
   }
+  /** First-party sessions never resolve the reserved application address over HTTP.
+   * Rediscover the tool schemas and the protected account binding before every new work session.
+   */
+  async openMcp(record: SourceRecord, discovery = false): Promise<import("../harness/apps").AppSession> {
+    if (new URL(record.endpoint).hostname !== "codex-apps.invalid")
+      return McpHttpSession.open(this.options.network, record.endpoint, () => this.auth(record));
+    const name = /^https:\/\/codex-apps\.invalid\/([a-z0-9][a-z0-9_-]{0,63})$/.exec(record.endpoint)?.[1];
+    if (!name || !this.options.apps || record.auth.kind !== "none" || record.kind !== "mcp") throw new AppError("source_unavailable");
+    const session = await this.options.apps.open(name);
+    try {
+      if (!session.binding) throw new AppError("source_unavailable");
+      if (!discovery) {
+        const listed = await session.listTools();
+        const current = buildCatalog("mcp", record.endpoint, mcpCandidates(listed.tools, listed.truncated, session.server), this.options.now(), session.binding);
+        if (current.hash !== record.review?.catalogHash || current.hash !== record.catalog?.hash) throw new AppError("stale_catalog");
+      }
+      return session;
+    } catch (error) { await session.close(); throw error; }
+  }
   async #catalog(record: SourceRecord): Promise<SourceCatalog> {
     const now = this.options.now();
     if (record.kind === "openapi") return buildCatalog("openapi", record.endpoint, importOpenApi(record.document!.text), now);
     if (record.kind === "graphql") return buildCatalog("graphql", record.endpoint, importGraphql(record.document!.text), now);
-    const session = await McpHttpSession.open(this.options.network, record.endpoint, () => this.auth(record));
-    try { const listed = await session.listTools(); return buildCatalog("mcp", record.endpoint, mcpCandidates(listed.tools, listed.truncated, session.server), now); }
+    const session = await this.openMcp(record, true);
+    try { const listed = await session.listTools(); return buildCatalog("mcp", record.endpoint, mcpCandidates(listed.tools, listed.truncated, session.server), now, session.binding); }
     finally { await session.close(); }
   }
 

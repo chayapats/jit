@@ -1,3 +1,6 @@
+import { assignmentSubject, assistantDelegation, assistantHelp, joinTools } from "../../s16/assistant/extensions";
+import { workspaceTask } from "../../s16/assistant/workspace";
+import { desktopTask } from "../../s16/assistant/desktop";
 import { computerContinuationSection } from "../../s16/computers/continuation-source";
 import type { HostClock, HostSteerInput, HostSteerResult, HostSteeringReport, ToolDefinition } from "schway/host";
 import type { ModelStepSteering } from "../model/types";
@@ -11,7 +14,7 @@ import { freezeInterpretation } from "./interpretation";
 import { canonical, command, content, digest, exact, identity, integer } from "./validation";
 import type { ConversationAuthority, ConversationCommand, ConversationDecisionCommand, ConversationEvent, ConversationIntent, ConversationOptions, ConversationReceipt, ConversationDelegationPin, ConversationRequest, ConversationRoutinePin, ConversationSteerCommand, ConversationSteerReceipt, ConversationSteerState, ConversationTools } from "./types";
 
-const safeCodes = new Set(["public_search_unavailable", "public_query_private", "skill_private_computer_required", "skill_computer_use_disabled", "skill_computer_unavailable", "skill_session_conflict", "skill_staging_failed", "skill_unit_user_only", "skill_resource_unavailable", "skill_resource_binary", "data_lineage_required", "skills_required", "skill_unavailable", "skill_review_required", "skill_dependency_unavailable", "skill_dependency_outside_scope", "skill_unit_unavailable", "skill_runtime_unavailable", "skill_execution_unsupported", "computer_continuation_unavailable", "computer_needs_you", "computer_yielded", "bot_archived", "bot_unavailable", "delegation_unavailable", "private_context", "context_lost", "parent_unavailable", "material_ambiguity", "owner_start_required", "outside_scope", "authority_revoked", "stale_authority", "expired", "lineage_withdrawn", "selection_pinned", "budget_exhausted", "finite_budget_required", "cost_unknown", "route_unavailable", "capacity_busy", "approval_required", "recipient_approval_required", "merge_authority_required", "production_approval_required", "owner_direction_required", "policy_match_required", "adapter_unproven", "aborted", "tool_unavailable", "result_unavailable", "conversation_run_incomplete", "credential_content_refused", "authentication_required", "output_limit", "context_lost", "conversation_unavailable", "settlement_pending", "approval_reference_required", "stale_action", "already_claimed", "action_denied", "reconciliation_required", "payload_withdrawn", "read_bound_exhausted", "read_operation_unavailable", "recipient_unapproved", "classification_unknown", "recipient_unknown", "disclosure_changed", "disclosure_nonreleasable", "opaque_egress_unavailable", "memory_context_stale", "resource_busy", "stale_lease",
+const safeCodes = new Set(["desktop_unavailable", "desktop_incomplete", "public_search_unavailable", "public_query_private", "skill_private_computer_required", "skill_computer_use_disabled", "skill_computer_unavailable", "skill_session_conflict", "skill_staging_failed", "skill_unit_user_only", "skill_resource_unavailable", "skill_resource_binary", "data_lineage_required", "skills_required", "skill_unavailable", "skill_review_required", "skill_dependency_unavailable", "skill_dependency_outside_scope", "skill_unit_unavailable", "skill_runtime_unavailable", "skill_execution_unsupported", "computer_continuation_unavailable", "computer_needs_you", "computer_yielded", "bot_archived", "bot_unavailable", "delegation_unavailable", "private_context", "context_lost", "parent_unavailable", "material_ambiguity", "owner_start_required", "outside_scope", "authority_revoked", "stale_authority", "expired", "lineage_withdrawn", "selection_pinned", "budget_exhausted", "finite_budget_required", "cost_unknown", "route_unavailable", "capacity_busy", "approval_required", "recipient_approval_required", "merge_authority_required", "production_approval_required", "owner_direction_required", "policy_match_required", "adapter_unproven", "aborted", "tool_unavailable", "result_unavailable", "conversation_run_incomplete", "credential_content_refused", "authentication_required", "output_limit", "context_lost", "conversation_unavailable", "settlement_pending", "approval_reference_required", "stale_action", "already_claimed", "action_denied", "reconciliation_required", "payload_withdrawn", "read_bound_exhausted", "read_operation_unavailable", "recipient_unapproved", "classification_unknown", "recipient_unknown", "disclosure_changed", "disclosure_nonreleasable", "opaque_egress_unavailable", "memory_context_stale", "resource_busy", "stale_lease",
   "harness_adoption_required", "harness_fenced", "harness_billing_unproven", "harness_budget_exhausted",
   "github_issue_not_ready", "github_selection_changed", "github_changed_during_tests", "github_evidence_required",
   "github_pull_changed", "github_issue_already_selected", "github_reconciliation_required", "github_follow_unavailable",
@@ -127,6 +130,10 @@ export class ConversationApplication<OwnerActor, WorkContext> {
       const request: ConversationRequest = { receipt, command, interpretationRequest: command, owner: { ...original.owner }, revision: 1, intent: structuredClone(original.intent), state: "queued", code: null,
         authority: { ...structuredClone(original.authority), limits }, phase: "work", interpretation: null, interpretationCalls: 0, modelCalls: 0, toolCalls: 0, result: null, usage: null, actions: [], decision: null,
         computerContinuation: { contract: "s16-computer-continuation/v1", cardId, sourceRequestId: source.receipt.rootRequestId, originalRequestId: originalId, vmId: proof.vmId, generation: proof.generation, evidenceRequests: history } };
+      if (this.options.harness) {
+        if (!original.research?.desktop || !this.options.harness.assistant || !this.options.research) throw new AppError("computer_continuation_unavailable");
+        request.research = { report: false, desktop: true };
+      }
       if (original.delegation) request.delegation = structuredClone(original.delegation);
       if (command.contract === "s16-conversation/v2") {
         if (!this.options.files) throw new AppError("files_required");
@@ -253,6 +260,9 @@ export class ConversationApplication<OwnerActor, WorkContext> {
   /** Children that may run now: the pool, bounded by computer sessions that no running ordinary request may hold. */
   #delegationCapacity(): number {
     const pool = Math.max(1, Math.min(this.options.maxDelegatedRuns ?? 3, 8));
+    // Codex children never acquire another guest lease. The workspace receipt permits
+    // two providers including the parent, so run sibling assignments in order.
+    if (this.options.harness?.workspaceReady?.()) return 1;
     if (!this.options.delegationSessions) return pool;
     const sessions = this.options.delegationSessions(), ordinary = this.store.db.query<{ n: number }, []>("SELECT count(*) AS n FROM requests WHERE state='running' AND json_type(record_json,'$.delegation') IS NULL").get()!.n;
     return Math.max(0, Math.min(pool, (Number.isSafeInteger(sessions) ? sessions : 0) - ordinary));
@@ -836,7 +846,7 @@ export class ConversationApplication<OwnerActor, WorkContext> {
       let previousPin: string | undefined;
       if (harness) {
         const queued = this.store.request(id);
-        if (queued.computerContinuation || queued.fileInputs && !this.options.research) throw new AppError("tool_unavailable");
+        if (queued.computerContinuation && !queued.research?.desktop || queued.fileInputs && !this.options.research) throw new AppError("tool_unavailable");
       }
       // DELEG16-01: a delegated child has no interpretation call; its pin already fixes the narrowed scope.
       if (this.store.request(id).computerContinuation) request = this.store.transaction(() => {
@@ -871,23 +881,42 @@ export class ConversationApplication<OwnerActor, WorkContext> {
         ? { messages: [], fragments: [] } : this.interpretationContext(request, work!);
       // The personal assistant can answer directly, without an intent-model round trip or any
       // external action capability. Explicit integrations and artifacts still require separate admission.
+      const extension = harness?.assistant && !request.group && !request.githubTarget && !request.routine &&
+        !request.fileInputs && !request.clarifications && !request.intent.hold && !request.intent.subject &&
+        !("web" in request.command) && request.interpretation!.purposes.length === 1
+        ? this.options.research?.extension?.(request.command.text) : null;
       const personal = !!harness?.assistant && !request.githubTarget && !request.routine && !request.intent.subject &&
         request.interpretation!.purposes.length === 1 && !this.options.research?.connected?.(request.command.text);
       const reportRequested = !!this.options.research?.report(request.command.text);
-      const selectedFile = personal && !("web" in request.command) && !request.group && harness?.workspaceReady?.() &&
-        (request.fileInputs?.length || reportRequested) ? harness.fileScope?.(work!) : undefined;
-      if (selectedFile) {
-        if (!request.interpretation!.resources.includes(selectedFile.resource)) throw new AppError("outside_scope");
-        previousPin = selectedFile.pin;
+      const workspaceRequest = !extension && personal && !("web" in request.command) && !request.group;
+      const desktop = workspaceRequest && !request.intent.hold && !request.fileInputs && !request.clarifications &&
+        !reportRequested && !!desktopTask(request.command.text);
+      const workspace = workspaceRequest && !request.intent.hold && !request.fileInputs && !request.clarifications &&
+        !desktop && !reportRequested ? workspaceTask(assignmentSubject(request.command.text)) : null;
+      if ((workspace === "execute" || extension?.run) && assistantDelegation(request.command.text)) throw new AppError("outside_scope");
+      const selectedWorkspace = workspaceRequest && harness?.workspaceReady?.() &&
+        (request.fileInputs?.length || reportRequested || desktop || workspace) ? harness.workspaceScope?.(work!) : undefined;
+      if ((desktop || workspace) && !selectedWorkspace) throw new AppError("desktop_unavailable");
+      if (selectedWorkspace) {
+        if (!request.interpretation!.resources.includes(selectedWorkspace.resource)) throw new AppError("outside_scope");
+        previousPin = selectedWorkspace.pin;
       }
-      const direct = personal && !request.fileInputs && ("web" in request.command || !reportRequested);
+      const extensionResources = extension ? [extension.resource.id, ...extension.dependencies.map(ref => ref.id)] : [];
+      if (extension) {
+        const bound = harness?.workspaceReady?.() && harness.workspaceScope?.(work!);
+        if (!bound) throw new AppError("tool_unavailable");
+        if (extension.run) extensionResources.push(bound.resource);
+        if (extensionResources.some(id => !request.interpretation!.resources.includes(id))) throw new AppError("outside_scope");
+        previousPin = bound.pin;
+      }
+      const direct = !extension && personal && !desktop && !workspace && !request.fileInputs && ("web" in request.command || !reportRequested);
       let interpreted: { text: string };
       if (harness) {
         history = interpretationContext.messages;
         prior = interpretationContext.fragments.map(fragment => this.store.request(fragment.id));
         const { purposes } = request.interpretation!;
         // A directly grounded question with one eligible purpose needs no extra classification turn.
-        if (selectedFile || direct || request.intent.kind === "answer" && !request.intent.subject && purposes.length === 1 && !request.fileInputs && !request.githubTarget) {
+        if (extension || selectedWorkspace || direct || request.intent.kind === "answer" && !request.intent.subject && purposes.length === 1 && !request.fileInputs && !request.githubTarget) {
           interpreted = { text: JSON.stringify({ intent: "answer", purposeId: purposes[0], resourceIds: [], access: "read", subject: null }) };
         } else {
           const result = await harness.run({ work: work!, request, signal: abort.signal, history, guard: payload => {
@@ -921,9 +950,12 @@ export class ConversationApplication<OwnerActor, WorkContext> {
         const pin = current.routine, purposes = pin ? current.interpretation!.purposes.filter(purpose => purpose === pin.purposeId) : current.interpretation!.purposes;
         const resources = pin ? current.interpretation!.resources.filter(resource => pin.resourceIds.includes(resource)) : current.interpretation!.resources;
         if (pin && (!purposes.length || !resources.length)) throw new AppError("outside_scope");
-        current.intent = selectedFile ? {
-          kind: reportRequested ? "execute" : "inspect", instruction: current.command.text, subject: null,
-          scope: { purposeId: purposes[0]!, resourceIds: [selectedFile.resource], access: reportRequested ? "reversible_write" : "read" },
+        current.intent = extension ? {
+          kind: extension.run ? "execute" : "inspect", instruction: current.command.text, subject: null,
+          scope: { purposeId: purposes[0]!, resourceIds: [...new Set(extensionResources)], access: extension.run ? "reversible_write" : "read" },
+        } : selectedWorkspace ? {
+          kind: reportRequested || desktop || workspace === "execute" ? "execute" : "inspect", instruction: current.command.text, subject: null,
+          scope: { purposeId: purposes[0]!, resourceIds: [selectedWorkspace.resource], access: reportRequested || desktop || workspace === "execute" ? "reversible_write" : "read" },
         } : direct ? { kind: "answer", instruction: current.command.text, subject: null, scope: { purposeId: purposes[0]!, resourceIds: [], access: "read" } } : freezeInterpretation(interpreted.text, current.intent, { purposes, resources, selectedSubjects, fileOutput: current.command.contract === "s16-conversation/v2" || !!this.options.research?.report(current.interpretationRequest.text) });
         if (current.group && current.intent.kind !== "answer" &&
             !(current.fileInputs?.length && current.intent.kind === "inspect" && current.intent.scope?.access === "read" &&
@@ -946,14 +978,14 @@ export class ConversationApplication<OwnerActor, WorkContext> {
             current.authority = admitted; current.phase = "work";
             if (harness && current.intent.kind !== "answer" && !current.githubTarget && !current.intent.subject) {
               if (!this.options.research) throw new AppError("tool_unavailable");
-              const report = current.intent.kind === "execute" && this.options.research.report(current.interpretationRequest.text);
+              const report = !extension && current.intent.kind === "execute" && this.options.research.report(current.interpretationRequest.text);
               if (report && !current.fileInputs) {
                 if (!this.options.files) throw new AppError("tool_unavailable");
                 this.store.requireFileContract();
                 current.fileInputs = []; current.artifacts = [];
               }
               this.store.requireResearchContract();
-              current.research = { report };
+              current.research = { report, ...(desktop ? { desktop: true as const } : {}), ...(workspace ? { workspace } : {}) };
             }
           }
         }
@@ -965,6 +997,10 @@ export class ConversationApplication<OwnerActor, WorkContext> {
       if (request.state !== "running") return;
       work = this.options.policy.open(request.authority!); guard("model");
       clearTimeout(timer); startedAt = this.clock.now(); timer = setTimeout(() => abort.abort(), request.authority!.limits.activeMs);
+      if (harness && request.computerContinuation) {
+        if (!request.research?.desktop || !harness.workspaceReady?.()) throw new AppError("desktop_unavailable");
+        previousPin = harness.workspaceScope?.(work!).pin;
+      }
       if (harness && !request.delegation && request.intent.kind !== "answer" && !request.research) {
         const owner = registration?.actor;
         if (!owner) throw new AppError("authentication_required");
@@ -991,11 +1027,24 @@ export class ConversationApplication<OwnerActor, WorkContext> {
         if (current.inputEvidence.length >= 64) throw new AppError("output_limit"); current.inputEvidence.push(evidence); this.store.save(current); this.store.event(current, "evidence", this.clock.now());
       });
       const mode: "inspect" | "execute" = request.intent.kind === "inspect" ? "inspect" : "execute";
-      const coordinate = request.group && request.intent.kind === "answer" &&
-        this.options.groups!.get(request.receipt.conversationId)?.lead === request.group.botId && this.options.groupTools;
+      const personalAssignment = harness?.workspaceReady?.() && !request.group && !request.delegation &&
+        !request.routine && !request.githubTarget && !request.fileInputs && !request.research && !request.intent.hold &&
+        !("web" in request.command) && !request.authority!.resources.length && request.authority!.limits.toolCalls > 0 && assistantHelp(request.command.text);
+      const coordinate = request.intent.kind === "answer" && (personalAssignment ||
+        request.group && this.options.groups!.get(request.receipt.conversationId)?.lead === request.group.botId) && this.options.groupTools;
+      const publicTools = harness?.workspaceReady?.() && request.intent.kind === "answer" && !request.intent.hold &&
+        !request.group && !request.routine && !request.delegation && !request.githubTarget && !request.fileInputs && !request.research &&
+        !("web" in request.command) && !request.authority!.resources.length && request.authority!.limits.toolCalls > 0
+        ? harness.publicTools?.(request.command.text) : undefined;
+      const borrowed = request.delegation && harness?.assignmentReads?.(request, work!);
+      if (borrowed?.length) tools = { tools: borrowed, async cancel() {}, async close() {} };
+      if (publicTools) tools = publicTools;
       if (coordinate) {
-        tools = await coordinate.open(work!, { request: { requestId: id, conversationId: request.receipt.conversationId, routine: false },
+        const workers = await coordinate.open(work!, { request: { requestId: id, conversationId: request.receipt.conversationId, routine: false },
           mode: "inspect", signal: abort.signal, guard, onAction() { throw new AppError("outside_scope"); } });
+        const selected = { ...workers, tools: workers.tools.filter(tool => tool.definition.name === "delegate" ||
+          personalAssignment === "ongoing" && tool.definition.name === "propose_bot") };
+        tools = publicTools ? joinTools(publicTools, selected) : selected;
       } else if (request.intent.kind !== "answer" && !(harness && request.delegation)) {
         const toolInput = { request: { requestId: id, conversationId: request.receipt.conversationId, routine: !!request.routine }, mode, signal: abort.signal, guard, onAction: (action: ActionRef) => this.store.transaction(() => {
           guard(); exact(action, ["id", "revision", "actionHash"]); identity(action.id); integer(action.revision, 1);
@@ -1073,8 +1122,8 @@ export class ConversationApplication<OwnerActor, WorkContext> {
         current.modelCalls++; this.store.save(current);
       });
       const answer = harness ? await harness.run({ work: work!, request, history, memory: memory?.section,
-        ...(research ? { tools: { definitions, research } } : coordinate && definitions.length ? { tools: { definitions } } : {}),
-        signal: abort.signal, previousPin, guard: () => guard("model") }) : null;
+        ...(publicTools ? { tools: { definitions, public: publicTools } } : research ? { tools: { definitions, research } } : (coordinate || borrowed?.length) && definitions.length ? { tools: { definitions } } : {}),
+        signal: abort.signal, previousPin, continuationSection, screenOutcomes, guard: () => guard("model") }) : null;
       const findings = research?.finish(answer!.text);
       const output = harness ? { text: findings?.text ?? answer!.text, usage: null } : this.options.runWork ? await this.options.runWork({ work: work!, request, definitions, memorySection: memory?.section, continuationSection, screenOutcomes, signal: abort.signal, guard: () => guard("model"), countModelCall, observeInput, steering }) : await runConversation({ directory: this.options.nativeDirectory, request, definitions, memorySection: memory?.section, continuationSection, screenOutcomes, signal: abort.signal, clock: this.clock, scripted: this.options.model, steering, ...(this.options.routeAuth ? { routeAuth: this.options.routeAuth } : {}),
         guard: () => guard("model"),
@@ -1169,9 +1218,13 @@ export class ConversationApplication<OwnerActor, WorkContext> {
       if (value.memory && this.options.memory?.history && !this.options.memory.history(work, row.id, ownerCommand.text)) continue;
       if (value.fileInputs && !value.memory) continue;
       const next: { role: "owner" | "assistant"; text: string }[] = [{ role: "owner", text: ownerCommand.text }];
-      // Only tool-free answers published before this ingress may enter owner/assistant context.
+      // Only a published answer may enter context. A public lookup contributes its
+      // final answer, never the raw page, research prompt or an execution receipt.
       const answeredBefore = this.store.db.query<{ sequence: number }, [string, number]>("SELECT sequence FROM events WHERE request_id=? AND kind='result' AND sequence<? LIMIT 1").get(row.id, cutoff);
-      if (value.intent.kind === "answer" && value.toolCalls === 0 && value.result && answeredBefore) {
+      const reads = value.toolCalls > 0 && value.intent.kind === "answer" && !value.group && !value.delegation &&
+        !value.routine && !value.authority?.resources.length && this.options.harness?.publicTools ? this.store.evidence(row.id) : [];
+      const publicOnly = reads.length === value.toolCalls && reads.every(item => ["jit_search", "jit_open", "jit_find_in_page"].includes(item.tool));
+      if (value.intent.kind === "answer" && publicOnly && value.result && answeredBefore) {
         try { this.publication(value); next.push({ role: "assistant", text: value.result }); }
         catch { /* Withdrawn/unpublishable retained answers are not interpretation context. */ }
       }

@@ -17,8 +17,14 @@ if (import.meta.main) {
   server.listen(9040, "127.0.0.1");
   await once(server, "listening");
   const child = Bun.spawn(["/bin/codex", "app-server", "--listen", "stdio://", "-c", 'forced_login_method="chatgpt"'], {
-    stdin: "inherit", stdout: "inherit", stderr: "inherit",
+    stdin: "inherit", stdout: "pipe", stderr: "inherit",
     env: { PATH: "/bin", HOME: "/empty", CODEX_HOME: "/providers/qualification", HTTPS_PROXY: process.env.HTTPS_PROXY },
   });
+  // Inherited Bun sockets are non-blocking. A large MCP catalog can fill the
+  // socket mid-frame and cause a permanent EAGAIN in app-server. Drain a
+  // dedicated child pipe and respect backpressure on the outer stream.
+  for await (const chunk of child.stdout) {
+    if (!process.stdout.write(chunk)) await once(process.stdout, "drain");
+  }
   process.exit(await child.exited);
 }

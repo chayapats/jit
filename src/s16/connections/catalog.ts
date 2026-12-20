@@ -41,12 +41,17 @@ function suggestion(tool: ToolCandidate): { suggested: ToolClass; allowed: ToolC
 }
 
 /** Freeze one discovery into a catalog whose hash binds every tool's identity, text, hints, schema, binding and allowed classes. */
-export function buildCatalog(kind: SourceKind, endpoint: string, result: ImportResult, now: number): SourceCatalog {
+export function buildCatalog(kind: SourceKind, endpoint: string, result: ImportResult, now: number, binding?: string): SourceCatalog {
   const tools: SourceTool[] = result.tools.map(candidate => {
     const { suggested, allowed } = suggestion(candidate);
+    // A first-party connector can publish or change accounts. Never auto-promote
+    // its non-read tools to ordinary writes, even when a catalog is refreshed.
+    if (binding) {
+      allowed.splice(0, allowed.length, ...(suggested === "read" ? ["read" as const] : []), "approval", "off");
+    }
     return { ...candidate, suggested, allowed, schemaHash: digest("s16.source.tool.v1", { name: candidate.name, title: candidate.title, description: candidate.description, hint: candidate.hint, inputSchema: candidate.inputSchema, binding: candidate.binding, allowed }) };
   });
-  return { contract: "s16-source-catalog/v1", hash: digest("s16.source.catalog.v1", { kind, endpoint, tools: tools.map(t => ({ name: t.name, schemaHash: t.schemaHash })) }), tools, skipped: result.skipped, truncated: result.truncated, server: result.server, discoveredAt: now };
+  return { contract: "s16-source-catalog/v1", hash: digest("s16.source.catalog.v1", { kind, endpoint, ...(binding ? { binding } : {}), tools: tools.map(t => ({ name: t.name, schemaHash: t.schemaHash })) }), tools, skipped: result.skipped, truncated: result.truncated, server: result.server, discoveredAt: now };
 }
 
 /** Validate an owner review: every tool decided, each decision allowed for that tool. */

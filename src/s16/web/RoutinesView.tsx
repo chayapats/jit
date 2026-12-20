@@ -1,3 +1,4 @@
+import { TaskArt } from "./Illustrations";
 import { useEffect, useRef, useState, type ReactElement } from "react";
 import type { Locale, MessageKey } from "../../i18n";
 import { en } from "../../i18n/en";
@@ -108,18 +109,21 @@ export function RoutinesView({ client, t, locale, available, artifacts, initialR
   if (!available) return <section className="memory" aria-labelledby="routines-title"><h2 id="routines-title">{t("s16.routine.title")}</h2><p className="memory-empty">{t("s16.routine.unavailable")}</p></section>;
   const summary = detail?.summary, routine = summary?.routine;
   return <section className={`memory routines ${selected ? "memory-has-detail" : ""}`} aria-labelledby="routines-title">
-    <header className="memory-header routines-header"><div><h2 id="routines-title">{t("s16.routine.title")}</h2><p>{t("s16.routine.lead")}</p></div><button type="button" className="primary" onClick={() => setSheet({ conversationId: uid(), instruction: "", nonce: Date.now() })}>＋ {t("s16.routine.new")}</button></header>
+    <header className="memory-header routines-header"><div><h2 id="routines-title">{t("s16.routine.title")}</h2><p>{t("s16.routine.lead")}</p></div><button type="button" className="primary" onClick={() => setSheet({ conversationId: uid(), instruction: "", nonce: Date.now() })}>{t("s16.routine.new")}</button></header>
     {!selected && noticeView}
     <div className="memory-results" aria-busy={listState === "loading"}>
       {listState === "loading" && !list && <p role="status">{t("s16.common.loading")}</p>}
       {listState === "error" && <div className="notice" role="alert"><p>{t("s16.common.error")}</p><button type="button" onClick={() => setReload(value => value + 1)}>{t("s16.common.refresh")}</button></div>}
-      {list && (list.routines.length === 0 ? <div className="memory-empty"><p>{t("s16.routine.empty")}</p><p><small>{t("s16.routine.emptyHint")}</small></p></div>
+      {list && (list.routines.length === 0 ? <div className="memory-empty"><TaskArt name="calendar" /><p>{t("s16.routine.empty")}</p><p><small>{t("s16.routine.emptyHint")}</small></p></div>
         : <ul className="memory-list">{list.routines.map(row => <li key={row.routine.id}><button type="button" className="memory-row routine-row" data-routine-id={row.routine.id} aria-current={row.routine.id === selected ? "true" : undefined} onClick={event => open(row.routine.id, event.currentTarget)}>
           <span className="memory-snippet">{row.routine.draft.name}{row.routine.attention > 0 && <span className="count" aria-label={t("s16.routine.unseen", { count: row.routine.attention })}>{row.routine.attention}</span>}</span>
           <p className="memory-labels">{display(row)}<span>{describe(row.routine.draft.schedule)}</span>{row.sources > 0 && <span>{t("s16.routine.reactionsCount", { count: row.sources })}</span>}</p>
           <small>{row.next ? <>{t("s16.routine.next")}: {instant(row.next, row.routine.draft.timezone)}</> : t("s16.routine.noNext")} · {t("s16.routine.runsLeft", { count: row.remainingRuns })}</small>
         </button></li>)}</ul>)}
-      {list && <FeedPanel t={t} feed={list.feed} run={run} minted={minted?.kind === "feed" ? minted.url : null} />}
+      {list && <details className="advanced" open={list.feed.enabled || minted?.kind === "feed"}>
+        <summary>{t("s16.routine.feed.title")}</summary>
+        <FeedPanel t={t} feed={list.feed} run={run} minted={minted?.kind === "feed" ? minted.url : null} />
+      </details>}
     </div>
     {selected && <aside className="memory-detail routine-detail" aria-labelledby="routine-detail-title">
       <header className="routine-detail-header"><h2 id="routine-detail-title" ref={heading} tabIndex={-1}>{routine?.draft.name ?? t("s16.common.loading")}</h2><button type="button" aria-label={t("s16.common.close")} onClick={close}>×</button></header>
@@ -278,7 +282,9 @@ function RoutineSheet({ client, t, seed, describe, instant, access, onClose, onS
         </div>
         {form.repeat === "weekly" && <fieldset className="routine-days"><legend>{t("s16.routine.field.days")}</legend>{[1, 2, 3, 4, 5, 6, 0].map(day => <label key={day} className="routine-check"><input type="checkbox" checked={form.days.includes(day)} onChange={event => set("days", event.target.checked ? [...form.days, day] : form.days.filter(value => value !== day))} /> {new Intl.DateTimeFormat(document.documentElement.lang === "en" ? "en-GB" : "th-TH", { weekday: "short", timeZone: "UTC" }).format(Date.UTC(2026, 10, 8 + day))}</label>)}</fieldset>}
         {form.repeat === "none" && <p className="limits">{t("s16.routine.repeat.noneLong")}</p>}
-        <fieldset className="routine-days"><legend>{t("s16.routine.field.misfire")}</legend>
+        <details className="advanced" open={!!error || !form.resourceIds.length || !form.purposeId}>
+          <summary>{t("s16.start.advanced")}</summary>
+          <fieldset className="routine-days"><legend>{t("s16.routine.field.misfire")}</legend>
           <label className="routine-check"><input type="radio" name="misfire" checked={form.misfire === "coalesce"} onChange={() => set("misfire", "coalesce")} /> {t("s16.routine.misfire.coalesce")}</label>
           <label className="routine-check"><input type="radio" name="misfire" checked={form.misfire === "skip"} onChange={() => set("misfire", "skip")} /> {t("s16.routine.misfire.skip")}</label></fieldset>
         <label className="routine-check"><input type="checkbox" checked={form.quiet} onChange={event => set("quiet", event.target.checked)} /> {t("s16.routine.field.quiet")}</label>
@@ -293,6 +299,7 @@ function RoutineSheet({ client, t, seed, describe, instant, access, onClose, onS
           <p className="routine-label">{t("s16.routine.field.access")}</p>
           {(["read", "reversible_write", "effect"] as const).map(value => <label key={value} className="routine-check"><input type="radio" name="access" checked={form.access === value} onChange={() => set("access", value)} /> {access(value)}</label>)}
         </fieldset>
+        </details>
         {error && <div className="notice" role="alert"><p>{t(errorKey(error))}</p><details><summary>{t("s16.common.details")}</summary><code>{error}</code></details></div>}
         <div className="memory-actions"><button type="submit" className="primary" disabled={busy || !form.name.trim() || !form.instruction.trim() || !form.resourceIds.length || form.repeat === "weekly" && !form.days.length}>{t(busy ? "s16.routine.saving" : "s16.routine.sheet.review")}</button><button type="button" onClick={onClose}>{t("s16.common.cancel")}</button></div>
       </form>}

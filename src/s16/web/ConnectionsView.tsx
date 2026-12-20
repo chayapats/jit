@@ -39,11 +39,13 @@ const authInput = (c: Credentials) => c.kind === "bearer" ? { kind: "bearer" as 
  */
 export function ConnectionsView({ client, t, locale, available, skillsAvailable = false, seed, oauth, onFailure, onOpenConversation }: ConnectionsViewProps) {
   const [data, setData] = useState<ClientConnectionsView | null>(null), [loadError, setLoadError] = useState<string | null>(null), [reload, setReload] = useState(0);
-  const [tab, setTab] = useState<"apps" | "sources" | "skills">(/^#skill-command=/.test(location.hash) || !available && skillsAvailable ? "skills" : seed && seed.kind !== "github" ? "sources" : "apps");
+  const [tab, setTab] = useState<"apps" | "sources" | "skills">(/^#skill-command=/.test(location.hash) || !available && skillsAvailable ? "skills" : seed?.kind === "github" ? "apps" : "sources");
   const [pending, setPending] = useState<Pending | null>(null), [confirm, setConfirm] = useState<{ kind: "github" } | { kind: "source"; source: ClientSource } | null>(null);
   const [reviewing, setReviewing] = useState<string | null>(null), [choices, setChoices] = useState<Record<string, ClientToolClass>>({});
   const [token, setToken] = useState(""), [repos, setRepos] = useState<string[] | null>(null), [replacing, setReplacing] = useState(false);
   const [kind, setKind] = useState<ClientSourceKind>(seed && seed.kind !== "github" ? seed.kind : "mcp"), [label, setLabel] = useState(seed?.label ?? ""), [endpoint, setEndpoint] = useState(seed?.endpoint ?? "");
+  const [apps, setApps] = useState<import("../harness/apps").AppEntry[]>([]);
+  const [loadingApps, setLoadingApps] = useState(false);
   const [adding, setAdding] = useState<Credentials>(noCredentials), [reconnect, setReconnect] = useState<Credentials>(noCredentials), [document, setDocument] = useState("");
   // The conversation to return to: the chat card's, or after an OAuth round trip the one recorded on the source.
   const [returnTo, setReturnTo] = useState<string | null>(seed?.conversationId ?? null);
@@ -128,7 +130,9 @@ export function ConnectionsView({ client, t, locale, available, skillsAvailable 
     const allowed = source.bots.filter(bot => bot.allowed).map(bot => bot.name || t("s16.bots.mainName")), denied = source.bots.filter(bot => !bot.allowed).map(bot => bot.name || t("s16.bots.mainName"));
     return <li key={source.id} className="computer-card connection-card">
       <header><h3>{source.label}</h3><span className={`pill ${tones[source.state]}`}>{t(`s16.connections.state.${source.state}` as MessageKey)}</span></header>
-      <p className="meta">{t(`s16.connections.kind.${source.kind}` as MessageKey)} · <span className="mono">{source.endpoint}</span> · {t(`s16.connections.auth.${source.auth.kind}` as MessageKey)}{source.auth.header ? ` (${source.auth.header})` : ""}</p>
+      <p className="meta">{source.endpoint.startsWith("https://codex-apps.invalid/") ?
+        <span>ChatGPT · {source.endpoint.split("/").at(-1)}</span> :
+        <>{t(`s16.connections.kind.${source.kind}` as MessageKey)} · <span className="mono">{source.endpoint}</span> · {t(`s16.connections.auth.${source.auth.kind}` as MessageKey)}{source.auth.header ? ` (${source.auth.header})` : ""}</>}</p>
       <p className="meta">{t("s16.connections.toolCount", { count: source.tools.length })}{source.verifiedAt ? ` · ${t("s16.connections.verified", { date: date(source.verifiedAt) })}` : ""}{source.code && source.state !== "active" ? ` · ${t("s16.connections.reason", { code: source.code })}` : ""}</p>
       {source.changed && <p className="notice warn">{t("s16.connections.changed")}</p>}
       {!!source.bots.length && <p className="meta">{allowed.length > 0 && t("s16.connections.available", { names: allowed.join(", ") })}{denied.length > 0 && ` · ${t("s16.connections.notAvailable", { names: denied.join(", ") })}`} <small>{t("s16.connections.botsHint")}</small></p>}
@@ -148,8 +152,10 @@ export function ConnectionsView({ client, t, locale, available, skillsAvailable 
         <h4 id={`review-${source.id}`}>{t("s16.connections.reviewTitle", { name: source.label })}</h4>
         <p className="limits">{t("s16.connections.reviewLead")}</p>
         <ul className="tool-list">{source.tools.map(tool => <li key={tool.name}>
-          <div><strong>{tool.title}</strong> <code>{tool.name}</code>{tool.request && <> · <code>{tool.request}</code></>}</div>
-          {tool.description && <details><summary>{t("s16.common.details")}</summary><p className="owner-text">{tool.description}</p></details>}
+          <div><strong>{tool.title}</strong>{tool.request && <> · <code>{tool.request}</code></>}</div>
+          <details><summary>{t("s16.common.details")}</summary><code>{tool.name}</code>
+            {tool.description && <p className="owner-text">{tool.description}</p>}
+          </details>
           <p className="limits">{t("s16.connections.suggested", { value: t(`s16.connections.class.${tool.suggested}` as MessageKey) })}{tool.hint.readOnly === true ? ` · ${t("s16.connections.hint.readOnly")}` : ""}{tool.hint.destructive === true ? ` · ${t("s16.connections.hint.destructive")}` : ""}{tool.hint.operation ? ` · ${t(`s16.connections.hint.${tool.hint.operation}` as MessageKey)}` : ""}</p>
           <label className="visually-hidden" htmlFor={`class-${source.id}-${tool.name}`}>{tool.title}</label>
           <select id={`class-${source.id}-${tool.name}`} value={choices[tool.name] ?? tool.suggested} onChange={event => setChoices(current => ({ ...current, [tool.name]: event.target.value as ClientToolClass }))}>
@@ -187,8 +193,8 @@ export function ConnectionsView({ client, t, locale, available, skillsAvailable 
       <button type="button" onClick={() => setConfirm(null)}>{t("s16.connections.cancel")}</button></div>}
     {(data || skillsAvailable) && <>
       <div role="tablist" aria-label={t("s16.connections.title")} className="tabs" onKeyDown={event => { if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return; const tabs = [...event.currentTarget.querySelectorAll<HTMLButtonElement>("button:not(:disabled)")], index = tabs.indexOf(globalThis.document.activeElement as HTMLButtonElement), next = event.key === "Home" ? 0 : event.key === "End" ? tabs.length - 1 : (index + (event.key === "ArrowRight" ? 1 : -1) + tabs.length) % tabs.length; event.preventDefault(); tabs[next]?.click(); tabs[next]?.focus(); }}>
-        <button type="button" disabled={!available} tabIndex={tab === "apps" ? 0 : -1} role="tab" id="tab-apps" aria-controls="panel-apps" aria-selected={tab === "apps"} onClick={() => setTab("apps")}>{t("s16.connections.tabApps")}</button>
         <button type="button" disabled={!available} tabIndex={tab === "sources" ? 0 : -1} role="tab" id="tab-sources" aria-controls="panel-sources" aria-selected={tab === "sources"} onClick={() => setTab("sources")}>{t("s16.connections.tabSources")} ({data?.sources.length ?? 0})</button>
+        <button type="button" disabled={!available} tabIndex={tab === "apps" ? 0 : -1} role="tab" id="tab-apps" aria-controls="panel-apps" aria-selected={tab === "apps"} onClick={() => setTab("apps")}>{t("s16.connections.tabApps")}</button>
         {skillsAvailable && <button type="button" role="tab" id="tab-skills" aria-controls="panel-skills" aria-selected={tab === "skills"} tabIndex={tab === "skills" ? 0 : -1} onClick={() => setTab("skills")}>{t("s16.skills.title")}</button>}
       </div>
       {tab === "skills" ? <div role="tabpanel" id="panel-skills" aria-labelledby="tab-skills"><SkillsView client={client} t={t} available={skillsAvailable} onFailure={onFailure} /></div> : data && <>
@@ -216,9 +222,27 @@ export function ConnectionsView({ client, t, locale, available, skillsAvailable 
         </article>}
       </div>}
       {tab === "sources" && <div role="tabpanel" id="panel-sources" aria-labelledby="tab-sources">
-        {!data.sources.length && <p>{t("s16.connections.sources.empty")}</p>}
+        {!data.codexApps && !data.sources.length && <p>{t("s16.connections.sources.empty")}</p>}
         <ul className="computer-list">{data.sources.map(sourceCard)}</ul>
-        <h2>{t("s16.connections.add")}</h2>
+        {data.codexApps && <section className="connection-form app-browser">
+          <h2>{t("s16.connections.codexApps")}</h2>
+          <p>{t("s16.connections.codexHelp")}</p>
+          <button type="button" className="primary" disabled={busy || loadingApps} onClick={async () => {
+            setLoadingApps(true); setProblem(null);
+            try { setApps(await client.codexApps()); }
+            catch (error) { if (privateFailure(error)) onFailure(error); else setProblem(code(error)); }
+            finally { setLoadingApps(false); }
+          }}>{t(loadingApps ? "s16.connections.working" : "s16.connections.codexList")}</button>
+          <div className="actions">{apps.map(app => <button type="button" key={app.name} disabled={busy ||
+            data.sources.some(source => source.endpoint === "https://codex-apps.invalid/" + app.name)}
+            onClick={() => void run({ contract: "s16-connection-command/v1", requestId: uid(), kind: "source.add",
+              sourceKind: "mcp", label: app.name, endpoint: "https://codex-apps.invalid/" + app.name,
+              auth: { kind: "none" }, document: null, origin: null }, "s16.connections.added")}>
+              {app.name} · {app.tools} {app.plugin && " · Plugin"}</button>)}</div>
+        </section>}
+        <details className="advanced custom-service" open={!!seed && seed.kind !== "github"}>
+          <summary>{t("s16.start.custom")}</summary>
+          <p className="limits">{t("s16.start.customHint")}</p>
         <form className="connection-form" onSubmit={event => { event.preventDefault(); addSource(); }}>
           <fieldset><legend>{t("s16.connections.kind")}</legend>{(["mcp", "openapi", "graphql"] as ClientSourceKind[]).map(option => <label key={option} className="check"><input type="radio" name="source-kind" checked={kind === option} onChange={() => { setKind(option); if (option !== "mcp" && adding.kind === "oauth") setAdding(current => ({ ...current, kind: "none" })); }} /> {t(`s16.connections.kind.${option}` as MessageKey)}</label>)}</fieldset>
           <label>{t("s16.connections.label")} <input value={label} maxLength={60} onChange={event => setLabel(event.target.value)} /></label>
@@ -228,6 +252,7 @@ export function ConnectionsView({ client, t, locale, available, skillsAvailable 
           {authFields(kind, "new", adding, setAdding)}
           <div className="actions"><button type="submit" className="primary" disabled={busy || kind !== "openapi" && !endpoint.trim() || kind !== "mcp" && !document.trim()}>{t("s16.connections.submit")}</button></div>
         </form>
+        </details>
       </div>}
       </>}
     </>}

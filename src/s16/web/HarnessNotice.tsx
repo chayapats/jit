@@ -7,6 +7,10 @@ export function HarnessNotice({ t, code, accountAvailable, onAccount, onRestore 
   if (code === null) return <details className="harness-detail">
     <summary>{t("s16.common.details")}</summary><p>{t("s16.harness.answer")}</p>
   </details>;
+  if (code === "desktop_unavailable" || code === "desktop_incomplete" || code === "reconciliation_required") {
+    return <div className="notice" role="status"><p>{t(code === "desktop_unavailable" ? "s16.assistant.unconnected" :
+      code === "desktop_incomplete" ? "s16.assistant.retry" : "s16.assistant.unknown")}</p></div>;
+  }
   const account = code === "route_needs_login" || code === "harness_billing_unproven" || code === "quota_exceeded";
   const message = code === "route_needs_login" && accountAvailable ? "connect" :
     code === "public_search_unavailable" ? "webUnavailable" :

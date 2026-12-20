@@ -1,0 +1,121 @@
+import { chatFixture } from "./fixtures/h16-chat";
+import { workspaceTask } from "../src/s16/assistant/workspace";
+import { expect, test } from "bun:test";
+import { trialFixture } from "./fixtures/h16-owner-trial";
+import { publicTools } from "../src/s16/assistant/public-tools";
+import { lookupPlan } from "../src/s16/assistant/lookup";
+
+const choice = { model: "gpt-6.2-sol", effort: "low" };
+
+test("the normal assistant chooses multiple live searches, isolates history and binds real callbacks to receipts", async () => {
+  const f = await trialFixture(undefined, { lookup: async () => null });
+  try {
+    const { revision } = await (await f.request("codex-account")).json();
+    await f.request("codex-account", { action: "enableWorkspace", revision });
+    await f.message("Remember the private-marker in this conversation", "note", choice);
+    f.state.batch = true;
+    f.state.calls = [
+      { tool: "jit_search", arguments: { focus: "local", query: "private-marker" } },
+      { tool: "jit_search", arguments: { focus: "local" } },
+      { tool: "jit_search", arguments: { focus: "primary" } },
+    ];
+    const answer = await f.message("ราคาน้ำมันวันนี้", "fuel", choice);
+    expect(answer.state).toBe("done");
+    expect(answer.result?.text).toContain("https://example.org/verified");
+    expect(f.state.publicQueries.length).toBe(2);
+    expect(f.state.publicQueries.join(" ")).not.toContain("private-marker");
+    expect(f.state.publicQueries.map(q => JSON.parse(q).subject)).toEqual(["ราคาน้ำมันวันนี้", "ราคาน้ำมันวันนี้"]);
+    expect(f.state.successes).toEqual([false, true, true]);
+    expect(f.state.rpcResults).toEqual([81, 82, 83]);
+    expect(f.state.offers.slice(-3)).toEqual([["jit_search", "jit_open", "jit_find_in_page"], [], []]);
+    expect(answer.evidence.map((e: {tool: string}) => e.tool)).toEqual(["jit_search", "jit_search", "jit_search"]);
+    f.state.calls = [];
+    await f.message("Do not search the web. Explain oil prices", "offline", choice);
+    expect(f.state.offers.at(-1)).toEqual([]);
+    expect(f.state.history.join(" ")).toContain("https://example.org/verified");
+    expect(f.state.history.join(" ")).not.toContain("Sourced evidence");
+    f.state.missingHost = true;
+    const missing = await f.message("Check the latest news", "missing", choice);
+    expect(missing.result).toBeNull();
+    expect(lookupPlan("ราคาน้ำมันวันนี้")).toMatchObject({query: "oil price today"});
+  } finally { await f.close(); }
+}, 20000);
+
+test("no fabricated link can stand in for an observed search", async () => {
+  const f = await trialFixture(undefined, { lookup: async () => null });
+  try {
+    const { revision } = await (await f.request("codex-account")).json();
+    await f.request("codex-account", { action: "enableWorkspace", revision });
+    f.state.webEvents = "absent";
+    f.state.calls = [{ tool: "jit_search", arguments: { focus: "primary" } }];
+    const r = await f.message("Find recent books about astronomy", "books", choice);
+    expect(f.state.successes).toEqual([false]);
+    expect(r.result?.text ?? "").not.toContain("https://example.org");
+    f.state.webEvents = "unfinished";
+    const bad = await f.message("Find recent books about astronomy", "invalid", choice);
+    expect(bad.result).toBeNull();
+  } finally { await f.close(); }
+}, 20000);
+
+test("pages use only turn-local source numbers. Find stays local and never follows instructions", async () => {
+  const visited: string[] = [];
+  const port = publicTools("Today's headlines", async url => { visited.push(url); return "Headline: current news"; })!;
+  expect(publicTools("Do not browse. Tell me a story.")).toBeUndefined();
+  expect(publicTools("Search for my private patient address")).toBeUndefined();
+  port.bind([{ url: "https://example.org/post", title: "Post", excerpt: "News", published: null }], async () => [], () => {}, new AbortController().signal,
+    { remainingMs: () => 90000, searchMs: 60000 });
+  const call = (name: string, args: object) => port.tools.find(t => t.definition.name === name)!.definition.execute(args, {
+    signal: new AbortController().signal, workspace: { root: "/empty", launchCwd: "/empty", extraRoots: [] },
+  });
+  expect((await call("jit_open", { source: 2, offset: 0 })).isError).toBe(true);
+  expect((await call("jit_open", { source: 1, offset: 0, url: "https://other.test" })).isError).toBe(true);
+  expect(visited).toEqual([]);
+  expect((await call("jit_open", { source: 1, offset: 0 })).content).toContain("current news");
+  expect((await call("jit_find_in_page", { source: 1, phrase: "current" })).content).toContain("Headline");
+  expect(visited).toEqual(["https://example.org/post"]);
+});
+
+test("slow research leaves time to answer without launching another search or page read", async () => {
+  let remaining = 90000, searches = 0, pages = 0;
+  const port = publicTools("Today's headlines", async () => { pages++; return "News"; })!;
+  const signal = new AbortController().signal;
+  port.bind([], async () => {
+    searches++;
+    remaining -= 40000;
+    return [{ url: "https://example.org/post", title: "Post", excerpt: "News", published: null }];
+  }, () => {}, signal, { remainingMs: () => remaining, searchMs: 60000 });
+  const call = (name: string, args: object) => port.tools.find(t => t.definition.name === name)!.definition.execute(args, {
+    signal, workspace: { root: "/empty", launchCwd: "/empty", extraRoots: [] },
+  });
+  expect((await call("jit_search", { focus: "local" })).content).toContain("News");
+  expect((await call("jit_search", { focus: "primary" })).content).toContain("Answer now");
+  remaining = 15000;
+  expect((await call("jit_open", { source: 1, offset: 0 })).isError).toBe(true);
+  expect({ searches, pages }).toEqual({ searches: 1, pages: 0 });
+});
+
+test("workspace tasks run shell and filesystem tools only on the admitted working computer", async () => {
+  for (const text of ['Explain "run python" in the VM', "Do not run python", "ห้ามรันคำสั่ง", "ถ้าว่างช่วยรัน python", "How do I run Python?", "> run python"]) {
+    expect(workspaceTask(text)).toBeNull();
+  }
+  expect(workspaceTask("ช่วยรัน Python คำนวณ 12345 * 54321")).toBe("execute");
+  const { f, script, offers, replies } = await chatFixture(undefined, { tune(options) {
+    const parent = { turns: 1, activeMs: 20000, inputBytes: 65536, outputBytes: 16384, tools: 8 };
+    return { ...options, codexChat: { ...options.codexChat!, assistant: {
+      reader: { lookup: async () => null }, fileResource: "computer", workspaceReady: () => true },
+      delegation: { parent, child: parent } } };
+  } });
+  try {
+    script.calls = [{ tool: "bash", arguments: { command: "printf composed" } }];
+    const row = await f.chat("Run a shell command in the VM to print composed", "guest");
+    expect({ state: row.state, code: row.code, tools: row.toolCalls }).toEqual({ state: "completed", code: null, tools: 1 });
+    expect(offers[0]?.toSorted()).toEqual(["bash", "edit", "find", "grep", "ls", "read", "write"]);
+    expect(f.vmCalls).toContain("spawn");
+    expect(JSON.stringify(replies)).toContain("composed");
+    script.calls = [{ tool: "bash", arguments: { command: "echo unexpected" } }];
+    const held = await f.chat("List files in the workspace", "inspect");
+    expect(offers.at(-1)?.toSorted()).toEqual(["find", "grep", "ls", "read"]);
+    expect(held.result).toBeNull();
+    expect(f.vmCalls.filter(s => s === "spawn")).toHaveLength(1);
+  } finally { await f.close(); }
+}, 20000);

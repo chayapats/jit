@@ -57,10 +57,12 @@ browserTest.each(["allow", "decline"] as const)("native OAuth %s uses the owning
       expect(inactive.result.value).toEqual({ opened: false }); expect(openedCount).toBe(0);
     } finally { await cdp.detach(); }
     expect(await page.evaluate(async () => (Reflect.get(window, "jitDesktopOwnerLink") as (url: string) => Promise<unknown>)("https://desktop-oauth.example.test/invented"))).toEqual({ opened: false });
+    await page.locator("#tab-apps").click();
     await page.getByRole("link", { name: en["s16.connections.github.create"], exact: true }).click();
     const publicWindow = await help.promise; await publicWindow.page.getByRole("heading", { name: "Public help fixture" }).waitFor();
     expect(await publicWindow.context.cookies()).toEqual([]); await publicWindow.close();
-    await page.getByRole("tab", { name: /Tool sources/ }).click();
+    await page.locator("#tab-sources").click();
+    await page.locator(".custom-service > summary").click();
     const form = page.locator("form.connection-form");
     await form.getByLabel(en["s16.connections.label"], { exact: true }).fill("Desktop fixture source");
     await form.getByLabel(en["s16.connections.endpoint"], { exact: true }).fill(source.endpoint);
@@ -76,7 +78,7 @@ browserTest.each(["allow", "decline"] as const)("native OAuth %s uses the owning
     await provider.page.getByRole("link", { name: consent === "allow" ? "Continue as fixture owner" : "Decline fixture consent" }).click({ noWaitAfter: true });
     await provider.closed;
     try {
-      if (consent === "allow") await page.getByRole("heading", { name: "Review the tools of Desktop fixture source", exact: true }).waitFor();
+      if (consent === "allow") await page.getByRole("heading", { name: en["s16.connections.reviewTitle"].replace("{name}", "Desktop fixture source"), exact: true }).waitFor();
       else await page.getByText(en["s16.connections.state.reconnect_required"], { exact: true }).waitFor();
     }
     catch (error) {
@@ -96,7 +98,7 @@ browserTest.each(["allow", "decline"] as const)("native OAuth %s uses the owning
       await reconnect.getByRole("button", { name: en["s16.connections.reconnectSave"], exact: true }).click();
       const second = await reconnected.promise; await second.page.getByRole("link", { name: "Continue as fixture owner" }).waitFor();
       expect(await second.context.cookies()).toEqual([]); await second.page.getByRole("link", { name: "Continue as fixture owner" }).click({ noWaitAfter: true }); await second.closed;
-      await page.getByRole("heading", { name: "Review the tools of Desktop fixture source", exact: true }).waitFor();
+      await page.getByRole("heading", { name: en["s16.connections.reviewTitle"].replace("{name}", "Desktop fixture source"), exact: true }).waitFor();
       expect(source.state.exchanged).toBe(2); expect(openedCount).toBe(3);
       expect(commands).toEqual(["source.add", "source.oauth_complete", "source.reconnect", "source.oauth_complete"]);
       // Disconnect unmounts the already loaded private view. A different owner device removes this source before
@@ -108,7 +110,7 @@ browserTest.each(["allow", "decline"] as const)("native OAuth %s uses the owning
       holdConnections = true; await session.context.setOffline(false); await freshRead.promise;
       expect(await page.evaluate(() => document.body.textContent?.includes("Desktop fixture source"))).toBe(false);
       holdConnections = false; releaseRead.resolve();
-      await page.getByRole("tab", { name: /Tool sources/ }).click(); await page.getByText(en["s16.connections.sources.empty"], { exact: true }).waitFor();
+      await page.locator("#tab-sources").click(); await page.getByText(en["s16.connections.sources.empty"], { exact: true }).waitFor();
       expect(commands).toEqual(["source.add", "source.oauth_complete", "source.reconnect", "source.oauth_complete"]);
       // The removal above used the authenticated in-process owner seam; no stale native page submitted a command.
       expect(callbacks).toEqual(["", ""]); expect(source.state.catalogReads).toBe(2);

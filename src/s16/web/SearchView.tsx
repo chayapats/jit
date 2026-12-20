@@ -1,3 +1,4 @@
+import { TaskArt } from "./Illustrations";
 import { useEffect, useRef, useState } from 'react';
 import type { Locale, MessageKey } from '../../i18n';
 import { JitClientError, type JitClient, type SearchItem, type SearchKind, type SearchLabelCommand, type SearchPage, type SearchQuery, type SearchSource } from '../client';
@@ -56,26 +57,29 @@ export function SearchView(props: { client: JitClient; t: Copy; locale: Locale; 
     <header className="search-heading"><div><h2 id="search-heading">{t('s16.search.title')}</h2><p>{t('s16.search.lead')}</p></div><button type="button" disabled={locked} onClick={() => { setEditing(null); setRefresh(value => value + 1); }}>{t('s16.common.refresh')}</button></header>
     <form className="search-form" role="search" onSubmit={event => { event.preventDefault(); if (!locked) replace(); }}>
       <label className="search-query" htmlFor="installation-query">{t('s16.search.query')}<input ref={input} id="installation-query" type="search" maxLength={256} value={text} disabled={locked} placeholder={t('s16.search.placeholder')} onChange={event => setText(event.target.value)} /></label>
-      <div className="search-filters">
+      <button className="primary" type="submit" disabled={locked}>{t('s16.search.submit')}</button>
+      <details className="advanced search-options">
+        <summary>{t('s16.memory.filters')}</summary>
+        <div className="search-filters">
         <label>{t('s16.search.type')}<select aria-label={t('s16.search.type')} value={kind} disabled={locked} onChange={event => setKind(event.target.value as SearchQuery['kind'])}><option value="all">{t(kindKey('all'))}</option>{props.kinds.map(kind => <option key={kind} value={kind}>{t(kindKey(kind))}</option>)}</select></label>
         <label>{t('s16.search.bot')}<select aria-label={t('s16.search.bot')} value={bot} disabled={locked} onChange={event => setBot(event.target.value)}><option value="">{t('s16.search.allBots')}</option>{props.bots.map(bot => <option key={bot.id} value={bot.id}>{bot.name}</option>)}</select></label>
         <label>{t('s16.search.label')}<select aria-label={t('s16.search.label')} value={label} disabled={locked} onChange={event => setLabel(event.target.value)}><option value="">{t('s16.search.allLabels')}</option>{label && !page?.labels.some(item => item.name === label) && <option value={label}>{label}</option>}{page?.labels.map(item => <option key={item.name} value={item.name}>{item.name} ({item.count})</option>)}</select></label>
         <label>{t('s16.search.from')}<input type="date" value={from} disabled={locked} onChange={event => setFrom(event.target.value)} /></label><label>{t('s16.search.to')}<input type="date" value={to} disabled={locked} onChange={event => setTo(event.target.value)} /></label>
-        <button className="primary" type="submit" disabled={locked}>{t('s16.search.submit')}</button>
-      </div>
+        </div>
+      </details>
     </form>
     {error && <div role="alert" className="notice"><p>{t(error === 'search_object_unavailable' ? 's16.search.unavailable' : error === 'search_labels_changed' ? 's16.search.changed' : 's16.common.error')}</p><details><summary>{t('s16.common.details')}</summary><code>{error}</code></details></div>}
     {pending && <div role="status" className="notice"><p>{t('s16.search.unknown')}</p><button type="button" disabled={busy} onClick={() => void recover()}>{t('s16.search.check')}</button>{retry && <button type="button" disabled={busy} onClick={() => void save(pending)}>{t('s16.search.retry')}</button>}</div>}
     {!page && !error && !pending && <p role="status">{t('s16.common.loading')}</p>}
-    {page && <><p className="search-count" role="status">{t('s16.search.count', { count: page.total })}</p>{page.total === 0 && <div className="search-empty"><h3>{t('s16.search.empty')}</h3><p>{t('s16.search.emptyHint')}</p></div>}
+    {page && <><p className="search-count" role="status">{t('s16.search.count', { count: page.total })}</p>{page.total === 0 && <div className="search-empty"><TaskArt name="search" /><h3>{t('s16.search.empty')}</h3><p>{t('s16.search.emptyHint')}</p></div>}
       <ol className="search-results">{page.items.map(item => <li key={key(item)} className="search-result">
         <div className="search-result-meta"><span className="search-kind">{t(kindKey(item.target.kind))}</span>{item.botId && <span>{props.bots.find(bot => bot.id === item.botId)?.name ?? item.botId}</span>}<time dateTime={new Date(item.at).toISOString()}>{new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'short' }).format(item.at)}</time></div>
         <h3><button type="button" className="search-open" disabled={locked} onClick={() => void open(item)}>{item.title}</button></h3><p className="search-snippet">{item.snippet}</p>
         <div className="search-result-actions">{item.organization.labels.map(name => <span className="search-label" key={name}>{name}</span>)}<button type="button" className="memory-link" disabled={locked} aria-label={t('s16.search.editFor', { title: item.title })} onClick={() => { setEditing(item); setNames(item.organization.labels.join('\n')); }}>{t('s16.search.edit')}</button><button type="button" className="memory-link" disabled={locked} onClick={() => void open(item)}>{t('s16.search.open')}</button></div>
         {editing && key(editing) === key(item) && <form className="search-label-editor" onSubmit={event => { event.preventDefault(); if (!locked) void save({ contract: 's16-search-labels/v1', requestId: crypto.randomUUID().replaceAll('-', ''), target: item.target, revision: editing.organization.revision, labels: names.split(/\r?\n/).map(name => name.trim()).filter(Boolean) }); }}><label>{t('s16.search.edit')}<textarea autoFocus rows={3} value={names} maxLength={1024} disabled={locked} onChange={event => setNames(event.target.value)} /></label><p>{t('s16.search.labelHint')}</p><button type="submit" disabled={locked}>{t('s16.search.save')}</button><button type="button" disabled={locked} onClick={() => setEditing(null)}>{t('s16.common.cancel')}</button></form>}
       </li>)}</ol>
-      <nav className="search-pagination" aria-label={t('s16.search.pages')}><button type="button" disabled={locked || !positions.length} onClick={() => { setEditing(null); setQuery(current => ({ ...current, after: positions.at(-1) ?? null })); setPositions(current => current.slice(0, -1)); }}>{t('s16.search.previous')}</button><button type="button" disabled={locked || !page.next} onClick={() => { setEditing(null); setPositions(current => [...current, query.after]); setQuery(current => ({ ...current, after: page.next })); }}>{t('s16.search.next')}</button></nav>
+      {(page.next || positions.length > 0) && <nav className="search-pagination" aria-label={t('s16.search.pages')}><button type="button" disabled={locked || !positions.length} onClick={() => { setEditing(null); setQuery(current => ({ ...current, after: positions.at(-1) ?? null })); setPositions(current => current.slice(0, -1)); }}>{t('s16.search.previous')}</button><button type="button" disabled={locked || !page.next} onClick={() => { setEditing(null); setPositions(current => [...current, query.after]); setQuery(current => ({ ...current, after: page.next })); }}>{t('s16.search.next')}</button></nav>}
     </>}
-    <p className="limits">{t('s16.search.authority')}</p>
+    {editing && <p className="limits">{t('s16.search.authority')}</p>}
   </section>;
 }
