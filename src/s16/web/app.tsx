@@ -10,6 +10,7 @@ import type { SearchLabelCommand } from "../client";
 import type { ClientArtifactItem, ClientBootstrap, ClientMessage, ClientRequest, ClientSnapshot, ClientSteer } from "../client/contracts";
 import type { ConversationSteer } from "../../s15/conversation/types";
 import type { FileArtifact, FileReceipt, FileUploadCommand } from "../files/types";
+import { ReportMethod } from "./ReportMethod";
 import { ChatWorkspace, WorkPause, type WorkspaceTarget } from "./ChatWorkspace";
 import { ProtectedBrowser } from "./ProtectedBrowser";
 import { ComputerNeedsYouCard } from "./ComputerNeedsYouCard";
@@ -370,7 +371,7 @@ function App() {
     } catch (error) { if (!transfer.cancelled) { update({ state: "error", code: errorCode(error) }); if (error instanceof JitClientError && (error.status === 401 || error.status === 403)) hidePrivate(error); } }
     finally { clearInterval(timer); polling.abort(); if (transfers.current.get(chip.key) === transfer) transfers.current.delete(chip.key); }
   }
-  function choose(files: FileList | null) {
+  function choose(files: FileList | File[] | null, template = t("s16.chat.starter.fileText")) {
     // A retained steer resends text only; no file may join the draft until it resolves.
     if (!files?.length || !capabilities?.available || pendingId || draft.pendingSteer) return;
     if (assistant && !workspaceReady) { reviewWorkspace(); return; }
@@ -378,7 +379,7 @@ function App() {
     if (draft.chips.length + selected.length > capabilities.limits.messageFiles || draft.chips.reduce((sum, chip) => sum + chip.bytes, 0) + selected.reduce((sum, file) => sum + file.size, 0) > capabilities.limits.messageBytes) { setError("file_message_limit"); return; }
     const chips = selected.map(file => ({ key: uid(), file, name: file.name, bytes: file.size, state: "selected" as const }));
     change(id, draft => ({ ...draft, chips: [...draft.chips, ...chips],
-      text: assistant && !draft.text && !draft.chips.length ? t("s16.chat.starter.fileText") : draft.text }));
+      text: assistant && !draft.text && !draft.chips.length ? template : draft.text }));
     for (const chip of chips) {
       const extension = chip.name.split(".").at(-1)!.toLowerCase(), limit = capabilities.formats?.find(format => format.extension === extension)?.bytes ?? capabilities.limits.fileBytes;
       if (!chip.bytes || chip.bytes > limit || !capabilities.extensions.includes(extension)) change(id, draft => ({ ...draft, chips: draft.chips.map(current => current.key === chip.key ? { ...current, state: "error", code: "file_type_or_size_unavailable" } : current) }));
@@ -388,7 +389,7 @@ function App() {
   async function remove(chip: Chip) {
     const transfer = transfers.current.get(chip.key); if (transfer) { transfer.cancelled = true; transfer.stop.abort(); }
     change(conversation, draft => ({ ...draft, chips: draft.chips.filter(current => current.key !== chip.key),
-      text: assistant && draft.chips.length === 1 && draft.text === t("s16.chat.starter.fileText") ? "" : draft.text }));
+      text: assistant && draft.chips.length === 1 && [t("s16.chat.starter.fileText"), t("s16.report.samplePrompt")].includes(draft.text) ? "" : draft.text }));
     if (chip.uploadId && chip.file) try { await client.withdrawUpload(chip.uploadId); } catch (error) { hidePrivate(error); }
   }
   async function selectReceipt(receipt: FileReceipt) {
@@ -500,6 +501,12 @@ function App() {
   useEffect(() => { if (snapshot) voice.currentReply(rows); }, [snapshot, historicalRow]);
   // Presentation only: which shell the main column shows, the reply whose text was just copied, and a composer that grows with its text.
   const chatView = !searching && !connections && !botsPage && !computers && !routines && !memory && !(library && (libraryAvailable || !boot && !!artifactsPath()));
+  const reportTools = assistant && !!currentBot?.main && !snapshot?.groupName && !archivedBot && !needsAccount && !!capabilities?.available;
+  function useMethod(text: string) {
+    if (handoffPrivacy !== privacyEpoch.current || target.current !== conversation || pendingId || sending) return;
+    change(conversation, current => ({ ...current, text: current.text ? current.text + "\n" + text : text }));
+    requestAnimationFrame(() => composer.current?.focus());
+  }
   const hasScreen = chatView && !library && !textOnly && !archivedBot && !authHidden && boot?.capabilities.computers?.available && boot.capabilities.computers.screen;
   const studio = hasScreen && !protectedView ? workspace : null;
   useEffect(() => { if (protectedView) setWorkspace(null); }, [protectedView]);
@@ -704,7 +711,16 @@ function App() {
             <button type="button" className="account-primary" aria-haspopup="dialog" onClick={openCodexSettings}>
               {t(account.state === "signedOut" ? "s16.codex.link" : account.state === "review" ? "s16.codex.reviewButton" : "s16.codex.manage")} <Icon name="external" />
             </button>
-          </div> : null}{!assistant && !snapshot.groupName && roster.filter(bot => bot.state === "active").length > 1 && <label className="talk-to">{t("s16.bots.talkTo")} <select value={currentBot?.id ?? ""} onChange={event => { const value = event.target.value; setChosenBot(current => ({ ...current, [conversation]: value })); }}>{roster.filter(bot => bot.state === "active").map(bot => <option key={bot.id} value={bot.id}>{botName(t, bot)}</option>)}</select></label>}</div>}
+          </div> : null}
+          {reportTools && currentBot && !draft.text && !draft.chips.length && !pendingId && <div className="first-report">
+            <button type="button" className="sample-report" onClick={() => {
+              if (!workspaceReady) { reviewWorkspace(); return; }
+              choose([new File(["week,views,saves\n1,1200,100\n2,1500,128\n"], "Jit-sample.csv", { type: "text/csv" })], t("s16.report.samplePrompt"));
+            }}><Icon name="file" />{t("s16.report.example")}</button>
+            {workspaceReady && boot?.capabilities.skills?.available && <ReportMethod key={conversation} client={client}
+              t={t} botId={currentBot.id} onFailure={hidePrivate} onUse={useMethod} library />}
+          </div>}
+          {!assistant && !snapshot.groupName && roster.filter(bot => bot.state === "active").length > 1 && <label className="talk-to">{t("s16.bots.talkTo")} <select value={currentBot?.id ?? ""} onChange={event => { const value = event.target.value; setChosenBot(current => ({ ...current, [conversation]: value })); }}>{roster.filter(bot => bot.state === "active").map(bot => <option key={bot.id} value={bot.id}>{botName(t, bot)}</option>)}</select></label>}</div>}
           {snapshot?.needsYouCards?.filter(card => !rows.some(row => row.requestId === card.requestId)).map(card => <ComputerNeedsYouCard key={card.id} card={card} botName={nameOf(currentBot?.id)} onWatch={watchNeedsYou} onViewContinuation={id => void viewContinuation(id)} client={client} t={t} refresh={() => void refresh()} onFailure={hidePrivate} />)}
           {snapshot?.browserCards?.filter(card => !rows.some(row => row.requestId === card.requestId)).map(card => <BrowserActionCard key={card.id} card={card} client={client} t={t} refresh={() => void refresh()} onFailure={hidePrivate} />)}
           {rows.map(row => <article className="exchange" id={`request-${row.requestId}`} tabIndex={-1} key={row.requestId}><div className={`${row.computerContinuation ? "continuation-message" : "owner-message"} ${row.routine ? "routine-message" : ""} ${row.delegation ? "assignment-message" : ""}`}>{row.computerContinuation && <p className="meta">{t("s16.continuation.label")}</p>}{row.delegation && <p className="meta">{t("s16.bots.assignmentFrom", { name: nameOf(row.delegation.fromBotId) })} · <button type="button" className="memory-link" onClick={() => navigate(row.delegation!.parentConversationId)}>{t("s16.bots.openChild")}</button></p>}{row.routine && <button type="button" className="memory-link routine-badge" onClick={() => openRoutines(row.routine!.routineId)}>{t("s16.chat.routineRun")}</button>}<p>{row.ownerMessage}</p>{!!row.steers?.length && <ul className="steers" aria-label={t("s16.steer.label")}>{row.steers.map(item => <li key={item.id} className={`steer steer-${item.state}`}><p>{item.text}</p><span className="steer-state">{t(`s16.steer.${item.state}`)}</span>{item.state === "unapplied" && <button type="button" className="memory-link" onClick={() => reuseSteer(item)}>{t("s16.steer.resend")}</button>}</li>)}</ul>}{row.files?.inputs.map(file => <div className="source-chip" key={file.id}><span>{file.name} · {file.bytes.toLocaleString()} bytes</span>{fileDetails(file)}<button disabled={!!pendingId || draft.chips.some(chip => chip.receipt?.id === file.id)} onClick={() => void selectReceipt(file)}>{t("s16.files.useNext")}</button><button title={t("s16.files.withdrawImpact")} onClick={() => void client.withdrawUpload(file.id).then(() => refresh()).catch(error => hidePrivate(error))}>{t("s16.files.withdraw")}</button></div>)}</div>
@@ -723,6 +739,9 @@ function App() {
                   <button className="stop-work" onClick={() => void stopRequest(row.requestId)}>{t("s16.github.stop")}</button>}
               </div>}
               {row.result && <div className="message-actions"><button type="button" className={copied === row.requestId ? "icon-button copied" : "icon-button"} aria-label={t(copied === row.requestId ? "s16.chat.copied" : "s16.chat.copy")} title={t(copied === row.requestId ? "s16.chat.copied" : "s16.chat.copy")} onClick={() => copyReply(row.requestId, row.result!.text)}><Icon name={copied === row.requestId ? "check" : "copy"} /></button></div>}
+              {reportTools && currentBot && workspaceReady && row.result && row.state === "done" && !!row.files?.inputs.length &&
+                boot?.capabilities.skills?.available && <ReportMethod client={client} t={t} botId={currentBot.id} onFailure={hidePrivate} onUse={useMethod}
+                  schedule={boot.capabilities.routines?.available ? () => openRoutines(null, { conversationId: conversation, instruction: t("s16.report.daily"), nonce: Date.now() }) : undefined} />}
               {voiceEnabled && !call.active && row.result && <button type="button" className="memory-link voice-listen" onClick={() => voice.playing === row.requestId ? voice.cancel() : void voice.play({ requestId: row.requestId, revision: row.revision, text: row.result!.text })}><Icon name="speaker" />{t(voice.playing === row.requestId ? "s16.voice.interrupt" : "s16.voice.listen")}</button>}
               {snapshot?.modelUsage && <ModelUsage records={snapshot.modelUsage.records.filter(step => step.requestId === row.requestId)} truncated={snapshot.modelUsage.truncated} t={t} />}
               {artifactCards(row.files?.artifacts ?? [])}{!!row.memory?.retained.length && <p className="limits">{boot?.capabilities.memory?.available ? <button type="button" className="memory-link" onClick={() => openMemory(row.memory!.retained[0]!.id)}>{t("s16.memory.review", { count: row.memory.retained.length })}</button> : <a href={`/memory?claim=${encodeURIComponent(row.memory.retained[0]!.id)}`}>{t("s16.memory.review", { count: row.memory.retained.length })}</a>}</p>}{(row.progress.active || row.control) && <div className="work-controls">

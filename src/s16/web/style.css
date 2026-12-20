@@ -1119,3 +1119,21 @@ main.chat-empty .transcript{margin-top:auto;min-height:auto;flex:none;display:bl
 .workspace-request small,.work-controls small{flex:1 0 100%;order:3;color:var(--fg2);line-height:1.55}
 .workspace-request button{margin-left:0}
 .chat-view .pause-work{color:var(--ember)}
+
+.first-report,.method-actions{display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:8px}
+.first-report{margin:8px auto;max-width:min(540px,100%);flex:none}
+.chat-view .sample-report,.chat-view .method-toggle{font-size:14px;min-height:40px;padding:8px 13px;border-radius:14px;display:inline-flex;align-items:center;gap:7px;background:var(--s1);color:var(--fg2)}
+.chat-view .sample-report .icon,.method-toggle .icon{color:var(--ember);width:16px}
+.report-method{max-width:100%;margin:6px 0}
+.method-sheet{text-align:start;display:grid;gap:12px;border:1px solid var(--line);border-radius:20px;padding:18px;margin-top:8px;background:var(--s1);font-size:14px;line-height:1.65;overflow-wrap:anywhere}
+.method-sheet>*{min-width:0}
+.method-sheet p,.method-sheet small{margin:0}
+.method-sheet small{color:var(--fg2);font-size:13px}
+.method-sheet .method-actions{justify-content:flex-start}
+.method-sheet button{border-radius:12px;min-height:42px}
+.method-sheet button[aria-pressed=true]{background:var(--tint);color:var(--ember);border-color:transparent}
+.method-sheet pre{white-space:pre-wrap;font-size:13px}
+.method-sheet .disable-method{color:var(--danger)}
+.chat-view main.chat-empty .transcript:has(.method-sheet){justify-content:safe center;overflow:auto}
+.chat-view main.chat-empty .empty:has(.method-sheet){flex:none}
+@media(prefers-reduced-motion:no-preference){.method-sheet{animation:jit-enter .18s ease-out}}
