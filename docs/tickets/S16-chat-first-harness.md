@@ -1,5 +1,7 @@
 # S16 chat-first harness delivery
 
+**Historical tracker.** See the [Jit reset](Jit-reset.md) for the active queue. The last H16 tickets were retired on 2026-12-20. Their closure supplies no live evidence.
+
 [Approved spec](../specs/S16-chat-first-harness.md) · [Design parent #479](https://github.com/chayapats/jit/issues/479) · [Session boundary](../adr/0134-s16-first-party-harness.md) · [Schway transition](../adr/0135-s16-schway-transition.md)
 
 Each issue is one independently reviewed PR. S, M and L estimate relative implementation effort. Read current issue state and prerequisite evidence before admission. The owner and real host checks in #495 require separate opt-in. #497 is optional after Codex. Claude remains deferred.

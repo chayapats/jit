@@ -1,5 +1,7 @@
 # Implementation backlog
 
+Start with the [Jit reset](Jit-reset.md). This is the active planning queue. The [S16 development plan](S16-simplicity-and-owner-control.md) and earlier graphs retain their checks, decisions and issue history.
+
 Current target: [S16](../specs/S16-rakazo-experience.md), [parent #392](https://github.com/chayapats/jit/issues/392) and [delivery graph](S16-rakazo-experience-roadmap.md). [S15](../specs/S15-conversational-autonomy.md), [#316](https://github.com/chayapats/jit/issues/316), its [graph](S15-conversational-autonomy-roadmap.md) and [manifest](s15/manifest.json) retain their implementation/authority scope, with live evidence/adoption in #340/#341. Readiness comes from actual verified slice contracts/blockers and the [workflow](../agents/workflow.md), not historical labels/counts. No implement-parallel/coordinator/claim workflow applies.
 
 ## Historical MVP backlog

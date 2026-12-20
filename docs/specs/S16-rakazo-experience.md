@@ -1,5 +1,7 @@
 # Spec S16 — Rakazo-style persistent teammates on Jit
 
+**Owner direction, 2026-12-20.** [ADR 0136](../adr/0136-s16-simplicity-and-owner-control.md) applies across S16. Make Jit easy to use, extend and operate. Keep human takeover and work controls accessible even when the model stalls. Older architecture decisions may be revised explicitly. The delivery checks are proposed targets.
+
 **Owner-approved amendment, 2026-12-14.** [One chat for real work](S16-chat-first-harness.md) covers first-party harnesses, chat-first delivery and Bot groups. [ADR 0134](../adr/0134-s16-first-party-harness.md) and [ADR 0135](../adr/0135-s16-schway-transition.md) amend D02, F08, F14 and the engine guidance below for the H16 scope. Existing installations retain their behavior until qualified adoption.
 
 Status: owner-confirmed product direction, 2026-11-05; implementation is in progress, not accepted parity. Parent: [#392](https://github.com/chayapats/jit/issues/392). [Delivery graph](../tickets/S16-rakazo-experience-roadmap.md). [ADR 0074](../adr/0074-rakazo-reuse-and-product-convergence.md).

@@ -1,5 +1,7 @@
 # Jit
 
+**Owner direction, 2026-12-20.** [ADR 0136](docs/adr/0136-s16-simplicity-and-owner-control.md) applies across S16. Make Jit easy to use, extend and operate. Keep human takeover and work controls accessible even when the model stalls. Older architecture decisions may be revised explicitly. The delivery checks are proposed targets.
+
 Jit is a single-owner, self-hosted assistant with a team of persistent Bots, durable work and sourced memory. Schway is the existing execution engine. The [approved H16 amendment](docs/specs/S16-chat-first-harness.md) moves S16 inference to official harnesses in phases while Jit keeps authority and continuity.
 
 **Product target:** [S16](docs/specs/S16-rakazo-experience.md) is the owner-confirmed direction as of 2026-11-05: deliver the Rakazo-style persistent teammate experience comprehensively, retaining Jit + Schway and adapting useful upstream code/concepts. Files/artifacts, general browser/desktop work, connections/MCP/plugins/skills, delegation/routines/memory, voice and Web/desktop/mobile clients have required acceptance coverage. The owner explicitly permits changing existing stacks and incidental constraints for a simpler or better result; [ADR 0074](docs/adr/0074-rakazo-reuse-and-product-convergence.md) records engineering alternatives and reuse/license boundaries. Concrete stack choices are proposals, not accepted implementations.

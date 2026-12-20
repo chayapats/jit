@@ -1,5 +1,7 @@
 # S16 amendment · One chat for real work
 
+**Owner direction, 2026-12-20.** [ADR 0136](../adr/0136-s16-simplicity-and-owner-control.md) applies across S16. Make Jit easy to use, extend and operate. Keep human takeover and work controls accessible even when the model stalls. Older architecture decisions may be revised explicitly. The delivery checks are proposed targets.
+
 **Owner-approved 2026-12-14** at local review revision `75e4c16` ([identical published tree](https://github.com/chayapats/jit/tree/fb018e020944a44d525b54e697b0451050fe6231)). [H16 #479](https://github.com/chayapats/jit/issues/479) under [S16 #392](https://github.com/chayapats/jit/issues/392) tracks [delivery](../tickets/S16-chat-first-harness.md). Implementation is authorized. Live testing, provider access, installed policy changes and host adoption remain separate.
 
 Open Jit, sign in to ChatGPT once and tell a Bot what to accomplish. Ask a question, commission research, create a file, change a repository or follow a task through review in the same conversation. Return to the result, its evidence and any decision that still needs you. Operating an agent console is never part of the task.

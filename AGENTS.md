@@ -1,5 +1,7 @@
 # Jit
 
+**Owner direction, 2026-12-20.** [ADR 0136](docs/adr/0136-s16-simplicity-and-owner-control.md) applies across S16. Make Jit easy to use, extend and operate. Keep human takeover and work controls accessible even when the model stalls. Older architecture decisions may be revised explicitly. The delivery checks are proposed targets.
+
 Jit owns persistent Bots, work grants, conversations, memory, tasks, computers, artifacts, durable jobs and notifications. Schway owns the execution loop, provider protocols, native sessions, compaction and model retries. S16 is the owner-confirmed product target as of 2026-11-05: keep Jit + Schway and adopt the Rakazo-style experience using selected upstream concepts/code. Read docs/specs/S16-rakazo-experience.md and ADR 0074, plus the retained S15 authority baseline and ADR 0064, as amended by the owner's 2026-11-06 Grok-style decisions S16-D06–D11 (ADR 0084) and the Telegram removal (ADR 0085). Existing stacks and incidental implementation limits may change when a simpler or better option is demonstrated; propose material tradeoffs instead of treating the old stack as fixed. The implemented default remains S14, with opt-in S15. Explicit legacy selection and existing omitted-runtime service configs retain the project-centric store; owner-host cutover acceptance remains separate.
 
 - Before changing behavior, read CONTEXT.md, the relevant spec in docs/specs, its GitHub issue, and the applicable docs/adr records.
