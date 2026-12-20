@@ -32,4 +32,4 @@ export interface ComputerNeedsYouCommand {
   kind: "watch" | "decline"; generation: number;
 }
 /** A watch takes control before returning the screen view; it sends no browser or owner-input batch. */
-export interface ComputerNeedsYouResult { contract: "s16-computer-needs-you-result/v1"; card: ComputerNeedsYouCard; screen: ScreenView | null }
+export interface ComputerNeedsYouResult { contract: "s16-computer-needs-you-result/v1"; card: ComputerNeedsYouCard; screen: ScreenView | null; acquired?: true }

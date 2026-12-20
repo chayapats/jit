@@ -23,7 +23,7 @@ export interface ScreenView {
   state: ScreenControlState; generation: number; takeoverId: string | null;
   /** When owner control lapses without a renewal; null outside `settling`/`owner`. */
   expiresAt: number | null;
-  /** Work operations still running from before the takeover (only meaningful while `settling`). */
+  /** Work operations still running from before the takeover (while `settling` or `fenced`). */
   agentBusy: boolean;
   /** Lineage of every frame: the computer's scope. A private computer's frames are its Bot's private data. */
   scope: ComputerScope;
@@ -31,10 +31,11 @@ export interface ScreenView {
 /** Exact owner command. `generation` is the one the owner last saw; any change makes the command stale. */
 export type ScreenCommand = { contract: "s16-screen-command/v1"; requestId: string; vmId: string } & (
   | { kind: "takeover"; generation: number }
+  | { kind: "transfer"; generation: number; takeoverId: string }
   | { kind: "renew"; generation: number; takeoverId: string }
   | { kind: "input"; generation: number; takeoverId: string; input: VmScreenInput }
   | { kind: "hand_back"; generation: number; takeoverId: string | null });
-export interface ScreenCommandResult { contract: "s16-screen-command-result/v1"; requestId: string; view: ScreenView }
+export interface ScreenCommandResult { contract: "s16-screen-command-result/v1"; requestId: string; view: ScreenView; acquired?: true }
 
 /** Protected composition only; none of these ports is reachable from a model, guest or conversation. */
 export interface ScreenControlOptions<Owner> {
@@ -219,7 +220,7 @@ export class ScreenControl<Owner> {
     const row = this.row(vm);
     return { contract: "s16-computer-screen/v1", vmId: vm, available: code === null, code, width: vmScreenWidth, height: vmScreenHeight,
       state: row.state, generation: row.generation, takeoverId: row.state === "owner" || row.state === "settling" ? row.takeover_id : null,
-      expiresAt: row.state === "owner" || row.state === "settling" ? row.expires_at : null, agentBusy: row.state === "settling" && this.busy(vm), scope: this.options.scope(vm) };
+      expiresAt: row.state === "owner" || row.state === "settling" ? row.expires_at : null, agentBusy: (row.state === "settling" || row.state === "fenced") && this.busy(vm), scope: this.options.scope(vm) };
   }
   /**
    * One PNG frame for the owner, under the generation the owner last saw. A frame captured across a
@@ -235,11 +236,17 @@ export class ScreenControl<Owner> {
     return bytes;
   }
 
-  /** One exact owner command. Takeover and hand-back are idempotent per `requestId`; input is sent at most once per `requestId` in this process. */
+  /** One exact owner command. Takeover, transfer and hand-back are idempotent per `requestId`; input is sent at most once per `requestId` in this process. */
   async command(actor: Owner, input: unknown, guard: () => void = () => {}): Promise<ScreenCommandResult> {
     guard(); this.options.requireOwner(actor);
     const command = parseScreenCommand(input), vm = command.vmId; this.known(vm);
-    const result = async (): Promise<ScreenCommandResult> => { guard(); const view = await this.view(actor, vm); guard(); return { contract: "s16-screen-command-result/v1", requestId: command.requestId, view }; };
+    let issued: string | undefined;
+    const result = async (): Promise<ScreenCommandResult> => {
+      guard(); const view = await this.view(actor, vm); guard();
+      // A late reply or replay must not give this tab a lease issued to someone else.
+      return { contract: "s16-screen-command-result/v1", requestId: command.requestId, view,
+        ...(issued && issued === view.takeoverId ? { acquired: true } : {}) };
+    };
     if (command.kind === "input") {
       const prior = this.#inputs.get(command.requestId);
       if (prior) {
@@ -275,15 +282,19 @@ export class ScreenControl<Owner> {
         const row = this.row(vm);
         if (row.state !== "agent" && row.state !== "fenced" && row.state !== "yield") throw new AppError("takeover_state_changed", 409);
         if (row.generation !== command.generation) throw stale();
-        this.write(vm, row.generation + 1, this.busy(vm) ? "settling" : "owner", uuid(), this.#now() + this.#leaseMs, this.busy(vm) ? "takeover_settling" : "takeover");
+        issued = uuid();
+        this.write(vm, row.generation + 1, this.busy(vm) ? "settling" : "owner", issued, this.#now() + this.#leaseMs, this.busy(vm) ? "takeover_settling" : "takeover");
         this.record(command.requestId, hash, vm);
       });
       return result();
     }
-    // Hand-back: refuse new owner input, wait for the owner's last input to settle, then return the screen to work.
+    // Switching tabs and returning to work both invalidate queued input. Only hand-back
+    // can release a card or admit work. Never borrow a lease through a passive read.
     const row = this.row(vm);
     if (row.state === "agent" || row.state === "yield") throw new AppError("takeover_state_changed", 409);
     if (row.generation !== command.generation || (row.state !== "fenced" && row.takeover_id !== command.takeoverId)) throw stale();
+    if (this.#closing.has(vm) || command.kind === "transfer" && row.state === "fenced") throw stale();
+    if (command.kind === "hand_back" && this.busy(vm)) throw new AppError("takeover_settling", 409);
     this.#closing.add(vm);
     try {
       await (this.#ownerTail.get(vm) ?? Promise.resolve()).catch(() => {});
@@ -291,7 +302,13 @@ export class ScreenControl<Owner> {
         guard(); this.options.requireOwner(actor);
         const current = this.row(vm);
         if (current.generation !== row.generation || current.state === "agent") throw stale();
-        this.write(vm, current.generation + 1, "agent", null, null, current.card_id ? "yield_resumed" : "hand_back");
+        if (command.kind === "transfer") {
+          issued = uuid();
+          this.write(vm, current.generation + 1, this.busy(vm) ? "settling" : "owner",
+            issued, this.#now() + this.#leaseMs, "owner_transfer");
+        } else {
+          this.write(vm, current.generation + 1, "agent", null, null, current.card_id ? "yield_resumed" : "hand_back");
+        }
         this.record(command.requestId, hash, vm);
       });
     } finally { this.#closing.delete(vm); }
@@ -325,13 +342,13 @@ export function parseScreenCommand(value: unknown): ScreenCommand {
   if (!value || typeof value !== "object" || Array.isArray(value)) throw new AppError("invalid_body");
   const kind = (value as { kind?: unknown }).kind, base = ["contract", "requestId", "kind", "vmId", "generation"];
   if (kind === "takeover") exact(value, base);
-  else if (kind === "renew" || kind === "hand_back") exact(value, [...base, "takeoverId"]);
+  else if (kind === "renew" || kind === "transfer" || kind === "hand_back") exact(value, [...base, "takeoverId"]);
   else if (kind === "input") exact(value, [...base, "takeoverId", "input"]);
   else throw new AppError("invalid_body");
   const v = value as Record<string, unknown>;
   if (v.contract !== "s16-screen-command/v1") throw new AppError("invalid_contract");
   identity(v.requestId); identity(v.vmId); integer(v.generation);
-  if (kind === "renew" || kind === "input" || kind === "hand_back" && v.takeoverId !== null) identity(v.takeoverId);
+  if (kind === "renew" || kind === "transfer" || kind === "input" || kind === "hand_back" && v.takeoverId !== null) identity(v.takeoverId);
   if (kind === "input") return { ...(structuredClone(value) as ScreenCommand), input: vmScreenInput(v.input) } as ScreenCommand;
   return structuredClone(value) as ScreenCommand;
 }

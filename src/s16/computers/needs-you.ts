@@ -126,10 +126,10 @@ export class ComputerNeedsYou<Owner> {
     if (!card.canWatch) throw new AppError(card.code ?? "takeover_state_changed", 409);
     const current = () => { guard(); this.options.requireOwner(owner); this.allowed(card.origin); if (this.options.vmGeneration(card.vmId) !== card.vmGeneration) throw new AppError("computer_browser_stale", 409); };
     current();
-    const screen = card.screenState === "yield" || card.screenState === "fenced"
-      ? (await this.options.screen.command(owner, { contract: "s16-screen-command/v1", requestId: command.requestId, vmId: card.vmId, kind: "takeover", generation: command.generation }, current)).view
-      : await this.options.screen.view(owner, card.vmId);
+    const lease = card.screenState === "yield" || card.screenState === "fenced"
+      ? await this.options.screen.command(owner, { contract: "s16-screen-command/v1", requestId: command.requestId, vmId: card.vmId, kind: "takeover", generation: command.generation }, current) : null;
+    const screen = lease?.view ?? await this.options.screen.view(owner, card.vmId);
     current(); card = this.current(this.get(card.id));
-    return { contract: "s16-computer-needs-you-result/v1", card, screen };
+    return { contract: "s16-computer-needs-you-result/v1", card, screen, ...(lease?.acquired ? { acquired: true } : {}) };
   }
 }

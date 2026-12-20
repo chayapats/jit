@@ -184,6 +184,7 @@ async function checkWorkspace(engine: Browser, width: number) {
     expect(sent).toEqual([]);
 
     // Real host gate holds the transition until the earlier operation settles.
+    f.service.screen!.observedBrowserGeneration("vm", 19);
     const ticket = f.service.screen!.agentInput("vm");
     try {
       await button(copy["s16.screen.takeOver"]).click();
@@ -210,6 +211,14 @@ async function checkWorkspace(engine: Browser, width: number) {
     await other.getByText(copy["s16.workspace.watching"], { exact: true }).waitFor();
     await other.locator(".screen-frame img").click();
     expect(await other.locator(".screen-type").count()).toBe(0);
+    const original = await f.service.screen!.view(f.owner, "vm");
+    await other.getByRole("button", { name: copy["s16.workspace.useHere"], exact: true }).click();
+    await other.locator(".screen-type").waitFor();
+    expect((await f.service.screen!.view(f.owner, "vm")).generation).toBeGreaterThan(original.generation);
+    await button(copy["s16.workspace.useHere"]).click();
+    await field.waitFor();
+    expect(await field.inputValue()).toBe("");
+    expect(sent).toEqual([]);
     if (width === 1440) {
       await other.locator(".rail-new").click();
       await other.locator(".chat-workspace").waitFor({ state: "detached" });

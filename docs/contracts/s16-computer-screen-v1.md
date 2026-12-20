@@ -28,11 +28,16 @@ Owner contract for watching a desktop working computer and taking exclusive cont
 | kind | fields | effect |
 | --- | --- | --- |
 | `takeover` | `generation` | from `agent`, `yield` or `fenced`: new generation and takeover id; `owner` at once, or `settling` while work operations admitted earlier are still running |
+| `transfer` | `generation`, `takeoverId` | explicitly move controls to this tab, waiting for sent input and retiring the previous generation without releasing work |
 | `renew` | `generation`, `takeoverId` | extends owner control by the lease (30 s); not journaled |
 | `input` | `generation`, `takeoverId`, `input` | one input in `owner` only (`takeover_settling` while settling) |
-| `hand_back` | `generation`, `takeoverId` (null when fenced) | waits for the input being sent, then `agent` under a new generation |
+| `hand_back` | `generation`, `takeoverId` (null when fenced) | refuses while prior work is still settling, waits for the input being sent, then `agent` under a new generation |
 
-Every command also has `contract: "s16-screen-command/v1"`, `requestId` and `vmId`. The result is `{ "contract": "s16-screen-command-result/v1", "requestId", "view" }`.
+Every command also has `contract: "s16-screen-command/v1"`, `requestId` and `vmId`. The result is `{ "contract": "s16-screen-command-result/v1", "requestId", "view", "acquired"?: true }`.
+Only a new takeover or transfer returning its own current lease sets `acquired`. A generation
+can jump past browser observations. The client never infers ownership from that number, a
+replayed result, observing a lease or renewing it. A waiting or lapsed takeover can still
+report `agentBusy`. Keep Stop accessible and refuse hand-back until that work settles.
 
 `input` is one of:
 
@@ -46,7 +51,7 @@ Coordinates are display pixels (`0 ≤ x < 1280`, `0 ≤ y < 800`).
 
 ## Idempotency and privacy
 
-`takeover` and `hand_back` are idempotent per `requestId` (same body returns the current view; a different body is `request_id_conflict`). `input` is sent at most once per `requestId`: a retry joins a running send, returns the view after a finished one, and is refused (`screen_input_unknown`) after a send that failed once events may have reached the computer; only a refusal before sending (for example `takeover_settling`) releases the id. Ids are kept in controller memory for the current owner generation (a retry under an older generation is refused as stale or changed); input commands are never journaled, so no typed text or hash of it is stored. Frames are never stored: each QMP `screendump` file is removed before its capture settles (under VM15-03 by the launcher's `discard-frame <vm>`, which removes only `<vm>/screen.png`), a frame that cannot be removed fails the capture, and `stop()` and the launcher's `start` remove any frame left behind.
+`takeover`, `transfer` and `hand_back` are idempotent per `requestId` (same body returns the current view; a different body is `request_id_conflict`). `input` is sent at most once per `requestId`: a retry joins a running send, returns the view after a finished one, and is refused (`screen_input_unknown`) after a send that failed once events may have reached the computer; only a refusal before sending (for example `takeover_settling`) releases the id. Ids are kept in controller memory for the current owner generation (a retry under an older generation is refused as stale or changed); input commands are never journaled, so no typed text or hash of it is stored. Frames are never stored: each QMP `screendump` file is removed before its capture settles (under VM15-03 by the launcher's `discard-frame <vm>`, which removes only `<vm>/screen.png`), a frame that cannot be removed fails the capture, and `stop()` and the launcher's `start` remove any frame left behind.
 
 ## Errors
 
@@ -69,3 +74,14 @@ commands and events. Events gain `card_id` in that migration. Yield retains the 
 lapsed leases and restart fencing. A return to agent stores the old card ID on its outcome event in the same VM
 transaction and clears it on the new control row. See [the browser contract](s16-computer-browser-v1.md#needs-you-handoff-slice-3c)
 for card insertion order, recovery, expiry and outcome delivery.
+
+## Recovery and guest checks
+
+`bun test tests/jit-control-recovery.test.ts` reopens the composed service with a paused
+request and an owner lease. On a Linux x86-64 test host with GNU binutils and QEMU,
+`JIT_QEMU_SCREEN_TESTS=1 bun test tests/jit-control-recovery.test.ts` also boots a
+disposable guest under TCG with no network or writable disk. A guest checkpoint
+distinguishes the end of a slow operation from the earlier chat Stop. The scripted
+model stays blocked until the owner sends a key through QMP. The test uses a test
+device adapter and a real guest keyboard. It does not qualify the desktop display,
+the installed VM manager, an actual provider stall or independent owner acceptance.

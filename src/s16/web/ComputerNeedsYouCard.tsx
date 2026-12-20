@@ -11,7 +11,7 @@ export function ComputerNeedsYouCard({ card, botName, client, t, refresh, onFail
     setBusy(true); setFailed(false);
     try {
       const result = await client.needsYou({ contract: "s16-computer-needs-you/v1", requestId: crypto.randomUUID().replaceAll("-", ""), conversationId: card.conversationId, cardId: card.id, kind, generation: card.generation });
-      if (kind === "watch" && result.screen) onWatch(card.vmId, title, card.id, result.screen.takeoverId);
+      if (kind === "watch" && result.screen) onWatch(card.vmId, title, card.id, result.acquired === true ? result.screen.takeoverId : null);
       refresh();
     } catch (error) { setFailed(true); onFailure(error); }
     finally { setBusy(false); }

@@ -145,8 +145,10 @@ is blocked. Existing operation tickets settle normally; Watch screen waits in `s
 
 The authenticated snapshot adds `needsYouCards`. `POST /api/s16/client/needs-you/commands` (CSRF, JSON ≤ 4 KiB)
 accepts exactly `{ contract: "s16-computer-needs-you/v1", requestId, conversationId, cardId, kind: "watch" | "decline", generation }`.
-The response is `{ contract: "s16-computer-needs-you-result/v1", card, screen }`. Watch rechecks the current site
-tier and VM generation, takes control under the exact observed generation, then opens the existing screen UI.
+The response is `{ contract: "s16-computer-needs-you-result/v1", card, screen, acquired?: true }`. Watch rechecks the current site
+tier and VM generation and opens the existing screen UI. Only a fresh takeover from yield
+or a fence returns `acquired`. Watching an existing lease starts read-only. Switching control
+to this tab requires the explicit screen transfer, with no automatic continuation.
 An old generation refuses `stale_screen`. Decline applies only to a still-yielded card. Chat text cannot call either.
 Sensitive-only or sensitive-tier origins require `protected_browser`.
 

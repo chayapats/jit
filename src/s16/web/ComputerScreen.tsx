@@ -15,7 +15,7 @@ export interface ComputerScreenProps {
   /** Shared private-content withholding for authentication/authorization failures. */
   onFailure(error: unknown): void;
 }
-type Command = { kind: "takeover" } | { kind: "hand_back" } | { kind: "renew" } | { kind: "input"; input: VmScreenInput };
+type Command = { kind: "takeover" } | { kind: "transfer" } | { kind: "hand_back" } | { kind: "renew" } | { kind: "input"; input: VmScreenInput };
 const uid = () => crypto.randomUUID().replaceAll("-", "");
 const code = (error: unknown) => error instanceof JitClientError ? error.code : "client_unavailable";
 const privateFailure = (error: unknown) => error instanceof JitClientError && ([401, 403].includes(error.status ?? 0) || ["authentication_required", "authorization_required", "csrf_rejected"].includes(error.code));
@@ -94,12 +94,13 @@ export function ComputerScreen({ client, t, vmId, title, onClose, onFailure, ini
   /** Sends one command under the control last seen; input is sent under the control it was made in (`pin`). */
   async function send(command: Command, quiet = false, pin?: ScreenPin): Promise<boolean> {
     const seen = viewRef.current; if (!seen) return false;
+    if (!pin && view?.generation !== seen.generation) return false;
     const current = pin ?? seen;
     // A late timer or queued key must never borrow a different tab's new takeover.
     if ((quiet || command.kind === "input") && (!control || control !== current.takeoverId)) return false;
     const base = { contract: "s16-screen-command/v1" as const, requestId: uid(), vmId, generation: current.generation };
     const body: ScreenCommand = command.kind === "takeover" ? { ...base, kind: "takeover" } : command.kind === "hand_back" ? { ...base, kind: "hand_back", takeoverId: current.takeoverId }
-      : command.kind === "renew" ? { ...base, kind: "renew", takeoverId: current.takeoverId ?? "" } : { ...base, kind: "input", takeoverId: current.takeoverId ?? "", input: command.input };
+      : command.kind === "renew" || command.kind === "transfer" ? { ...base, kind: command.kind, takeoverId: current.takeoverId ?? "" } : { ...base, kind: "input", takeoverId: current.takeoverId ?? "", input: command.input };
     if (!quiet) setBusy(true);
     commands.current++;
     try {
@@ -108,8 +109,8 @@ export function ComputerScreen({ client, t, vmId, title, onClose, onFailure, ini
       // An older renewal or input can finish after hand-back or a new takeover.
       if (result.view.generation < (viewRef.current?.generation ?? 0)) return false;
       // Results carry the latest screen, which may already be beyond the command's own generation.
-      if (command.kind === "takeover" && result.view.generation === current.generation + 1) setControl(result.view.takeoverId);
-      if (command.kind === "renew" && !quiet && result.view.takeoverId === current.takeoverId) setControl(current.takeoverId);
+      if ((command.kind === "takeover" || command.kind === "transfer") && result.acquired === true)
+        setControl(result.view.takeoverId);
       if (command.kind === "hand_back") setControl(null);
       viewRef.current = result.view; setView(result.view); setError(null); return true;
     }
@@ -175,13 +176,13 @@ export function ComputerScreen({ client, t, vmId, title, onClose, onFailure, ini
       <span className={`pill ${state === "owner" ? "busy" : state === "fenced" ? "warn" : "ok"}`} role="status">{observing ? t("s16.workspace.watching") : view ? t(`s16.screen.state.${view.state}` as MessageKey) : t("s16.common.loading")}</span>
       <div className="actions">
         {view?.available && (state === "agent" || state === "yield" || state === "fenced") && <button type="button" className="primary" disabled={busy} onClick={() => void send({ kind: "takeover" }).then(ok => { if (ok) screenRef.current?.focus(); })}>{t(state === "fenced" ? "s16.screen.takeBack" : "s16.screen.takeOver")}</button>}
-        {observing && view?.available && <button type="button" className="primary" disabled={busy} onClick={() => void send({ kind: "renew" })}>{t("s16.workspace.useHere")}</button>}
-        {(heldHere || state === "fenced") && <button type="button" disabled={busy} onClick={() => void send({ kind: "hand_back" })}>{t(state === "settling" ? "s16.screen.cancel" : "s16.screen.handBack")}</button>}
+        {observing && view?.available && <button type="button" className="primary" disabled={busy} onClick={() => void send({ kind: "transfer" })}>{t("s16.workspace.useHere")}</button>}
+        {(heldHere || state === "fenced") && <button type="button" disabled={busy || view?.agentBusy} onClick={() => void send({ kind: "hand_back" })}>{t("s16.screen.handBack")}</button>}
         <button type="button" onClick={onClose}>{t("s16.screen.close")}</button>
       </div>
     </header>
     <div aria-live="polite">
-      {state === "settling" && <p className="notice">{t("s16.screen.settling")}</p>}
+      {view?.agentBusy && <p className="notice">{t("s16.screen.settling")}</p>}
       {observing && <p className="notice">{t("s16.workspace.watchOnly")}</p>}
       {driving && <p className="notice">{t("s16.screen.driving")}</p>}
       {state === "fenced" && <p className="notice warn" role="alert">{t("s16.screen.fenced")}</p>}
