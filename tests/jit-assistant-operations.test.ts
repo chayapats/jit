@@ -1,9 +1,10 @@
 import { afterEach, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
 import { join } from "node:path";
-import { cpSync, mkdtempSync, realpathSync, mkdirSync, rmSync, writeFileSync, readFileSync, renameSync, symlinkSync } from "node:fs";
+import { cpSync, readdirSync, mkdtempSync, realpathSync, mkdirSync, rmSync, writeFileSync, readFileSync, renameSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { AssistantOperations, assertAssistantStartup, bindAssistantWriter, fingerprint, type AssistantHost } from "../ops/assistant/operations";
+import { preflightAssistantProvider } from "../ops/assistant/provider";
 
 const cleanup: string[] = [];
 afterEach(() => { for (const dir of cleanup.splice(0)) rmSync(dir, { recursive: true, force: true }); });
@@ -31,6 +32,18 @@ function fixture() {
   };
   return { root, base, host, ops: new AssistantOperations(base, host), starts: () => starts, move: () => { binding = "other"; } };
 }
+
+test("installation preflight cannot run an unpinned provider or create owner state", async () => {
+  const base = mkdtempSync(join(realpathSync(tmpdir()), "jit-preflight-"));
+  cleanup.push(base);
+  const bin = join(base, "bin");
+  mkdirSync(bin);
+  for (const binary of ["codex", "codex-code-mode-host"]) {
+    writeFileSync(join(bin, binary), "unverified", { mode: 0o700 });
+  }
+  await expect(preflightAssistantProvider(join(bin, "codex"))).rejects.toThrow(/installation_(missing_bubblewrap|provider_preflight_failed)/);
+  expect(readdirSync(base)).toEqual(["bin"]);
+});
 
 test("interrupted release selection recovers the previous executable without rewinding controller bytes", async () => {
   const f = fixture(), before = await fingerprint(f.root);

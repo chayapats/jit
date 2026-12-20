@@ -29,7 +29,23 @@ git archive HEAD src ops vendor third_party bun.lock package.json LICENSE NOTICE
 jit="$BASE/releases/$release/ops/assistant/jit"
 ```
 
+On a clean Ubuntu controller install the distribution's `bubblewrap` package.
+The host launcher at `/usr/bin/bwrap` and the pinned provider helper under
+`codex-resources` are separate prerequisites. Keep the distribution's user
+namespace restrictions in place. A successful version check alone cannot
+establish whether the service account can actually start the sandbox.
+
 On a **new** installation only, run `"$jit" install "$BASE" "$release" "$PROFILES"`.
+Before writing a unit or initializing owner state, install checks the three
+binary pins and opens an empty provider in the runtime sandbox with no network,
+account profile or inference call. For `installation_missing_bubblewrap`,
+install the host package. For `installation_provider_preflight_failed`, check
+the pins, executable temporary storage and sandbox support as the service user.
+Retry the new install after correcting the dependency. If a previous attempt
+already created a unit or trial directory, retain both and inspect the first
+startup failure in the private service log. Never delete state to bypass
+`incomplete_installation`.
+
 This registers the unit, binds TLS to loopback port 3016 and checks the login and
 private endpoints. Arrange HTTPS ingress separately. In a private terminal use
 `bun "$BASE/releases/$release/ops/assistant/serve.ts" open "$BASE" "$PROFILES"`

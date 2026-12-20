@@ -3,6 +3,8 @@ import { existsSync, writeFileSync, renameSync } from "node:fs";
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
+  accessSync,
+  constants,
   chmodSync,
   copyFileSync,
   lstatSync,
@@ -33,6 +35,103 @@ function copyPin(from: string, to: string, sha: string) {
   copyFileSync(from, to);
   check(createHash("sha256").update(readFileSync(to)).digest("hex") === sha);
   chmodSync(to, 0o500);
+}
+
+// The empty channel has no profile, proxy or authority. Only the running service
+// attaches the protected login after it has passed the same offline check.
+async function prepareSandbox(executable: string, scratch: string, stop: AbortController) {
+  const file = realpathSync(executable),
+    binary = join(scratch, "codex"),
+    bwrap = join(scratch, "bwrap");
+  const codeMode = join(scratch, "codex-code-mode-host");
+  copyPin(join(dirname(file), "codex-code-mode-host"), codeMode, codeHost);
+  copyPin(file, binary, cli);
+  copyPin(join(dirname(file), "../codex-resources/bwrap"), bwrap, helper);
+  const base = [
+    "--unshare-all",
+    "--unshare-user",
+    "--disable-userns",
+    "--assert-userns-disabled",
+    "--die-with-parent",
+    "--new-session",
+    "--setenv",
+    "PATH",
+    "/bin",
+    "--setenv",
+    "HOME",
+    "/empty",
+    "--setenv",
+    "CODEX_HOME",
+    home,
+    "--ro-bind",
+    binary,
+    "/bin/codex",
+    "--ro-bind",
+    bwrap,
+    "/bin/bwrap",
+    "--proc",
+    "/proc",
+    "--dev",
+    "/dev",
+    "--tmpfs",
+    "/tmp",
+    "--dir",
+    "/empty",
+    "--chdir",
+    "/empty",
+  ];
+  let live: string[] | undefined,
+    env: NodeJS.ProcessEnv = {};
+  const host: CodexLoginHost = {
+    sha256: cli,
+    home,
+    launch(spec) {
+      check(
+        !stop.signal.aborted &&
+          isDeepStrictEqual(spec, {
+            args,
+            cwd: "/empty",
+            env: { HOME: "/empty", CODEX_HOME: home },
+            isolation: "provider-only",
+          }),
+      );
+      return spawn("/usr/bin/bwrap", [...base, ...(live ?? ["--dir", home, "/bin/codex", ...args])], {
+        cwd: "/",
+        env,
+        stdio: "pipe",
+        timeout: live ? 0 : 20000,
+        killSignal: "SIGKILL",
+        signal: stop.signal,
+      });
+    },
+  };
+  const empty = await openAccountChannel(host, () => {});
+  try {
+    const state = await empty.request({ method: "account/read", params: { refreshToken: false } });
+    check(state.requiresOpenaiAuth === true && state.account === null && !state.userId);
+  } finally {
+    await empty.close();
+  }
+  return { base, codeMode, host, attach(command: string[], environment: NodeJS.ProcessEnv) {
+    live = command;
+    env = environment;
+  } };
+}
+
+/** Check pinned binaries and an empty, isolated provider before installing a unit or initializing trial. */
+export async function preflightAssistantProvider(executable: string) {
+  try { accessSync("/usr/bin/bwrap", constants.X_OK); }
+  catch { throw new Error("installation_missing_bubblewrap"); }
+  const scratch = mkdtempSync("/tmp/jit-s16-preflight-");
+  const stop = new AbortController();
+  try {
+    await prepareSandbox(executable, scratch, stop);
+  } catch {
+    throw new Error("installation_provider_preflight_failed");
+  } finally {
+    stop.abort();
+    rmSync(scratch, { recursive: true, force: true });
+  }
 }
 
 /** Dedicated profile. Login owns the private directory. Chat uses only a read-only bind of that same login. */
@@ -117,79 +216,8 @@ export async function openProvider(
     }
   }
   try {
-    const file = realpathSync(executable),
-      binary = join(scratch, "codex"),
-      bwrap = join(scratch, "bwrap");
-    const codeMode = join(scratch, "codex-code-mode-host");
-    copyPin(join(dirname(file), "codex-code-mode-host"), codeMode, codeHost);
-    copyPin(file, binary, cli);
-    copyPin(join(dirname(file), "../codex-resources/bwrap"), bwrap, helper);
+    const { base, codeMode, host, attach } = await prepareSandbox(executable, scratch, stop);
     const socketPath = join(scratch, "proxy");
-    const base = [
-      "--unshare-all",
-      "--unshare-user",
-      "--disable-userns",
-      "--assert-userns-disabled",
-      "--die-with-parent",
-      "--new-session",
-      "--setenv",
-      "PATH",
-      "/bin",
-      "--setenv",
-      "HOME",
-      "/empty",
-      "--setenv",
-      "CODEX_HOME",
-      home,
-      "--ro-bind",
-      binary,
-      "/bin/codex",
-      "--ro-bind",
-      bwrap,
-      "/bin/bwrap",
-      "--proc",
-      "/proc",
-      "--dev",
-      "/dev",
-      "--tmpfs",
-      "/tmp",
-      "--dir",
-      "/empty",
-      "--chdir",
-      "/empty",
-    ];
-    let live: string[] | undefined,
-      env: NodeJS.ProcessEnv = {};
-    const host: CodexLoginHost = {
-      sha256: cli,
-      home,
-      launch(spec) {
-        check(
-          !stop.signal.aborted &&
-            isDeepStrictEqual(spec, {
-              args,
-              cwd: "/empty",
-              env: { HOME: "/empty", CODEX_HOME: home },
-              isolation: "provider-only",
-            }),
-        );
-        return spawn("/usr/bin/bwrap", [...base, ...(live ?? ["--dir", home, "/bin/codex", ...args])], {
-          cwd: "/",
-          env,
-          stdio: "pipe",
-          timeout: live ? 0 : 20000,
-          killSignal: "SIGKILL",
-          signal: stop.signal,
-        });
-      },
-    };
-    const empty = await openAccountChannel(host, () => {});
-    try {
-      const state = await empty.request({ method: "account/read", params: { refreshToken: false } });
-      check(state.requiresOpenaiAuth === true && state.account === null && !state.userId);
-    } finally {
-      await empty.close();
-    }
     proxy = await startVmRegistryProxy({
       hostname: "127.0.0.1",
       port: 0,
@@ -207,14 +235,14 @@ export async function openProvider(
       },
     });
     const lease = proxy.lease("h16_login", Date.now() + 30000);
-    env = { HTTPS_PROXY: lease.environment.HTTPS_PROXY };
+    const env = { HTTPS_PROXY: lease.environment.HTTPS_PROXY };
     const ro = (from: string, to = from) => ["--ro-bind", from, to];
     const libs = ["libc.so.6", "libpthread.so.0", "libdl.so.2", "libm.so.6"].flatMap((name) =>
       ro("/lib/x86_64-linux-gnu/" + name),
     );
 
     if (!recovery) mkdirSync(managed, { mode: 0o700 });
-    live = [
+    const live = [
       "--bind",
       managed,
       home,
@@ -227,6 +255,7 @@ export async function openProvider(
       "/runtime/bun",
       "/runtime/relay.ts",
     ];
+    attach(live, env);
     // A dedicated read-only mount for an independently verified profile. No provider state enters the guest.
     const chatHost: CodexLoginHost = {
       sha256: cli,
@@ -247,7 +276,7 @@ export async function openProvider(
         lease.renew!(Date.now() + 120000);
         // Sol and Astra route dynamic calls through the first-party JS isolate. Only the chat
         // launcher needs this companion. Never mount an operator installation or an exec-server.
-        const scoped = [...ro(codeMode, "/bin/codex-code-mode-host"), "--tmpfs", home, ...ro(auth, home + "/auth.json"), ...live!.slice(3)];
+        const scoped = [...ro(codeMode, "/bin/codex-code-mode-host"), "--tmpfs", home, ...ro(auth, home + "/auth.json"), ...live.slice(3)];
         return spawn("/usr/bin/bwrap", [...base, ...scoped], {
           cwd: "/",
           env,

@@ -112,6 +112,8 @@ async function main() {
       !existsSync(conf) && !existsSync(join(unitDir, unit)), "already_installed");
     for (const file of ["https-origin", "bin/codex", "bin/codex-code-mode-host", "codex-resources/bwrap", "mobile/live/tls.crt", "mobile/live/tls.key"])
       check(lstatSync(join(base, file)).isFile(), "installation_missing_dependency");
+    const { preflightAssistantProvider } = await import("./provider");
+    await preflightAssistantProvider(join(base, "bin/codex"));
     mkdirSync(join(base, "home"), { recursive: true, mode: 0o700 });
     const bun = realpathSync(process.execPath);
     check(/^\/[a-zA-Z0-9_.\/-]+$/.test(bun), "bad_bun_path");
