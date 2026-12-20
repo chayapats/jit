@@ -232,6 +232,7 @@ export class ComputerBrowserRun {
         } else {
           if (op.kind === "navigate") {
             const t = await info(); const c = this.#code(t.url); if (c) fail(c);
+            await send("Page.bringToFront", {}, session);
             await send("Page.enable", {}, session);
             const destinationCode = this.#code(op.url); if (destinationCode) fail(destinationCode);
             const loaded = client.waitFor(event => event.sessionId === session && event.method === "Page.loadEventFired");

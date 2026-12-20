@@ -124,7 +124,7 @@ export class VmManagers extends Map<string, VmManagement> {
   /** Owner-only read of the local VM's resource settings and the host defaults; no hypervisor I/O. */
   resources(actor: object, managerId: string): LocalVmResourceView {
     this.options.requireOwner(actor); const manager = this.local(managerId), host = this.localHost();
-    let defaults: LocalVmResources | null = null; try { defaults = defaultLocalVmResources(host); } catch { /* The host is now too small for automatic defaults. */ }
+    let defaults: LocalVmResources | null = null; try { defaults = defaultLocalVmResources(host, this.options.local?.desktop); } catch { /* The host is now too small for automatic defaults. */ }
     return { managerId, resources: manager.resources, defaults, appliesAt: "next_start",
       host: { cpus: host.cpus, memoryMiB: Math.floor(host.memoryBytes / 1_048_576), diskFreeGiB: Math.floor(host.diskFreeBytes / 1_073_741_824) } };
   }
@@ -198,7 +198,7 @@ export class VmManagers extends Map<string, VmManagement> {
     if (this.size >= 64) vmFail("vm_setup_capacity");
     const host = this.localHost();
     if (!host.kvm || !host.qemu || !host.architecture) vmFail("vm_host_unsupported", 422);
-    const id = crypto.randomUUID(), resources = forVm ? privateLocalVmResources(host) : defaultLocalVmResources(host), mac = `52:54:00:${[...randomBytes(3)].map(b => b.toString(16).padStart(2, "0")).join(":")}`;
+    const id = crypto.randomUUID(), resources = forVm ? privateLocalVmResources(host) : defaultLocalVmResources(host, this.options.local?.desktop), mac = `52:54:00:${[...randomBytes(3)].map(b => b.toString(16).padStart(2, "0")).join(":")}`;
     const data = { kind: "qemu" as const, name: `jit-work-${randomBytes(6).toString("hex")}`, architecture: host.architecture, mac, sshPort: this.options.local.port?.() ?? pickLoopbackPort(), resources, ...(forVm ? { forVm } : {}) };
     this.load(id, data); this.options.store.db.query("INSERT INTO vm_managers VALUES (?,?)").run(id, JSON.stringify(data));
     return id;

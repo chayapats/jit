@@ -6,6 +6,14 @@
 
 Open Jit, sign in to ChatGPT once and tell a Bot what to accomplish. Ask a question, commission research, create a file, change a repository or follow a task through review in the same conversation. Return to the result, its evidence and any decision that still needs you. Operating an agent console is never part of the task.
 
+**Owner amendment, 2026-12-16.** H16-D09 and H16-AC10 add automatic lookup, computer control in chat and a measurable hands-off target. See [ADR 0136](../adr/0136a-s16-automatic-lookup-and-chat-desktop.md) for engineering choices and current limits.
+
+The owner also requested MCP, plugins, temporary subagents and visual control of the working VM in ordinary chat. [ADR 0137](../adr/0137a-s16-codex-apps-and-working-screen.md) extends H16-D02, H16-D07 and H16-D09 within the existing source review, work, billing and takeover boundaries.
+
+The owner extended the temporary subagent requirement to include tool use.
+[ADR 0138](../adr/0138-s16-delegated-reads.md) describes the first supported
+operations and the unchanged H16-R06 authority boundary.
+
 ## What the owner chose
 
 | ID | Outcome |
@@ -18,6 +26,7 @@ Open Jit, sign in to ChatGPT once and tell a Bot what to accomplish. Ask a quest
 | H16-D06 | Keep chat quiet and fully capable. Show useful results, decisions, interruptions and evidence. Hide technical activity by default. The owner can create and edit multiple Bots and groups in chat or via controls. |
 | H16-D07 | A group has a chosen lead who can delegate and normally gives one answer. An explicit owner mention directs a reply to another member. Members start with group content shared from their join onward. The owner can share selected earlier history. Direct chats and private memory stay separate. |
 | H16-D08 | Deliver Codex first. Antigravity through the official CLI and ACP is a later independent option. Defer Claude. No requirement to operate a second orchestration service. |
+| H16-D09 | Ask once in ordinary language. Jit checks live sources when necessary, performs ordinary work within standing scope and offers a live desktop with Take over and Hand back. More than 90% of owner tasks should finish without another decision. Keep the human-required exceptions. |
 
 This amends [S16](S16-rakazo-experience.md) D02, F08 and F14 and the engine portion of [S15](S15-conversational-autonomy.md) AC14 for the selected S16 composition. It extends the direct conversation model in [ADR 0088](../adr/0088-s16-persistent-bots-and-delegation.md). Preserve FR-01–FR-42, NFR-01–NFR-14 and the existing acceptance IDs. [ADR 0084](../adr/0084-s16-grok-style-default-autonomy.md) and [ADR 0085](../adr/0085-remove-telegram-web-push-notifications.md) still govern ordinary work, human-required actions and notifications. The additional exception is a genuine harness request for owner permission.
 
@@ -27,9 +36,15 @@ The following requirements refine those choices. [ADR 0134](../adr/0134-s16-firs
 
 ### H16-R01 · First conversation
 
+The owner’s 2026-12-16 design direction applies across the personal assistant. Start with an editable request, everyday labels and usable defaults. Make advanced options discoverable without requiring setup for the first chat. Keep decisions and their actual consequences visible. [ADR 0139](../adr/0139-s16-everyday-chat-and-settings.md) maps this direction to the interface.
+
 The self-hosted installer checks the supported official binary and its isolation prerequisites. Offer a verified install or an actionable repair in setup. The owner signs in directly with Codex through a protected browser or device handoff. Show the connected account, included-plan mode, relevant limits and sign-out under settings. A successful restart reuses a valid login. Missing, expired or revoked access has one clear recovery action. Never ask someone to paste tokens into chat.
 
+In personal chat, start new conversations with Jit. Keep assistant management in Settings under Advanced. Jit decides when to enlist a temporary worker or reuse an eligible specialist, checks results and returns one answer. Show progress and any incomplete parts in an expandable summary. Keep existing conversation bindings. See [ADR 0140](../adr/0140-s16-one-personal-chat.md).
+
 Open the last conversation, or Jit on first use. The composer accepts ordinary language, attachments and corrections. A request for advice stays advisory. Selecting an issue alone cannot start implementation. A clear instruction to do the work within standing policy starts it without a second ceremony. Preserve separate authenticated receipts for intake, authority and any later approval.
+
+Asking for a current price should return a timestamped quote, unit and source link directly in chat. Show the last verified date on a market holiday and explain missing evidence on failure. No search mode, tool picker or per-read confirmation is required. Offer the working desktop from the same chat. Keep the draft intact across viewing, takeover and return on a phone or wide screen.
 
 ### H16-R02 · Conversation and progress
 
@@ -59,7 +74,7 @@ Preserve S16 files, computers, protected browsing, memory and forget, connection
 
 ### H16-R04 · Create and edit Bots
 
-“Create a release reviewer” and **Add Bot** open the same editable summary. Show its role, image, model choice, computer, memory scope, tools, resources, permissions and groups, using understandable defaults and expandable detail. Support changes from chat and from the profile, including renaming, replacing the image, narrowing access, changing membership and archiving. Safely process images under the file policy. Reuse existing duplicate, export and restore behavior without transferring secrets or private history.
+For a lasting responsibility, Jit can draft a name and role in the current conversation without requiring the owner to configure the helper. “Create a release reviewer” and **Add Bot** lead to the same reviewable proposal. Confirmation in personal chat keeps the owner there. A temporary assignment never creates a permanent profile. Show its role, image, model choice, computer, memory scope, tools, resources, permissions and groups, using understandable defaults and expandable detail. Support changes from chat and from the profile, including renaming, replacing the image, narrowing access, changing membership and archiving. Safely process images under the file policy. Reuse existing duplicate, export and restore behavior without transferring secrets or private history.
 
 Only the authenticated owner confirms a revision-bound proposal. A model may draft it. Show the impact on existing work, shared content and permissions before confirmation. Changed values or stale membership require a fresh review. A renamed Bot keeps its identity. Restriction or removal fences outstanding access immediately. Broader permissions and changed model choices apply only through newly admitted work. Archiving the lead pauses new group assignments until an eligible lead is chosen.
 
@@ -107,6 +122,9 @@ Stop fences future actions and publication before interrupting. Lost sessions, i
 | H16-AC07 | Close chat during owner-started work. Trigger a new occurrence concurrently. Only the first progresses. Enforce limits, rate-limit holds, revocation, exhausted parent and unknown usage. A notification never starts work. | S16-AC08/09/14/18, FR-09/12/14/26/27/29/33, NFR-02/05/06/11 |
 | H16-AC08 | In English and Thai at desktop and phone widths, verify a normal answer, PR, research result, one pending decision and a stalled work item without raw tool chatter. Verify opt-in details, keyboard use, steering, stop and reconnect. | S16-AC02/16/17/18/22, FR-06/11/19/24/28/35, NFR-07/09/11 |
 | H16-AC09 | Upgrade populated state and exercise recovery. Preserve direct chats, receipts, private scope, membership, revocations, unknowns and history. After cutover prove all old S16 Codex ingress and background traffic are inert. S14 and legacy regression suites remain unchanged in meaning. | S16-AC14/21/22, FR-04/15/18/23/35/38, NFR-05/08/12/14 |
+| H16-AC10 | From normal chat, obtain a Thai gold quote with its actual timestamp and link, collect a sourced report, watch browser work, take over and return control. Verify no overlapping input, duplicate action or false payment receipt. Measure the fraction of owner-started tasks completed without owner intervention after setup. |
+
+For H16-AC10, fix the workload and observation window before measuring. Count each original owner task once. Include blocked, failed, incomplete and human-required tasks in the denominator. Count only verified completions without an intervening clarification, approval or required takeover. Exclude setup, voluntary viewing, automated continuations, retries and child work as separate tasks. Report the sample size and separate scripted, provider and installed-host evidence. A high rate cannot excuse a missed human-required action.
 
 **Proof order.** First compare a direct adapter with the optional sidecar and prove isolated tool-free chat and guest-only execution. Then demonstrate the subscription-only path through normal chat, research and a real PR with follow-up. Extend Bot editing and group work on that same path. Exercise upgrade, recovery and retirement before making it the only S16 Codex path. Plan Antigravity separately after Codex. Claude stays deferred.
 

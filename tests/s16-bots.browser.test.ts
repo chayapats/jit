@@ -47,6 +47,8 @@ browserTest.each([1440, 390])("actual S16 Bots: create from the card, chat, dele
     await page.getByText(copy["s16.bots.nameRequired"], { exact: true }).waitFor();
     await page.getByLabel(copy["s16.bots.name"], { exact: true }).fill("Ledger");
     await page.getByLabel(copy["s16.bots.responsibility"], { exact: true }).fill("Keeps the household ledger tidy.");
+    expect(await page.locator("#bot-model").isVisible()).toBe(false);
+    await page.locator(".bot-form .advanced summary").click();
     await page.getByRole("checkbox", { name: "repo" }).uncheck();
     await page.getByRole("button", { name: copy["s16.bots.review"], exact: true }).click();
     const card = page.getByRole("region", { name: fill("s16.bots.proposalTitle", { name: "Ledger" }) });
@@ -60,6 +62,7 @@ browserTest.each([1440, 390])("actual S16 Bots: create from the card, chat, dele
     expect(created.excluded).toEqual(["repo"]);
     expect(f.service.policy.owner.current(f.owner)!.bots.map(b => b.id)).toContain(created.id);
 
+    await page.locator(".bot-form .advanced summary").click();
     await page.getByLabel(copy["s16.bots.picture"], { exact: true }).selectOption("🌙");
     await page.getByRole("button", { name: copy["s16.bots.review"], exact: true }).press("Enter");
     const edit = page.getByRole("region", { name: fill("s16.bots.editTitle", { name: "Ledger" }) });

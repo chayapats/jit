@@ -123,12 +123,17 @@ export interface ConversationPolicy<OwnerActor, WorkContext> {
 /** A registry entry authored by trusted host code. Model tool hints cannot set its access class. */
 export interface ConversationTool {
   access: "read" | "reversible_write" | "effect";
+  /** The protected source permits a same-Bot helper to borrow this read while its parent is waiting. */
+  delegateRead?: true;
   definition: ToolDefinition;
   /** Host-owned bounded evidence projection; outputHash still binds the complete actual tool response. */
   evidenceContent?: (content: string) => string;
 }
 /** Work-scoped VM/broker session. Its tools must guard actual I/O after waits and retain their own effect claims. */
 export interface ConversationTools {
+  /** Optional host-only dispatcher bound to this exact enrolled guest. Never in the provider catalog. */
+  visual?: import("../../s16/assistant/computer-use").VisualPort;
+  native?(task: import("../../s16/assistant/native").NativeTask): Promise<void>;
   tools: readonly ConversationTool[];
   /** Host-observed routine handoff; model text and tool-result JSON cannot set this hold. */
   completionHold?(): string | null;
@@ -190,7 +195,7 @@ export interface ConversationRequest {
   /** CONT16-01: fresh request/attempt under the original work authority, affinity and charged allowance. */
   computerContinuation?: ConversationComputerContinuation;
   /** The research profile also depends on current DATA15 observations when file memory is off. */
-  research?: { report: boolean };
+  research?: { report: boolean; desktop?: true; workspace?: "inspect" | "execute" };
   fileInputs?: FileReceipt[];
   /** Frozen ingress semantics; enabling memory later never promotes previously accepted file work. */
   fileMemory?: "s16-file-memory/v1";
@@ -225,6 +230,8 @@ export interface ConversationMemoryPort<WorkContext> {
 }
 /** A per-work collection of protected observations. No provider JSON can add a tool. */
 export interface ResearchTools extends ConversationTools {
+  /** Optional exact desktop operation. Call only via the admitted, receipt-recording tool. */
+  localDesktop?(call: (args: Record<string, unknown>) => Promise<string>): Promise<void>;
   bind(guard: () => void): void;
   /** Only validated, selected pixels may accompany a tool response. */
   images(): readonly string[];
@@ -236,6 +243,7 @@ export interface ResearchTools extends ConversationTools {
 /** Protected tools selected for non-coding harness work. Never opens the legacy tool catalog. */
 export interface ResearchPort<WorkContext> {
   report(text: string): boolean;
+  extension?(text: string): (import("../../s16/assistant/extensions").Extension & { run: boolean }) | null;
   connected?(text: string): boolean;
   requiresEvidence(text: string): boolean;
   guard(work: WorkContext): void;
@@ -249,15 +257,21 @@ export interface ConversationHarness<WorkContext> {
   /** Direct replies cannot acquire work resources, even when a model proposes an action. */
   readonly assistant?: boolean;
   workspaceReady?(): boolean;
-  /** Pin an explicit file request to the same model before the independent work admission. */
-  fileScope?(work: WorkContext): { resource: string; pin: string };
+  /** Optional, read-only tools for an enrolled direct answer. No work resources or VM lease. */
+  publicTools?(message: string): import("../../s16/assistant/public-tools").PublicTools | undefined;
+  /** Borrow only the live parent's admitted reads. Child calls still pass through CHAT's own journal. */
+  assignmentReads?(request: ConversationRequest, work: WorkContext): readonly ConversationTool[];
+  /** Pin an explicit workspace request to the same model before the independent work admission. */
+  workspaceScope?(work: WorkContext): { resource: string; pin: string };
   run(input: {
     work: WorkContext; request: ConversationRequest; signal: AbortSignal;
     history: readonly { role: "owner" | "assistant"; text: string }[];
     memory?: string | undefined;
     guard(payload: string): void;
     previousPin?: string | undefined;
-    tools?: { definitions: readonly ToolDefinition[]; research?: ResearchTools };
+    continuationSection?: string | undefined;
+    screenOutcomes?: readonly import("../../s16/computers/needs-you-types").ComputerScreenOutcome[] | undefined;
+    tools?: { definitions: readonly ToolDefinition[]; research?: ResearchTools; public?: import("../../s16/assistant/public-tools").PublicTools };
   }): Promise<{ text: string; pin: string; publish(write: () => undefined): Promise<void> }>;
 }
 

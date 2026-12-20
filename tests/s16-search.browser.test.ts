@@ -35,7 +35,11 @@ browserTest.each([1440, 390])('actual search bundle: filters, labels, response l
     const query = page.getByRole('searchbox', { name: copy['s16.search.query'] }); await query.waitFor();
     await page.getByText(countText(37), { exact: true }).waitFor();
     expect(await query.evaluate(element => element === document.activeElement)).toBe(true);
-    await query.fill('telescope'); await page.getByLabel(copy['s16.search.type'], { exact: true }).selectOption('history'); await query.press('Enter');
+    expect(await query.evaluate(element => element.getBoundingClientRect().right <=
+      document.querySelector(".search-form > button")!.getBoundingClientRect().left)).toBe(true);
+    await query.fill('telescope');
+    if (!await page.locator(".search-options").evaluate(node => node.hasAttribute("open"))) await page.locator(".search-options summary").click();
+    await page.getByLabel(copy['s16.search.type'], { exact: true }).selectOption('history'); await query.press('Enter');
     await page.getByText(countText(35), { exact: true }).waitFor();
     expect(await page.locator('.search-result').count()).toBe(25);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
@@ -74,14 +78,18 @@ browserTest.each([1440, 390])('actual search bundle: filters, labels, response l
     const old = page.locator('.search-results').getByRole('button', { name: 'What about telescope observation 0?', exact: true }); await old.waitFor(); await old.focus(); await page.keyboard.press('Enter');
     await page.locator('#request-history_0').waitFor({ timeout: 6000 }); expect(page.url()).toContain('/s16/chat/conversation');
     await page.keyboard.press('Control+k'); await query.waitFor();
-    await query.fill('concise'); await page.getByLabel(copy['s16.search.type'], { exact: true }).selectOption('memory'); await query.press('Enter');
+    await query.fill('concise');
+    if (!await page.locator(".search-options").evaluate(node => node.hasAttribute("open"))) await page.locator(".search-options summary").click();
+    await page.getByLabel(copy['s16.search.type'], { exact: true }).selectOption('memory'); await query.press('Enter');
     await page.getByText(countText(1), { exact: true }).waitFor();
     f.service.memory.command(f.owner, { contract: 's15-memory-command/v1', requestId: 'browser_forget_search', kind: 'memory.forget', claim: { id: preference.id, revision: preference.revision } });
     await page.locator('.search-heading').getByRole('button', { name: copy['s16.common.refresh'], exact: true }).click();
     await page.getByText(copy['s16.search.empty'], { exact: true }).waitFor(); await page.getByText(countText(0), { exact: true }).waitFor();
     expect(await page.locator('.search-results').innerText()).not.toContain('concise');
     // A new authenticated binding never receives the prior binding's unresolved command or its label text.
-    await query.fill('telescope'); await page.getByLabel(copy['s16.search.type'], { exact: true }).selectOption('history'); await query.press('Enter'); await page.getByText(countText(35), { exact: true }).waitFor();
+    await query.fill('telescope');
+    if (!await page.locator(".search-options").evaluate(node => node.hasAttribute("open"))) await page.locator(".search-options summary").click();
+    await page.getByLabel(copy['s16.search.type'], { exact: true }).selectOption('history'); await query.press('Enter'); await page.getByText(countText(35), { exact: true }).waitFor();
     await page.locator('.search-result').first().getByRole('button', { name: editLabel, exact: true }).click();
     await page.locator('.search-label-editor').getByRole('textbox').fill('Private pending label'); loseLabels = true;
     await page.getByRole('button', { name: copy['s16.search.save'], exact: true }).click(); await page.getByText(copy['s16.search.unknown'], { exact: true }).waitFor(); const foreignCommand = labelIds.at(-1)!;

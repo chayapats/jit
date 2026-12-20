@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { JitClientError, type JitClient } from "../client";
 import type { ClientRequest } from "../client/contracts";
 import type { ComputersView } from "../computers/service";
+import { desktopCandidates } from "./ChatDesktop";
 import { ComputerScreen } from "./ComputerScreen";
 import { computerTitle, canWatch } from "./computerLabels";
 import type { Copy } from "./copy";
@@ -14,6 +15,7 @@ interface Props {
   target: WorkspaceTarget;
   client: JitClient;
   t: Copy;
+  botId: string | undefined;
   botName(id: string): string;
   onFailure(error: unknown): void;
   onSelect(target: WorkspaceTarget): void;
@@ -22,7 +24,7 @@ interface Props {
   onStop(id: string): Promise<boolean>;
 }
 
-function ScreenPicker({ client, t, onFailure, onSelect, botName }: Pick<Props, "client" | "t" | "onFailure" | "onSelect" | "botName">) {
+function ScreenPicker({ client, t, onFailure, onSelect, botName, botId }: Pick<Props, "botId" | "client" | "t" | "onFailure" | "onSelect" | "botName">) {
   const [data, setData] = useState<ComputersView | null>(null);
   const [attempt, setAttempt] = useState(0), [failed, setFailed] = useState(false);
   useEffect(() => {
@@ -38,7 +40,29 @@ function ScreenPicker({ client, t, onFailure, onSelect, botName }: Pick<Props, "
     });
     return () => stop.abort();
   }, [client, attempt]);
-  const choices = data?.computers.filter(canWatch) ?? [];
+  const list = (view: ComputersView) => botId ? desktopCandidates(view, botId) : view.computers.filter(item => !item.retired);
+  const choices = data ? list(data).filter(item => canWatch(item) || item.state === "sleeping") : [];
+  const wake = useRef<AbortController | null>(null);
+  const [waking, setWaking] = useState(false);
+  useEffect(() => () => wake.current?.abort(), []);
+  async function watch(vmId: string, title: string, sleeping: boolean) {
+    if (!sleeping) return onSelect({ vmId, title });
+    if (wake.current) return;
+    const request = wake.current = new AbortController();
+    setWaking(true); setFailed(false);
+    try {
+      const result = await client.computerCommand({ contract: "s16-computer-command/v1", kind: "wake", vmId,
+        requestId: crypto.randomUUID().replaceAll("-", "") }, request.signal);
+      if (request.signal.aborted) return;
+      if (list(result.view).some(item => item.id === vmId && canWatch(item))) onSelect({ vmId, title });
+      else setData(result.view);
+    } catch (error) {
+      if (!request.signal.aborted) {
+        if (error instanceof JitClientError && [401, 403].includes(error.status ?? 0)) onFailure(error);
+        else setFailed(true);
+      }
+    } finally { wake.current = null; setWaking(false); }
+  }
   return <section className="screen-picker">
     <h3>{t("s16.workspace.choose")}</h3>
     {!data && !failed && <p role="status">{t("s16.common.loading")}</p>}
@@ -46,11 +70,11 @@ function ScreenPicker({ client, t, onFailure, onSelect, botName }: Pick<Props, "
     {data && !choices.length && <p role="status">{t("s16.workspace.none")}</p>}
     {data && choices.map(item => {
       const title = computerTitle(data.computers, item, t, botName);
-      return <button type="button" key={item.id} onClick={() => onSelect({ vmId: item.id, title })}>
-        <Icon name="computer" /><strong>{title}</strong><span>{t("s16.screen.watch")}</span>
+      return <button type="button" key={item.id} disabled={waking} onClick={() => void watch(item.id, title, item.state === "sleeping")}>
+        <Icon name="computer" /><strong>{title}</strong><span>{t(item.state === "sleeping" ? "s16.computers.wake" : "s16.screen.watch")}</span>
       </button>;
     })}
-    {(failed || data) && <button className="workspace-reload" type="button" onClick={() => setAttempt(value => value + 1)}>
+    {(failed || data) && <button className="workspace-reload" disabled={waking} type="button" onClick={() => setAttempt(value => value + 1)}>
       <Icon name="refresh" />{t("s16.common.refresh")}
     </button>}
   </section>;

@@ -248,8 +248,19 @@ const server = Bun.serve({
 if (create) writeFileSync(join(root, "complete"), "s16-owner\n", { flag: "wx" });
 // Provision the default computer only after explicit workspace enrollment. A failed setup
 // stays visible for review. Neither a page read nor a model response triggers a retry.
+// A transient upstream failure can clear after startup. Keep local readiness current
+// without logging any account, connection or conversation data or dispatching work.
+let readiness = codexAccount.view().state;
+console.log("S16 assistant ready", readiness);
 let workspaceStarted = false;
 const drain = setInterval(() => {
+  if (readiness === "unavailable") {
+    const current = codexAccount.view().state;
+    if (current !== readiness) {
+      readiness = current;
+      console.log("S16 assistant ready", current);
+    }
+  }
   if (!workspaceStarted && service.provisioning && assistant.chat.assistant?.workspaceReady()) {
     workspaceStarted = true;
     try { service.provisioning.ensure(); } catch { console.warn("workspace_provisioning_unavailable"); }
@@ -267,5 +278,3 @@ for (const signal of ["SIGINT", "SIGTERM"] as const)
   process.once(signal, () => {
     void shutdown().finally(() => process.exit(0));
   });
-// Local-only readiness. No email, account identifier, chat content or connection details.
-console.log("S16 assistant ready", codexAccount.view().state);

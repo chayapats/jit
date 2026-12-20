@@ -405,6 +405,13 @@ export function createS16ClientHandler<Actor, Work>(app: ConversationApplication
         }
         throw new AppError("not_found", 404);
       }
+      if (url.pathname === "/api/s16/client/connections/codex-apps" && request.method === "GET") {
+        currentOwner();
+        if (!options.connections?.options.apps || url.search) throw new AppError("connections_unavailable", 503);
+        const apps = await options.connections.options.apps.list();
+        currentOwner();
+        return json({ apps });
+      }
       const connection = /^\/api\/s16\/client\/connections(?:\/(commands))?$/.exec(url.pathname);
       if (connection) {
         if (!options.connections) throw new AppError("connections_unavailable", 503);

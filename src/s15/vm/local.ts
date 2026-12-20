@@ -33,11 +33,11 @@ export function localVmDiskReserve(totalBytes: number): number {
 /**
  * Default working-VM sizing from controller-observed host facts: about half of the CPUs and about 45% of
  * RAM (rounded to whole GiB), clamped so the controller plus protected Chromium keep 2 vCPU and 6 GiB,
- * and a 60 GiB sparse qcow2 disk. Examples: 10 vCPU / 20 GiB gives 5 vCPU / 9 GiB; 4 vCPU / 8 GiB gives
+ * and a 60 GiB sparse qcow2 disk. A new desktop may step down in 4 GiB increments to the 20 GiB minimum. Examples: 10 vCPU / 20 GiB gives 5 vCPU / 9 GiB; 4 vCPU / 8 GiB gives
  * 2 vCPU / 2 GiB. A host that cannot keep the reserve and still give 1 vCPU / 2 GiB is `vm_host_too_small`;
  * a disk that does not fit in free space minus the installer reserve is `vm_disk_insufficient`.
  */
-export function defaultLocalVmResources(host: Pick<LocalVmHostFacts, "cpus" | "memoryBytes" | "diskTotalBytes" | "diskFreeBytes">): LocalVmResources {
+export function defaultLocalVmResources(host: Pick<LocalVmHostFacts, "cpus" | "memoryBytes" | "diskTotalBytes" | "diskFreeBytes">, desktop = false): LocalVmResources {
   for (const value of [host.cpus, host.memoryBytes, host.diskTotalBytes]) vmInteger(value);
   vmInteger(host.diskFreeBytes, Number.MAX_SAFE_INTEGER, 0);
   const vcpus = Math.min(Math.floor(host.cpus / 2), host.cpus - localVmControllerReserve.cpus);
@@ -46,8 +46,10 @@ export function defaultLocalVmResources(host: Pick<LocalVmHostFacts, "cpus" | "m
   const ceiling = Math.floor((hostMiB - localVmControllerReserve.memoryMiB) / 256) * 256;
   const memoryMiB = Math.min(target, ceiling);
   if (vcpus < localVmMinimum.cpus || memoryMiB < localVmMinimum.memoryMiB) vmFail("vm_host_too_small", 422);
-  if (host.diskFreeBytes - localVmDiskReserve(host.diskTotalBytes) < localVmDefaultDiskGiB * GiB) vmFail("vm_disk_insufficient", 422);
-  return { cpus: vcpus, memoryMiB, diskGiB: localVmDefaultDiskGiB };
+  const available = host.diskFreeBytes - localVmDiskReserve(host.diskTotalBytes);
+  const diskGiB = desktop ? Math.min(localVmDefaultDiskGiB, Math.floor(available / (4 * GiB)) * 4) : localVmDefaultDiskGiB;
+  if (diskGiB < localVmMinimum.diskGiB || diskGiB * GiB > available) vmFail("vm_disk_insufficient", 422);
+  return { cpus: vcpus, memoryMiB, diskGiB };
 }
 
 /**
@@ -129,14 +131,14 @@ export type LocalVmHostReadiness =
  * QEMU/seed tools, CPU, RAM and free disk; it never infers readiness from configuration. A usable `/dev/kvm`
  * is the CPU-virtualization evidence (on a VM host it also proves nested virtualization is on).
  */
-export function probeLocalVmHost(directory: string, probe: LocalVmHostProbe = localVmHostProbe): LocalVmHostReadiness {
+export function probeLocalVmHost(directory: string, probe: LocalVmHostProbe = localVmHostProbe, desktop = false): LocalVmHostReadiness {
   if ((probe.platform?.() ?? "linux") !== "linux") return { state: "missing", code: "vm_host_unsupported", facts: null };
   let facts: LocalVmHostFacts;
   try { facts = detectLocalVmHost(directory, probe); } catch { return { state: "missing", code: "vm_host_unsupported", facts: null }; }
   if (!facts.architecture) return { state: "missing", code: "vm_host_unsupported", facts };
   if (!facts.kvm) return { state: "missing", code: probe.exists?.("/dev/kvm") ? "vm_kvm_denied" : "vm_kvm_unavailable", facts };
   if (!facts.qemu) return { state: "missing", code: "vm_qemu_missing", facts };
-  try { return { state: "ready", facts, resources: defaultLocalVmResources(facts) }; }
+  try { return { state: "ready", facts, resources: defaultLocalVmResources(facts, desktop) }; }
   catch (error) { return { state: "missing", code: error instanceof AppError && error.code === "vm_disk_insufficient" ? "vm_disk_insufficient" : "vm_host_too_small", facts }; }
 }
 

@@ -125,13 +125,17 @@ export function ComputersView({ client, t, locale, available, files, onFailure, 
         {status(item) && <p>{status(item)}</p>}
         {item.reason && <details><summary>{t("s16.common.details")}</summary><code>{item.reason}</code></details>}
         <div className="actions">
+          {item.state === "sleeping" && !item.retired && !item.drained && <button type="button" disabled={busy} onClick={() => void send({ contract: "s16-computer-command/v1", requestId: uid(), kind: "wake", vmId: item.id })}>{t("s16.computers.wake")}</button>}
           {item.state === "running" && item.activeSessions === 0 && data.idleStopMs !== null && <button type="button" disabled={busy || watching === item.id} onClick={() => void send({ contract: "s16-computer-command/v1", requestId: uid(), kind: "sleep", vmId: item.id })}>{t("s16.computers.sleepNow")}</button>}
           {screen && canWatch(item) && watching !== item.id && <button type="button" ref={node => { if (node) watchButtons.current.set(item.id, node); else watchButtons.current.delete(item.id); }} onClick={() => setWatching(item.id)}>{t("s16.screen.watch")}</button>}
           {item.state === "setup_failed" && !item.retired && <button type="button" disabled={busy} onClick={() => void send({ contract: "s16-computer-command/v1", requestId: uid(), kind: "retry_private", vmId: item.id })}>{t("s16.computers.retry")}</button>}
         </div>
         {screen && watching === item.id && <ComputerScreen client={client} t={t} vmId={item.id} title={title(item)} onFailure={onFailure} onClose={() => { setWatching(null); requestAnimationFrame(() => watchButtons.current.get(item.id)?.focus()); }} />}
       </article></li>)}</ul>
-      {data.workingState && <WorkingStatePanel client={client} computers={data.computers} t={t} onFailure={onFailure} />}
+      {data.workingState && <details className="advanced backup-options">
+        <summary>{t("s16.workingState.title")}</summary>
+        <WorkingStatePanel client={client} computers={data.computers} t={t} onFailure={onFailure} />
+      </details>}
     </>}
   </section>;
 }

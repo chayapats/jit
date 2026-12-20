@@ -124,6 +124,7 @@ export async function openAssistant(options: {
   db.run("CREATE TABLE IF NOT EXISTS trial_grant (installation TEXT PRIMARY KEY, receipt TEXT NOT NULL)");
   const row = db.query<{ receipt: string }, [string]>("SELECT receipt FROM trial_grant WHERE installation=?").get(installationId);
   let grant: Grant | null = row ? JSON.parse(row.receipt) : null;
+  const screenModels = new Set<string>();
   let observed: Observation | undefined, offer: Offer | undefined;
   let hold: CodexAccountView["state"] = "billing", busy = false, closed = false;
   let refresh: ReturnType<typeof setInterval> | undefined;
@@ -185,7 +186,11 @@ export async function openAssistant(options: {
       guard();
       const status = trialUsage(identity, snapshot);
       if (status !== "connected") return holdAt(status);
-      const choices = catalog(await channel.request({ method: "model/list", params: { limit: 64, includeHidden: false } }), registered);
+      const models = await channel.request({ method: "model/list", params: { limit: 64, includeHidden: false } });
+      const choices = catalog(models, registered);
+      screenModels.clear();
+      for (const model of models.data as Frame[]) if (Array.isArray(model.inputModalities) &&
+        model.inputModalities.includes("image") && typeof model.model === "string") screenModels.add(model.model);
       guard();
       const next = { identity, email, choices, generation: g, profileRevision: profile.revision };
       if (offer && !equal(offer.choices, choices)) offer = undefined;
@@ -219,7 +224,12 @@ export async function openAssistant(options: {
     selectable: true,
     ...(assistant ? {
       assistant: { reader: assistant.reader, fileResource: assistant.computer.id, workspaceReady: () => !!active()?.workspace },
-      coding: { limit: parent }, delegation: { parent, child },
+      screenImages: (instanceId: string, route: ApprovedModelRoute) =>
+        instanceId === "qualification" && !!active()?.workspace && screenModels.has(route.modelId),
+      coding: { limit: parent }, delegation: { parent, child,
+        // A read-only helper receives a slice of the workspace budget. Isolated search
+        // and other text-only children keep their original ceiling and no tool access.
+        reader: { ...child, inputBytes: 49152, tools: 5 } },
     } : {}),
     registry: {
       list() {

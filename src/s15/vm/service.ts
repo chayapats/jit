@@ -379,6 +379,16 @@ export class WorkingVmService implements WorkingVmPort {
     }
     return stopped;
   }
+  /** Wake an idle computer for viewing, sharing the verified start used by work placement. */
+  async wakeNow(actor: object, vm: string): Promise<void> {
+    if (!this.options.requireOwner) vmFail("vm_owner_required", 403);
+    this.options.requireOwner(actor);
+    vmId(vm);
+    const row = this.options.store.registration(vm);
+    if (row.state === "ready") return;
+    if (!this.options.idle || row.state !== "stopped" || row.reason !== vmIdleReason) vmFail("vm_fenced");
+    await this.wake(row);
+  }
   /** Owner request to release one idle VM now; refuses while any session is open. */
   async sleepNow(actor: object, vm: string): Promise<void> {
     if (!this.options.requireOwner) vmFail("vm_owner_required", 403);

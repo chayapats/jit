@@ -27,7 +27,7 @@ browserTest.each([1440, 390])('actual export bundle downloads guarded JSON, vali
     await route.fulfill({ status: response.status, headers: Object.fromEntries(response.headers), body: Buffer.from(await response.arrayBuffer()) });
   });
   const page = await context.newPage(); page.setDefaultTimeout(7000); let stage = 'page'; page.on('pageerror', error => errors.push(error.message)); page.on('download', () => { downloads++; });
-  const open = async () => { if (width === 390) { stage = 'menu'; await page.locator('.menu-toggle').click(); } stage = 'export_button'; await page.getByRole('button', { name: copy['s16.export.title'], exact: true }).click(); stage = 'dialog'; await page.getByRole('dialog', { name: copy['s16.export.title'] }).waitFor(); };
+  const open = async () => { if (width === 390) { stage = 'menu'; await page.locator('.menu-toggle').click(); } stage = 'export_button'; await page.locator('.settings-entry').click(); await page.getByRole('button', { name: copy['s16.export.title'], exact: true }).click(); stage = 'dialog'; await page.getByRole('dialog', { name: copy['s16.export.title'] }).waitFor(); };
   try {
     await page.goto('http://localhost:3099/s16/chat/conversation');
     await page.locator('.export-entry').waitFor({ state: 'attached' }); await open();
@@ -43,7 +43,7 @@ browserTest.each([1440, 390])('actual export bundle downloads guarded JSON, vali
     await dialog.getByLabel(copy['s16.export.from'], { exact: true }).fill(''); await dialog.getByRole('checkbox', { name: copy['s16.export.history'], exact: true }).uncheck(); const beforeInvalid = posts; await dialog.getByRole('button', { name: copy['s16.export.download'], exact: true }).click(); await dialog.getByRole('alert').getByText(copy['s16.export.selection'], { exact: true }).waitFor(); expect(posts).toBe(beforeInvalid);
     await dialog.getByRole('checkbox', { name: copy['s16.export.history'], exact: true }).check(); mode = 'capacity'; await dialog.getByRole('button', { name: copy['s16.export.download'], exact: true }).click(); await dialog.getByRole('alert').getByText(copy['s16.export.capacity'], { exact: true }).waitFor();
     mode = 'changed'; await dialog.getByRole('button', { name: copy['s16.export.download'], exact: true }).click(); await dialog.getByRole('alert').getByText(copy['s16.export.changed'], { exact: true }).waitFor(); expect(downloads).toBe(1);
-    await page.keyboard.press('Escape'); await dialog.waitFor({ state: 'detached' }); await page.waitForFunction(() => document.activeElement?.classList.contains('export-entry') || document.activeElement?.classList.contains('menu-toggle'));
+    await page.keyboard.press('Escape'); await dialog.waitFor({ state: 'detached' }); await page.waitForFunction(() => document.activeElement?.classList.contains('settings-entry') || document.activeElement?.classList.contains('menu-toggle'));
     await open(); mode = 'auth'; await page.getByRole('dialog').getByRole('button', { name: copy['s16.export.download'], exact: true }).click(); await page.getByRole('dialog').waitFor({ state: 'detached' });
     expect(await page.getByRole('button', { name: copy['s16.export.title'], exact: true }).count()).toBe(0); expect(await page.locator('.message').count()).toBe(0); expect(downloads).toBe(1); expect(errors).toEqual([]); expect(external).toEqual([]);
   } catch (error) {

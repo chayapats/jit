@@ -917,6 +917,10 @@ try:
   subprocess.run(['apt-get','-q','-y','--no-install-recommends','satisfy',', '.join(deps)],timeout=1200,**q)
   subprocess.run(['apt-get','-q','-y','--no-install-recommends','install','xserver-xorg-core','xserver-xorg-input-libinput','xinit','x11-xserver-utils','fluxbox','fonts-dejavu-core','fonts-thai-tlwg','apparmor'],timeout=1200,**q)
   os.rename(n,B);os.unlink(z)
+  # Auxiliary apps are independent of the browser and screen readiness contract.
+  try:
+   subprocess.run(['apt-get','-q','-y','--no-install-recommends','install','mousepad','galculator','pcmanfm','wmctrl','xdotool','x11-utils'],timeout=360,**{**q,'check':False})
+  except subprocess.TimeoutExpired:pass
  for o in os.listdir(R):
   if o.startswith('chrome-') and R+'/'+o!=B:shutil.rmtree(R+'/'+o,ignore_errors=True)
  put(L+'/cdp-relay',RELAY,0o755);put(L+'/cdp-attach',ATTACH,0o755)

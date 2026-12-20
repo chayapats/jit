@@ -4,6 +4,8 @@ UX16-01 [#394](https://github.com/chayapats/jit/issues/394). Design handoff, 202
 
 [Mobbin research](S16-mobbin-research.md) preceded this design: twenty inspected screen images and six flow previews, with explicit relevance gaps. R references below link to that canonical source inventory. Product interactions here are design decisions for implementation; architecture and proposed contract shapes require the parent's implementation/authority review. They are not newly installed standing policy.
 
+> The 2026-12-16 owner direction updates the chat-first client. [ADR 0139](../adr/0139-s16-everyday-chat-and-settings.md) records its navigation, language, setup and visual treatment. The original handoff below retains its design provenance.
+
 ## Experience structure
 
 Jit opens on the last Bot conversation, with Jit as the first-use coordinator. No Project creation, Work mode or per-task machine setup is required. Desktop layout: 240px navigation rail, fluid main conversation (reading measure 760px), optional 360–480px inspector. Header contains Bot identity, responsibility, actual activity and computer entry. Rail: Search, Needs you with count, Bots, Work, Artifacts; secondary navigation: Routines, Memory, Connections, Settings. Bots expand into recent continuous conversations, with unread and working indicators separately labelled. Search spans authorized history, work, routines, memory and artifacts; result chips identify type, Bot and source. Labels/folders organize, never grant access. Spaces wait for explicit isolation semantics.

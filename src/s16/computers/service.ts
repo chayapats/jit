@@ -32,7 +32,7 @@ export interface ComputersView {
 }
 /** Exact owner command (`s16-computer-command/v1`). `requestId` makes a retried submission return its first result. */
 export type ComputerCommand = { contract: "s16-computer-command/v1"; requestId: string } & (
-  { kind: "create_private"; botId: string } | { kind: "retry_private"; vmId: string } | { kind: "retire_private"; vmId: string } | { kind: "sleep"; vmId: string });
+  { kind: "create_private"; botId: string } | { kind: "retry_private"; vmId: string } | { kind: "retire_private"; vmId: string } | { kind: "sleep" | "wake"; vmId: string });
 /** Command result: the affected computer id and the fresh projection. */
 export interface ComputerCommandResult { contract: "s16-computer-command-result/v1"; requestId: string; vmId: string; view: ComputersView }
 
@@ -154,7 +154,11 @@ export class ComputerDirectory<Owner extends object> {
     if (finished) return result(vm);
     try {
       const scope = this.options.scopes.scope(vm);
-      if (command.kind === "sleep") {
+      if (command.kind === "wake") {
+        const item = this.view(actor).computers.find(entry => entry.id === vm);
+        if (!item || item.retired || item.drained) throw new AppError("vm_fenced", 409);
+        await this.options.vm.wakeNow(actor, vm);
+      } else if (command.kind === "sleep") {
         // Asleep already (for example an interrupted earlier run of this command): the outcome holds, nothing acts.
         if (!this.asleep(vm)) await this.options.vm.sleepNow(actor, vm);
       } else {
@@ -183,7 +187,7 @@ export function parseComputerCommand(value: unknown): ComputerCommand {
   if (!value || typeof value !== "object" || Array.isArray(value)) throw new AppError("invalid_body");
   const kind = (value as { kind?: unknown }).kind;
   if (kind === "create_private") exact(value, ["contract", "requestId", "kind", "botId"]);
-  else if (kind === "retry_private" || kind === "retire_private" || kind === "sleep") exact(value, ["contract", "requestId", "kind", "vmId"]);
+  else if (kind === "retry_private" || kind === "retire_private" || kind === "sleep" || kind === "wake") exact(value, ["contract", "requestId", "kind", "vmId"]);
   else throw new AppError("invalid_body");
   const v = value as Record<string, unknown>;
   if (v.contract !== "s16-computer-command/v1") throw new AppError("invalid_contract");

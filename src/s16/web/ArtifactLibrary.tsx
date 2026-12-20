@@ -1,3 +1,4 @@
+import { TaskArt } from "./Illustrations";
 import { useEffect, useRef, useState } from "react";
 import type { Locale } from "../../i18n";
 import { JitClientError, type JitClient } from "../client";
@@ -92,14 +93,18 @@ export function ArtifactLibrary({ client, t, locale, revisions, html, initialArt
     <form className="memory-search" role="search" onSubmit={event => { event.preventDefault(); setQuery(current => ({ ...current, q: text.trim() })); }}>
       <label htmlFor="library-q">{t("s16.artifact.search")}</label>
       <input id="library-q" type="search" maxLength={128} value={text} placeholder={t("s16.artifact.searchPlaceholder")} onChange={event => setText(event.target.value)} />
-      <fieldset className="memory-filters"><legend className="visually-hidden">{t("s16.artifact.filters")}</legend>
+      <button className="primary" type="submit">{t("s16.search.submit")}</button>
+      <details className="advanced search-options">
+        <summary>{t("s16.memory.filters")}</summary>
+        <fieldset className="memory-filters"><legend className="visually-hidden">{t("s16.artifact.filters")}</legend>
         <label>{t("s16.artifact.filterType")}<select value={query.type} onChange={event => setQuery(current => ({ ...current, type: event.target.value as ClientArtifactQuery["type"] }))}><option value="all">{t("s16.artifact.anyType")}</option><option value="markdown">{t("s16.artifact.typeMarkdown")}</option><option value="text">{t("s16.artifact.typeText")}</option><option value="csv">{t("s16.artifact.typeCsv")}</option><option value="html">{t("s16.artifact.typeHtml")}</option></select></label>
-      </fieldset>
+        </fieldset>
+      </details>
     </form>
     <div className="memory-results" aria-busy={listState === "loading"}>
       {listState === "loading" && !items && <p role="status">{t("s16.common.loading")}</p>}
       {listState === "error" && <div className="notice" role="alert"><p>{t("s16.common.error")}</p><button type="button" onClick={() => setReload(value => value + 1)}>{t("s16.common.refresh")}</button><details><summary>{t("s16.common.details")}</summary><code>{listError}</code></details></div>}
-      {items && listState !== "error" && (!items.length ? <p className="memory-empty">{t(filtered ? "s16.artifact.noResults" : "s16.artifact.libraryEmpty")}</p> : <>
+      {items && listState !== "error" && (!items.length ? <p className="memory-empty"><TaskArt name="file" />{t(filtered ? "s16.artifact.noResults" : "s16.artifact.libraryEmpty")}</p> : <>
         <p className="memory-count" role="status">{t("s16.artifact.count", { count: items.length })}</p>
         <ul className="memory-list">{items.map(entry => <li key={entry.artifact.id}><button type="button" className="memory-row" data-artifact-id={entry.artifact.id} aria-current={entry.artifact.id === selected ? "true" : undefined} aria-label={t("s16.artifact.open", { name: entry.artifact.name })} onClick={event => open(entry.artifact.id, event.currentTarget)}>
           <span className="memory-snippet"><span className="file-icon" aria-hidden="true">≡</span> {entry.artifact.name}</span>

@@ -193,6 +193,13 @@ test('TEAM16-01: the owner computers API lists Bots and computers, sleeps now, a
   expect((await f.request('/api/s16/client/computers/commands', 'POST', sleep)).status).toBe(200);
   expect((await f.request('/api/s16/client/computers/commands', 'POST', { ...sleep, vmId: 'other' })).status).toBe(409);
   expect((await f.request('/api/s16/client/computers/commands', 'POST', { ...sleep, requestId: 'extra', extra: true })).status).toBe(400);
+  const wake = { ...sleep, requestId: 'wake_now', kind: 'wake' };
+  const commands = '/api/s16/client/computers/commands';
+  expect((await f.request(commands, 'POST', wake, { 'x-csrf-token': 'forged' })).status).toBe(403);
+  expect(f.service.vmStore.registration('vm').state).toBe('stopped');
+  expect((await (await f.request(commands, 'POST', wake)).json()).view.computers[0].state).toBe('running');
+  expect((await f.request(commands, 'POST', { ...sleep, requestId: 'sleep_again' })).status).toBe(200);
+  expect((await (await f.request(commands, 'POST', wake)).json()).view.computers[0].state).toBe('sleeping');
   const create = await f.request('/api/s16/client/computers/commands', 'POST', { contract: 's16-computer-command/v1', requestId: 'make', kind: 'create_private', botId: 'specialist' });
   expect(create.status).toBe(409); expect((await create.json()).error).toBe('computer_local_unavailable');
   expect((await f.request('/api/s16/client/computers/commands', 'POST', { contract: 's16-computer-command/v1', requestId: 'stranger', kind: 'create_private', botId: 'stranger' })).status).toBe(403);

@@ -24,6 +24,8 @@ export interface ConversationOwnerRow {
   result: { status: "done"; text: string } | null;
   github?: NonNullable<ReturnType<import("../github/service").GithubService["chatProgress"]>>;
   githubReport?: boolean;
+  /** A service failure the owner cannot approve away. Show it inline and leave the decision queue alone. */
+  serviceNotice?: "public_search_unavailable" | "desktop_unavailable" | "desktop_incomplete";
   needsYou: ConversationNeedsYou | null;
   slips: ActionSlip[];
   memory: ConversationRequest["memory"] | null;
@@ -87,8 +89,11 @@ export function conversationOwnerView<Actor, Work>(app: ConversationApplication<
 /** One owner row; app.view rechecks the owner and reacquires publication guards for result and evidence. */
 function ownerRow<Actor, Work>(app: ConversationApplication<Actor, Work>, actor: Actor, id: string): ConversationOwnerRow {
     const request = app.view(actor, id);
+    const serviceNotice = request.state === "held" && !request.slips.length &&
+      (request.code === "public_search_unavailable" || request.code === "desktop_unavailable" || request.code === "desktop_incomplete")
+      ? request.code : null;
     // Settled actions do not certify the interrupted model's entire completion rule.
-    const disposition = request.state === "held" && request.slips.length > 0 && request.slips.every(slip => slip.state === "succeeded") ? "partial" : state(request);
+    const disposition = serviceNotice ? "unsupported" : request.state === "held" && request.slips.length > 0 && request.slips.every(slip => slip.state === "succeeded") ? "partial" : state(request);
     const progress = request.result && request.authority && request.githubTarget?.mode === "pr" ?
       app.options.coding?.progress(request.authority.id) : null;
     const pendingSlip = request.slips.find(slip => slip.state === "pending" || slip.state === "unknown");
@@ -96,6 +101,7 @@ function ownerRow<Actor, Work>(app: ConversationApplication<Actor, Work>, actor:
     const question = request.state === "held" && request.code === "material_ambiguity" && request.phase === "interpretation"
       ? { candidates: [...new Set([...request.command.text.matchAll(/(?:issue\s*|#)(\d+)/gi)].map(match => `#${match[1]}`))].slice(0, 4) } : null;
     return { ...("choice" in request.command && request.command.choice ? { choice: request.command.choice } : {}),
+      ...(serviceNotice ? { serviceNotice } : {}),
       ...(request.group ? { responderId: request.group.botId } : {}), requestId: id, receipt: request.receipt, ownerMessage: request.command.text, revision: request.revision, subject: request.intent.subject, state: disposition,
       intentLine: request.phase === "decision" ? null : request.state === "accepted" ? "obligation_only" : request.phase === "interpretation" ? request.state === "held" ? "question" : null : request.intent.kind === "inspect" ? "report_only" : request.intent.kind === "execute" ? "started_work" : null,
       scopeLine: request.authority && request.intent.scope ? { ...(request.computerContinuation ? { modelStepId: conversationModelStepId(request) } : {}), authorityId: request.authority.id, purposeId: request.authority.purposeId, policyRevision: request.authority.policyRevision, resources: request.authority.resources, access: request.intent.scope.access } : null,

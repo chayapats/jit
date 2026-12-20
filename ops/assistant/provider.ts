@@ -20,6 +20,7 @@ import { openAccountChannel, type CodexLoginHost } from "../../src/s16/harness/a
 import { openCodexAccount, type CodexAccount } from "../../src/s16/harness/account";
 
 const cli = "3a06dba71debee8e224a2456767df20081b94478eae5341af05a8ba5f132885f";
+const codeHost = "474a5207b4124f527318bf391460727269e56a9654238f412009926824e62052";
 const helper = "512b7d47b27de10e13e86525a03d43c1a85422021b013bb15dc6384ae51f6425";
 const home = "/providers/qualification";
 const args = ["app-server", "--listen", "stdio://", "-c", 'forced_login_method="chatgpt"'];
@@ -119,6 +120,8 @@ export async function openProvider(
     const file = realpathSync(executable),
       binary = join(scratch, "codex"),
       bwrap = join(scratch, "bwrap");
+    const codeMode = join(scratch, "codex-code-mode-host");
+    copyPin(join(dirname(file), "codex-code-mode-host"), codeMode, codeHost);
     copyPin(file, binary, cli);
     copyPin(join(dirname(file), "../codex-resources/bwrap"), bwrap, helper);
     const socketPath = join(scratch, "proxy");
@@ -242,7 +245,9 @@ export async function openProvider(
         const auth = join(managed, "auth.json");
         checkPrivate(auth, false);
         lease.renew!(Date.now() + 120000);
-        const scoped = ["--tmpfs", home, ...ro(auth, home + "/auth.json"), ...live!.slice(3)];
+        // Sol and Astra route dynamic calls through the first-party JS isolate. Only the chat
+        // launcher needs this companion. Never mount an operator installation or an exec-server.
+        const scoped = [...ro(codeMode, "/bin/codex-code-mode-host"), "--tmpfs", home, ...ro(auth, home + "/auth.json"), ...live!.slice(3)];
         return spawn("/usr/bin/bwrap", [...base, ...scoped], {
           cwd: "/",
           env,
