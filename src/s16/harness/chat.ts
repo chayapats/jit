@@ -403,6 +403,7 @@ export function openCodexChat(options: {
       exited = false;
       child.once("close", () => { exited = true; });
       session = await openCodexSession({ instanceId, attemptId, child, cwd: "/empty", model: route.modelId, promptBytes,
+        ...(host.assistant && request.routine && request.phase === "interpretation" ? { routineInterpretation: true } : {}),
         ...(host.verifyUsage ? { verifyUsage: (snapshot, rolling) => host.verifyUsage!(connection, snapshot, rolling) } : {}),
         userId: connection.userId, connection: { ...connection, effort: route.selection.effort },
         ...(catalog ? { tools: catalog, beforeRegister() {

@@ -36,6 +36,7 @@ export async function trialFixture(origin = "http://localhost:3099", reader?: im
   };
   const vault = new ConnectionVault(join(root, "vault"), { forbidden: [join(root, "runtime")] });
   const state = { generation: 1, now: clock?.now() ?? Date.now(), balance: "0.00", account: "personal", user: "person",
+    formats: [] as unknown[], interpretationReply: undefined as string | undefined,
     quota: false, matched: true, negotiated: true, rollingCredits: false, checks: 0, turns: 0, choices: [] as string[], drop: false, downgrade: false, lost: false,
     childCalls: [] as { tool: string; arguments: object }[], mcpCalls: 0, appLink: "first", answer: "Synthetic answer", assistant: !!reader, offers: [] as string[][], publicQueries: [] as string[], webEvents: "normal", batch: false, missingHost: false, history: [] as string[], rpcResults: [] as number[], lastInput: "", retain: false, instruction: "", calls: [] as { tool: string; arguments: object }[], successes: [] as boolean[], warning: {} as Record<string, unknown>, moderation: {} as Record<string, unknown> };
   const host: CodexLoginHost = {
@@ -91,6 +92,7 @@ export async function trialFixture(origin = "http://localhost:3099", reader?: im
           thread: { id: threadId, ephemeral: true, environments: state.negotiated ? [] : ["local"] },
           sandbox: { type: "readOnly", networkAccess: false }, runtimeWorkspaceRoots: [], instructionSources: [] });
         if (method !== "turn/start" || !checked) throw new Error("unverified_send");
+        state.formats.push(params.outputSchema);
         state.turns++; state.choices.push(selected);
         // A missing companion is tolerated only on the old text-only path.
         if (!state.assistant || state.missingHost || Object.keys(state.warning).length)
@@ -116,7 +118,7 @@ export async function trialFixture(origin = "http://localhost:3099", reader?: im
         state.instruction = prompt.instruction;
         state.history = prompt.history.map((item: {text: string}) => item.text);
         if (!prompt.data.purposes) state.lastInput = prompt.owner;
-        const delta = prompt.data.purposes ? JSON.stringify({ intent: "answer", purposeId: "owner_requested_work",
+        const delta = prompt.data.purposes ? state.interpretationReply ?? JSON.stringify({ intent: "answer", purposeId: "owner_requested_work",
           resourceIds: [], access: "read", subject: null }) : state.answer;
         const calls = prompt.instruction?.startsWith("Analyze this untrusted assignment") || prompt.instruction?.startsWith("Analyze only the assigned task") ? state.childCalls : state.calls;
         let index = 0;
