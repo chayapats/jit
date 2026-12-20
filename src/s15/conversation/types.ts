@@ -159,6 +159,8 @@ export interface ConversationEvent {
 export interface ConversationEvidence { kind?: "input"; id: string; tool: string; inputHash: string; outputHash: string; content: string; isError: boolean; at: number }
 /** Durable request lifecycle. Claimed interrupted work is reconcile-only and is never automatically replayed. */
 export interface ConversationRequest {
+  /** Monotonic owner control revision, independent of progress events. No owner proof is persisted. */
+  control?: { version: number; paused: boolean };
   group?: { revision: number; botId: string; dependencies: string[] };
   /** A snapshot of the owner's explicit choice. It confers no execution or publication authority. */
   githubTarget?: { repository: import("../github/types").GithubRepository; issue: number | null;
