@@ -23,6 +23,26 @@ Use Paper by default, the Studio view when inspecting a computer and brief Pop f
 
 Use [the previous checklists](S16-simplicity-and-owner-control.md) as test inputs. Prepare synthetic failures and recovery fixtures early. Keep live account, external publishing, spending and production adoption separate. Scope implementation tickets by observed gaps using the [workflow](../agents/workflow.md).
 
+## First Web implementation · #522
+
+Open Workspace from a chat with desktop support. Select a running computer or
+use an existing Needs you card. Watch, take over and hand back through the
+existing host controls. Stop addresses a named request in this conversation.
+Closing the panel leaves control with the owner until hand-back or lease expiry.
+An expired lease fences the computer.
+
+The [browser fixture](../../tests/s16-computer-screen.browser.test.ts) exercises
+the bundled client with a scripted screen, an outstanding host operation and
+a stalled model. Chromium and WebKit covered phone layouts. Chromium also
+covered a wide display. The fixture checked that an observer tab sent no
+input, resizing preserved the draft, Stop targeted the right request, the
+owner could still send a key after Stop and access loss removed the frame.
+Use `JIT_S16_BROWSER_TESTS=1` with `JIT_BROWSER_EXECUTABLE` and
+`JIT_WEBKIT_EXECUTABLE` set to the respective Playwright-compatible browsers.
+
+Independent durable pause, recovery without repeating actions and a real
+computer trial remain open. No default runtime or deployment change is included.
+
 ## Reset record
 
 [H16 parent #479](https://github.com/chayapats/jit/issues/479), [qualification #495](https://github.com/chayapats/jit/issues/495), [cutover #496](https://github.com/chayapats/jit/issues/496) and [optional provider #497](https://github.com/chayapats/jit/issues/497) closed as `not_planned`. Keep [PR #516](https://github.com/chayapats/jit/pull/516) intact. The [qualification record](../evidence/h16-qualification.md) still requires one exact candidate, independent observations and a fresh compatibility and recovery check before retiring old S16 traffic. A closed ticket supplies no permission to deploy.

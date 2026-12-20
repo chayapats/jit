@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { Locale, MessageKey } from "../../i18n";
 import { JitClientError, type JitClient } from "../client";
 import type { ComputerBotView, ComputerCommand, ComputersView as ComputersData, ComputerView } from "../computers/service";
+import { canWatch, computerTitle } from "./computerLabels";
 import { ComputerScreen } from "./ComputerScreen";
 import { WorkingStatePanel } from './WorkingStatePanel';
 import type { Copy } from "./copy";
@@ -77,9 +78,7 @@ export function ComputersView({ client, t, locale, available, files, onFailure, 
 
   if (!available) return <section className="computers" aria-labelledby="computers-title"><h1 id="computers-title">{t("s16.computers.title")}</h1><p>{t("s16.computers.unavailable")}</p></section>;
   const busy = pending?.state === "pending";
-  const sharedIndex = new Map((data?.computers ?? []).filter(item => item.scope.kind === "shared").map((item, index) => [item.id, index] as const));
-  const title = (item: ComputerView) => item.scope.kind === "private" ? t("s16.computers.private", { bot: botName(item.scope.botId) })
-    : (sharedIndex.size > 1 && !item.isDefault ? t("s16.computers.sharedN", { n: (sharedIndex.get(item.id) ?? 0) + 1 }) : t("s16.computers.shared"));
+  const title = (item: ComputerView) => computerTitle(data?.computers ?? [], item, t, botName);
   const status = (item: ComputerView) => {
     if (item.state === "running") return item.sleepsAt !== null ? t("s16.computers.sleepsAt", { time: time(item.sleepsAt) }) : null;
     if (item.state === "sleeping") return t("s16.computers.sleepingNote");
@@ -127,7 +126,7 @@ export function ComputersView({ client, t, locale, available, files, onFailure, 
         {item.reason && <details><summary>{t("s16.common.details")}</summary><code>{item.reason}</code></details>}
         <div className="actions">
           {item.state === "running" && item.activeSessions === 0 && data.idleStopMs !== null && <button type="button" disabled={busy || watching === item.id} onClick={() => void send({ contract: "s16-computer-command/v1", requestId: uid(), kind: "sleep", vmId: item.id })}>{t("s16.computers.sleepNow")}</button>}
-          {screen && item.backend?.features.desktop !== "unavailable" && item.state === "running" && watching !== item.id && <button type="button" ref={node => { if (node) watchButtons.current.set(item.id, node); else watchButtons.current.delete(item.id); }} onClick={() => setWatching(item.id)}>{t("s16.screen.watch")}</button>}
+          {screen && canWatch(item) && watching !== item.id && <button type="button" ref={node => { if (node) watchButtons.current.set(item.id, node); else watchButtons.current.delete(item.id); }} onClick={() => setWatching(item.id)}>{t("s16.screen.watch")}</button>}
           {item.state === "setup_failed" && !item.retired && <button type="button" disabled={busy} onClick={() => void send({ contract: "s16-computer-command/v1", requestId: uid(), kind: "retry_private", vmId: item.id })}>{t("s16.computers.retry")}</button>}
         </div>
         {screen && watching === item.id && <ComputerScreen client={client} t={t} vmId={item.id} title={title(item)} onFailure={onFailure} onClose={() => { setWatching(null); requestAnimationFrame(() => watchButtons.current.get(item.id)?.focus()); }} />}

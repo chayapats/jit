@@ -30,6 +30,8 @@ browserTest.each([1440, 390])("actual S16 steering of running work and notificat
   try {
     await page.goto("http://localhost:3099/s16/chat/steer_chat");
     const composer = page.getByRole("textbox", { name: copy["s16.chat.prompt"] }); await composer.waitFor();
+    // This installation can accept requests but has no live desktop capability.
+    expect(await page.locator(".workspace-toggle").count()).toBe(0);
     await composer.fill("Check the computer and summarize what changed.");
     await page.getByRole("button", { name: copy["s16.chat.send"], exact: true }).click();
     await composer.waitFor(); await page.waitForFunction(() => !(document.getElementById("message") as HTMLTextAreaElement | null)?.value);
