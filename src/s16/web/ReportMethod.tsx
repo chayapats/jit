@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { JitClientError, type JitClient } from "../client";
 import { copy, type Copy } from "./copy";
-import type { SkillRecord } from "../skills/types";
+import type { SkillCommand, SkillRecord } from "../skills/types";
 import { Icon } from "./icons";
 
 const uid = () => crypto.randomUUID().replaceAll("-", "");
@@ -70,32 +70,51 @@ export async function reportDefault(client: JitClient, botId: string, t: Copy): 
   }
 }
 
+// Losing a response can leave a committed edit. Check that exact receipt
+// once in the same session. Never replay a write or resume an import here.
+async function submit(client: JitClient, command: SkillCommand, signal: AbortSignal) {
+  const session = client.authenticationRevision;
+  try { return await client.skillCommand(command, signal); }
+  catch (error) {
+    if (signal.aborted || session !== client.authenticationRevision ||
+        !(error instanceof JitClientError) || error.outcome !== "unknown" ||
+        error.requestId !== command.requestId || error.code !== "connection_lost") throw error;
+    const status = await client.skillCommandStatus(command.requestId, signal);
+    if (signal.aborted || session !== client.authenticationRevision || status.state !== "complete" ||
+        "skillId" in command && status.receipt.skillId !== command.skillId) throw error;
+    return status.receipt;
+  }
+}
+
 /** One personal instruction-only skill. Each change goes through existing import, disclosure and pin review. */
-export function ReportMethod({ client, t, botId, onFailure, onUse, schedule, library = false }: {
+export function ReportMethod({ client, t, botId, onFailure, onUse, schedule, blocked, library = false }: {
   client: JitClient; t: Copy; botId: string; onFailure(error: unknown): void;
-  onUse(text: string): void; schedule?: (() => void) | undefined; library?: boolean;
+  onUse(text: string): void; schedule?: (() => void) | undefined; blocked: boolean; library?: boolean;
 }) {
-  const [open, setOpen] = useState(false), [busy, setBusy] = useState(false), [error, setError] = useState(false);
+  const [open, setOpen] = useState(false), [working, setWorking] = useState(false), [error, setError] = useState(false);
+  const busy = working || blocked;
   const [method, setMethod] = useState<Method>("brief");
   const [saved, setSaved] = useState<Saved | null>(null), [review, setReview] = useState<Review | null>(null);
   const pending = useRef<AbortController | null>(null);
   useEffect(() => () => pending.current?.abort(), []);
   async function run(action: (signal: AbortSignal) => Promise<void>) {
-    if (pending.current) return;
+    if (blocked || pending.current) return;
     const job = pending.current = new AbortController();
-    setBusy(true); setError(false);
+    setWorking(true); setError(false);
     try { await action(job.signal); }
     catch (failure) {
       if (job.signal.aborted) return;
       if (failure instanceof JitClientError && [401,403].includes(failure.status ?? 0)) onFailure(failure);
       else setError(true);
-    } finally { pending.current = null; setBusy(false); }
+    } finally { pending.current = null; setWorking(false); }
   }
   async function activate(review: Review, signal: AbortSignal) {
-    const receipt = await client.skillCommand({ contract: "s16-skill-command/v1", requestId: uid(), kind: "skill.review",
+    const receipt = await submit(client, { contract: "s16-skill-command/v1", requestId: uid(), kind: "skill.review",
       skillId: review.record.id, expectedRevision: review.record.revision, pin: review.pin, recipientsHash: review.hash,
       availability: { kind: "bots", botIds: [botId] }, executable: false, dependencies: {} }, signal);
     const next = await inspect(client, receipt.skillId, botId, false, signal);
+    if (receipt.skillId !== review.record.id || next.record.revision !== receipt.revision ||
+        next.record.activePin !== review.pin || next.record.candidatePin) throw new Error("stale");
     setSaved(next); setReview(null);
   }
   async function preview(id: string, signal: AbortSignal, edit?: { previous: Saved; revision: number }) {
@@ -134,7 +153,7 @@ export function ReportMethod({ client, t, botId, onFailure, onUse, schedule, lib
     void run(async signal => {
       const input = reportPackage(method, saved?.name ?? "jit-report-" + uid().slice(0, 12));
       const base = { contract: "s16-skill-command/v1" as const, requestId: uid(), input };
-      const result = await client.skillCommand(saved ? { ...base, kind: "skill.update", skillId: saved.record.id,
+      const result = await submit(client, saved ? { ...base, kind: "skill.update", skillId: saved.record.id,
         expectedRevision: saved.record.revision } : { ...base, kind: "skill.import" }, signal);
       await preview(result.skillId, signal, saved ? { previous: saved, revision: result.revision } : undefined);
     });
@@ -169,7 +188,7 @@ export function ReportMethod({ client, t, botId, onFailure, onUse, schedule, lib
             })}>{t("s16.report.apply")}</button>
             {saved.record.revision >= 4 && <button type="button" onClick={() => setMethod(method === "brief" ? "trend" : "brief")}>{t("s16.report.undo")}</button>}
             <button type="button" className="disable-method" onClick={() => void run(async signal => {
-              await client.skillCommand({ contract: "s16-skill-command/v1", requestId: uid(), kind: "skill.revoke",
+              await submit(client, { contract: "s16-skill-command/v1", requestId: uid(), kind: "skill.revoke",
                 skillId: saved.record.id, expectedRevision: saved.record.revision }, signal);
               setSaved(null); setOpen(false);
             })}>{t("s16.report.disable")}</button>

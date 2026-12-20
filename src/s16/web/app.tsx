@@ -104,6 +104,7 @@ function App() {
   const [libraryRefresh, setLibraryRefresh] = useState(0), viewTurn = useRef(0), draftsRef = useRef(drafts); draftsRef.current = drafts;
   const refreshing = useRef<{ id: string; turn: number; stop: AbortController; poll: boolean } | null>(null), privacyEpoch = useRef(0);
   const metadataRefresh = useRef(Promise.resolve());
+  const [refreshingMetadata, setRefreshingMetadata] = useState(false);
   const draft = drafts[conversation] ?? empty(), capabilities = boot?.capabilities.uploads, rows = snapshot ? [...(historicalRow && !snapshot.conversation.rows.some(row => row.requestId === historicalRow.requestId) ? [historicalRow] : []), ...snapshot.conversation.rows.map(row => historicalRow?.requestId === row.requestId ? historicalRow : row)] : [];
   useEffect(() => { if (snapshot && historicalFocus.current) { const element = document.getElementById(`request-${historicalFocus.current}`); if (element) { historicalFocus.current = null; element.focus(); element.scrollIntoView({ block: "start" }); } } }, [snapshot, historicalRow]);
   const artifactCaps = boot?.capabilities.artifacts.available ? boot.capabilities.artifacts : null, libraryAvailable = artifactCaps?.library === "s16-client-artifacts/v1", htmlPreview = artifactCaps?.html === "sandboxed_static";
@@ -219,6 +220,9 @@ function App() {
     const next = metadataRefresh.current.catch(() => {}).then(async () => {
       if (epoch !== privacyEpoch.current) return;
       const authentication = client.authenticationRevision;
+      // Bootstrap drops CSRF until it validates the new session. The answer can
+      // already be visible, but its report controls cannot submit commands yet.
+      setRefreshingMetadata(true);
       try {
         const data = await client.bootstrap(); if (epoch !== privacyEpoch.current) return;
         const changed = authentication !== client.authenticationRevision;
@@ -226,6 +230,7 @@ function App() {
         setBoot(data); setAuthHidden(false);
         if (changed && chatPath()) await refresh();
       } catch (error) { if (epoch === privacyEpoch.current && errorCode(error) !== "client_response_stale") hidePrivate(error); }
+      finally { setRefreshingMetadata(false); }
     });
     metadataRefresh.current = next; return next;
   }
@@ -586,6 +591,7 @@ function App() {
     const evidence = toolEvidence(row);
     const report = reportTools && currentBot && workspaceReady && row.result && row.state === "done" && !!row.files?.inputs.length &&
       boot?.capabilities.skills?.available && <ReportMethod client={client} t={t} botId={currentBot.id} onFailure={hidePrivate} onUse={useMethod}
+        blocked={sending || refreshingMetadata}
         schedule={boot.capabilities.routines?.available ? () => openRoutines(null, { conversationId: conversation, instruction: t("s16.report.daily"), nonce: Date.now() }) : undefined} />;
     const excerpts = assistant && row.result?.excerptStart ? row.result.text.slice(row.result.excerptStart).trim() : "";
     const navigation = assistant && row.requestId === rows.at(-1)?.requestId &&
@@ -684,7 +690,7 @@ function App() {
           <Icon name="plug" /><span className="rail-label">{t(account.state === "connected" ? "s16.codex.ready" : "s16.codex.title")}</span>{account.state === "connected" && <Icon name="check" />}
         </button>}
         {reportTools && workspaceReady && chatView && currentBot && boot?.capabilities.skills?.available &&
-          <ReportMethod key={conversation} client={client} t={t} botId={currentBot.id} onFailure={hidePrivate}
+          <ReportMethod key={conversation} client={client} t={t} botId={currentBot.id} onFailure={hidePrivate} blocked={sending || refreshingMetadata}
             onUse={text => { preferences.current?.close(); useMethod(text); }} library />}
         {assistant && <details className="tool-menu" onClickCapture={event => {
           if (event.target instanceof Element && event.target.closest("button,a")) preferences.current?.close();
