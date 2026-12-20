@@ -4,7 +4,9 @@ import { cpSync, existsSync, mkdirSync, readFileSync, realpathSync, writeFileSyn
 import { join } from "node:path";
 import { AssistantOperations, assertAssistantStartup, bindAssistantWriter, checkStores, fingerprint } from "../../ops/assistant/operations";
 import { S14Store } from "../../src/s14/store";
-import { reportPackage } from "../../src/s16/web/ReportMethod";
+import { JitClient } from "../../src/s16/client";
+import { copy } from "../../src/s16/web/copy";
+import { reportDefault, reportPackage } from "../../src/s16/web/ReportMethod";
 import { trialFixture } from "./h16-owner-trial";
 
 type Fixture = Awaited<ReturnType<typeof trialFixture>>;
@@ -39,6 +41,14 @@ async function skill(f: Fixture, name: string, revoke: boolean) {
 }
 async function populate(f: Fixture) {
   await connect(f);
+  const card = await json(f, "bots/proposals", { draft: { contract: "s16-bot-draft/v1",
+    name: "Reviewer", responsibility: "Check report figures", selection: null, excluded: [], assignments: true } });
+  const accept = { contract: "s16-bot-command/v1", kind: "bot.accept", requestId: "accept_reviewer",
+    proposalId: card.id, proposalHash: card.proposalHash };
+  const { bot } = await json(f, "bots/commands", accept);
+  const { bots } = await json(f, "bots");
+  assert.equal(bots.length, 2);
+  assert(bot.id !== "jit" && bots.some((item: { id: string }) => item.id === bot.id));
   const active = await skill(f, "aaaaaaaaaaaa", false);
   const withdrawn = await skill(f, "bbbbbbbbbbbb", true);
   f.state.calls = [{ tool: "file_create", arguments: { name: "campaign.md", text } }];
@@ -63,7 +73,8 @@ async function populate(f: Fixture) {
   await command("pause");
   await f.service.drain();
   assert.equal(current().state, "paused");
-  return { artifact, file: row.files.artifacts[0].id, hash: row.files.artifacts[0].sha256, active, withdrawn, routine: routine.id, source: created.source.path, policy: options.policyRevision };
+  return { bots, accept, reviewer: bot.id, artifact, file: row.files.artifacts[0].id, hash: row.files.artifacts[0].sha256,
+    active, withdrawn, routine: routine.id, source: created.source.path, policy: options.policyRevision };
 }
 
 /** Produce only new synthetic data, park the real composition and keep the source fenced. */
@@ -111,6 +122,7 @@ export async function drillRecovery(image: string, path: string) {
   const f = await make(root, false);
   try {
     const inspect = async () => {
+      assert.deepEqual((await json(f, "bots")).bots, expected.bots);
       assert.equal((await json(f, "requests/campaign")).row.state, "done");
       assert.equal(await (await f.request(expected.artifact)).text(), text);
       const { record } = await json(f, "skills/" + expected.active.skillId);
@@ -135,13 +147,27 @@ export async function drillRecovery(image: string, path: string) {
     await connect(f);
     assert.equal((await json(f, "routines/options")).policyRevision, expected.policy);
     // The original successful receipt is historical, not a fresh grant.
+    assert.equal((await json(f, "bots/commands", expected.accept)).bot.id, expected.reviewer);
     await json(f, "skills/commands", { contract: "s16-skill-command/v1", ...expected.withdrawn.review });
     await inspect();
+    // Read the reviewed format through the same client as the composer. The
+    // second Bot survived recovery but was never included in this review.
+    const client = new JitClient({ origin: "http://localhost:3099", fetch(request) {
+      const headers = new Headers(request.headers);
+      headers.set("cookie", "jit_s14=" + f.cookie);
+      if (request.method === "POST") headers.set("origin", new URL(request.url).origin);
+      return f.service.fetch(new Request(request, { headers }));
+    } });
+    await client.bootstrap();
+    const method = await reportDefault(client, "jit", copy("en"));
+    assert.equal(method, copy("en")("s16.report.brief"));
+    assert.equal(await reportDefault(client, expected.reviewer, copy("en")), null);
+    assert.equal(f.state.turns, 0);
     const adopted = await json(f, "artifacts/" + expected.file + "/inputs", {
       requestId: "adopt", conversationId: "conversation", sha256: expected.hash });
     const { id, sha256 } = adopted.receipt;
     const request = { contract: "s16-conversation/v2", requestId: "next", conversationId: "conversation",
-      text: "Create a short report from these notes", continuation: null, files: [{ id, sha256 }] };
+      text: "Create a short report from these notes. " + method, continuation: null, files: [{ id, sha256 }] };
     const send = () => json(f, "conversations/conversation/messages", request);
     f.state.calls = [{ tool: "file_read", arguments: { id, offset: 0 } },
       { tool: "file_create", arguments: { findings: [{ source: 1, quote: text }], assessment: "Saves grew by 28%." } }];
@@ -149,13 +175,15 @@ export async function drillRecovery(image: string, path: string) {
     const result = async () => (await json(f, "requests/next")).row;
     const first = await result();
     assert.equal(first.state, "done");
+    assert.equal(f.state.lastInput, request.text);
     assert(first.result.text.includes(text));
     assert.equal(first.files.artifacts.length, 1);
     await f.restart();
     await send(); await f.service.drain(); await inspect();
     assert.deepEqual((await result()).files.artifacts, first.files.artifacts);
     assert.equal(f.state.turns, 1);
-    return { stores, sourceWriterRejected: true, reconnected: true, revoked: true, paused: true, turns: f.state.turns };
+    return { stores, sourceWriterRejected: true, reconnected: true, bots: expected.bots.length,
+      methodReused: true, revoked: true, paused: true, turns: f.state.turns };
   } finally { await f.close(); }
 }
 

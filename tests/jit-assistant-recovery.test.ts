@@ -12,7 +12,10 @@ test("a parked synthetic assistant survives isolated recovery without provider a
   try {
     const source = join(root, "source"), destination = join(root, "destination");
     const image = await seedRecovery(source);
-    expect(await drillRecovery(image, destination)).toMatchObject({ turns: 1, paused: true, revoked: true });
+    expect(await drillRecovery(image, destination)).toMatchObject({
+      bots: 2, methodReused: true, turns: 1, paused: true, revoked: true,
+      sourceWriterRejected: true, reconnected: true,
+    });
     expect(() => assertAssistantStartup(source)).toThrow("recovery_hold");
     await expect(drillRecovery(image, destination)).rejects.toThrow();
   } finally { rmSync(root, { recursive: true, force: true }); }

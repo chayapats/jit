@@ -151,7 +151,11 @@ umask 077
 point=$(bun tests/fixtures/assistant-recovery.ts seed "$private/source")
 test -f "$private/source/recovery.hold"
 test "$(cat "$point/trial/id")" = trial_fixture
-tar -C "$point" -cf "$private/fixture.tar" fixture.json manifest.json trial
+if [ "$(uname -s)" = Darwin ]; then
+  COPYFILE_DISABLE=1 tar --no-xattrs -C "$point" -cf "$private/fixture.tar" fixture.json manifest.json trial
+else
+  tar -C "$point" -cf "$private/fixture.tar" fixture.json manifest.json trial
+fi
 ```
 
 Transfer only this freshly generated synthetic archive over a trusted channel
@@ -166,8 +170,12 @@ bun tests/fixtures/assistant-recovery.ts check "$private/incoming" "$private/tar
 
 The checker refuses an existing target. It compares the complete byte image,
 proves the installed writer binding refuses the copy, then exercises the test
-composition with a new scripted provider. Expect one report across retry and
-restart, the same skill pin, a revoked skill and source, and a paused routine.
+composition with a new scripted provider. Expect `bots: 2` after replaying the
+original acceptance of a second Bot. Both Bot records must match the source.
+`methodReused: true` means the chat client selected the reviewed format for
+Jit, withheld it from the second Bot and used it in the next report. Expect
+one turn across retry and restart, the original skill pin, a revoked skill
+and source, and a paused routine.
 The fixture omits the optional GitHub connection ledger. The source and target
 are disposable. Never substitute a real point. There is no production command
 for releasing a machine binding or transferring live writer authority.
