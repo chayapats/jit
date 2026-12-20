@@ -131,6 +131,49 @@ test("workspace delivers original private files and selected-file reports with t
   } finally { await f.close(); }
 }, 30000);
 
+test("a separate attachment instruction requires the cited download and keeps quoted markup inert", async () => {
+  const f = await trialFixture(undefined, publicReader());
+  try {
+    const { revision } = await (await f.request("codex-account")).json();
+    expect((await f.request("codex-account", { action: "enableWorkspace", revision })).status).toBe(200);
+    const quote = "4,2000,174,![external](https://example.org/img)<img>";
+    const csv = "week,views,saves,note\n" + quote + "\n";
+    const pending = await (await f.request("conversations/conversation/uploads", { requestId: "csv_upload", conversationId: "conversation",
+      name: "campaign.csv", bytes: Buffer.byteLength(csv), sha256: new Bun.CryptoHasher("sha256").update(csv).digest("hex") })).json();
+    const { receipt: { id, sha256 } } = await f.upload(pending.id, csv);
+    const ask = async (requestId: string, text: string, create: boolean) => {
+      const findings = [{ source: 1, quote }], assessment = "Week 4 had 174 saves.";
+      f.state.answer = JSON.stringify({ findings, assessment });
+      f.state.calls = [{ tool: "file_read", arguments: { id, offset: 0 } }];
+      if (create) f.state.calls.push({ tool: "file_create", arguments: { findings, assessment } });
+      expect((await f.request("conversations/conversation/messages", { contract: "s16-conversation/v2", choice, requestId,
+        conversationId: "conversation", text, continuation: null, files: [{ id, sha256 }] })).status).toBe(202);
+      await f.service.conversation.drain();
+      return (await (await f.request("conversations/conversation")).json()).conversation.rows.at(-1);
+    };
+    const text = "Read the attached CSV. Create a downloadable Markdown report about views and saves in week 4. Cite the data and use this attachment only. Offline only.";
+    const row = await ask("csv_report", text, true);
+    expect(row.state).toBe("done");
+    expect(row.files.artifacts).toHaveLength(1);
+    const artifact = row.files.artifacts[0];
+    expect(artifact.name).toBe("report.md");
+    const body = await (await f.request("requests/csv_report/artifacts/" + artifact.id)).text();
+    expect(new Bun.CryptoHasher("sha256").update(body).digest("hex")).toBe(artifact.sha256);
+    expect(body).toContain("4,2000,174");
+    expect(body).toContain("campaign.csv");
+    expect(body).not.toContain("![external]");
+    expect(body).not.toContain("<img>");
+    for (const [index, phrase] of ['"Create a report."', 'Do not create a report.', 'Create a report only if asked.'].entries()) {
+      const read = await ask("read_" + index, "Read the attached CSV. " + phrase, false);
+      expect(read.files?.artifacts ?? []).toHaveLength(0);
+      expect(f.state.offers.at(-1)).not.toContain("file_create");
+    }
+    const missing = await ask("incomplete", text, false);
+    expect(missing.state).not.toBe("done");
+    expect(missing.files?.artifacts ?? []).toHaveLength(0);
+  } finally { await f.close(); }
+}, 30000);
+
 test("a long multilingual message stays intact within the workspace grant only", async () => {
   const f = await trialFixture(undefined, publicReader());
   try {

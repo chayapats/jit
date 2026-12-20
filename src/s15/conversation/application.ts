@@ -967,8 +967,9 @@ export class ConversationApplication<OwnerActor, WorkContext> {
       // A watched revision is an exact, adopted input. Use the same bounded file path as a chat attachment.
       const personal = !!harness?.assistant && !request.githubTarget && (!request.routine || !!request.fileInputs?.length) && !request.intent.subject &&
         request.interpretation!.purposes.length === 1 && !this.options.research?.connected?.(request.command.text);
-      const reportRequested = !!this.options.research?.report(request.command.text);
       const workspaceRequest = !extension && personal && !("web" in request.command) && !request.group;
+      const attached = workspaceRequest && !!request.fileInputs?.length && !request.routine && !request.intent.hold && !request.clarifications;
+      const reportRequested = !!this.options.research?.report(request.command.text, attached);
       const desktop = workspaceRequest && !request.intent.hold && !request.fileInputs && !request.clarifications &&
         !reportRequested && !!desktopTask(request.command.text);
       const workspace = workspaceRequest && !request.intent.hold && !request.fileInputs && !request.clarifications &&
@@ -1059,7 +1060,7 @@ export class ConversationApplication<OwnerActor, WorkContext> {
             current.authority = admitted; current.phase = "work";
             if (harness && current.intent.kind !== "answer" && !current.githubTarget && !current.intent.subject) {
               if (!this.options.research) throw new AppError("tool_unavailable");
-              const report = !extension && current.intent.kind === "execute" && this.options.research.report(current.interpretationRequest.text);
+              const report = !extension && current.intent.kind === "execute" && this.options.research.report(current.interpretationRequest.text, attached && !!selectedWorkspace);
               if (report && !current.fileInputs) {
                 if (!this.options.files) throw new AppError("tool_unavailable");
                 this.store.requireFileContract();

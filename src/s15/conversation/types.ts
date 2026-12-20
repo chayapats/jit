@@ -246,7 +246,8 @@ export interface ResearchTools extends ConversationTools {
 
 /** Protected tools selected for non-coding harness work. Never opens the legacy tool catalog. */
 export interface ResearchPort<WorkContext> {
-  report(text: string): boolean;
+  /** A separate read-then-report instruction requires a selected personal attachment. */
+  report(text: string, attached?: boolean): boolean;
   extension?(text: string): (import("../../s16/assistant/extensions").Extension & { run: boolean }) | null;
   connected?(text: string): boolean;
   requiresEvidence(text: string): boolean;
