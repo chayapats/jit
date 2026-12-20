@@ -12,7 +12,8 @@ from [README](README.md). Use a different absolute directory for PROFILES. Keep
 the profile and BASE mode 0700. Install Bun 1.4.2, systemd, util-linux, curl,
 trusted CA roots and the documented provider sandbox dependencies. Run the following
 as the service user with noninteractive sudo access to the systemd and unit file
-operations on that host. The launcher serializes commands with flock on BASE.
+operations on that host. Use a canonical BASE path without symlinks and a stable, unique Linux machine ID.
+The launcher serializes commands with flock on BASE.
 It never takes a password or login token. A status of 75 means another operation is running.
 
 Stage each reviewed release in a *new* directory. From the Git checkout on the host:
@@ -70,7 +71,10 @@ For a planned handoff on the same installation, choose a maintenance window:
 Use the point ID returned by park. Park prevents systemd activation. Restore
 verifies the manifest, store integrity, release and host binding, retains the
 original directory and leaves dispatch off. An interrupted restore can be
-retried with the same parked point. Activate starts exactly one service.
+retried with the same parked point. A missing live tree is recoverable only
+between the two recorded renames, with the original still intact. Preserve
+both directories and the journal on refusal. Never delete the hold to retry.
+Activate starts exactly one service.
 Check owner sign-in, workspace, connections and routine status. Reconnect via
 the protected account view if needed. Confirmed automatic schedules run after activation under their saved misfire rules.
 Newly enabled sources automatically start on verified deliveries or revisions of the selected file.
@@ -81,13 +85,27 @@ Legacy manual sources retain their original behavior. Use a release that support
 routine ledger format 3 after saving an automatic schedule and format 4 after enabling
 an automatic source. Do not repeat an uncertain external action.
 
+The first service start on this release records a private writer binding
+in trial. Upgrade in place on the original host. A changed machine ID or
+BASE refuses startup with the new reader. Legacy points lack this marker.
+Do not remove it, clone the machine identity or revert to a reader that
+ignores it. A local check cannot arbitrate two machines with identical
+identities. Keep the private and webhook origins, parser and VM settings
+unchanged throughout maintenance. A stopped installation with a missing
+hold or mismatched journal needs inspection before any activation.
+
+Verify checks the owner lifecycle database and every ledger named by
+the runtime composition, including usage. It checks SQLite integrity on
+scratch copies. Compare the installation and release separately. A passing
+check cannot establish that a missing external profile is still usable.
+
 Points contain private controller data including the owner database and vault.
 Keep them under BASE on protected storage. They are **not export archives**.
 The digest detects accidental change within this trusted directory. It does
 not protect against a hostile service account. The image covers trial, including
-history, grants, file bytes, skills, schedules and controller ledgers. External
-credentials, TLS configuration, infrastructure, provider profiles and VM disks
-are separate. Keep the original host and its bindings available. A previous
+history, grants, file bytes, skills, schedules and controller ledgers. The protected
+provider profile, including its access receipt, is separate, as are TLS,
+external credentials, tunnel configuration, infrastructure and VM disks. Keep the original host and its bindings available. A previous
 online backup can be verified and inspected offline. It cannot overwrite later
 authority. A missing machine, lost provider credentials or migration to a
 different host requires separate custody and single-writer recovery evidence.

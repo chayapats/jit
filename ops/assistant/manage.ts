@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, unlinkSync, writeFileSync } from "node:fs";
+import { closeSync, fsyncSync, openSync, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, unlinkSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { AssistantOperations, type AssistantHost } from "./operations";
 
@@ -67,6 +67,7 @@ function hostFor(base: string): AssistantHost {
       for (let i = 0; i < 30; i++) { if (reachable()) return true; await Bun.sleep(500); }
       return false;
     },
+    held: () => existsSync(hold) && read(hold) === "paused\n",
     fence(held) {
       if (held) {
         const gate = unitDir + "/" + unit + ".d/61-maintenance.conf";
@@ -76,11 +77,13 @@ function hostFor(base: string): AssistantHost {
         writeFileSync(hold, "paused\n", { mode: 0o600, flag: "wx" });
       }
       else if (existsSync(hold)) unlinkSync(hold);
+      const fd = openSync(base, "r");
+      try { fsyncSync(fd); } finally { closeSync(fd); }
     },
     binding() {
       const hash = createHash("sha256");
       hash.update(read("/etc/machine-id")).update(base);
-      for (const key of ["https-origin", "files.json", "vmm.json"]) if (existsSync(join(base, key))) hash.update(read(join(base, key)));
+      for (const key of ["https-origin", "files.json", "vmm.json", "webhook-origin"]) if (existsSync(join(base, key))) hash.update(read(join(base, key)));
       return hash.digest("hex");
     }
   };
@@ -98,7 +101,7 @@ async function main() {
       profiles !== base && !(lstatSync(profiles).mode & 0o077) && lstatSync(profiles).uid === process.getuid!(), "profiles_not_private");
     check(/^[a-z_][a-z0-9_-]*$/.test(user) && !existsSync(join(base, "trial")) && show("LoadState") === "not-found" &&
       !existsSync(conf) && !existsSync(join(unitDir, unit)), "already_installed");
-    for (const file of ["https-origin", "bin/codex", "codex-resources/bwrap", "mobile/live/tls.crt", "mobile/live/tls.key"])
+    for (const file of ["https-origin", "bin/codex", "bin/codex-code-mode-host", "codex-resources/bwrap", "mobile/live/tls.crt", "mobile/live/tls.key"])
       check(lstatSync(join(base, file)).isFile(), "installation_missing_dependency");
     mkdirSync(join(base, "home"), { recursive: true, mode: 0o700 });
     const bun = realpathSync(process.execPath);

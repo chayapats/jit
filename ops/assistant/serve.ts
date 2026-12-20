@@ -19,6 +19,7 @@ import { binaryFileRuntime, validateBinaryFileConfig } from "../../src/s16/files
 import { validateVmm } from "../../src/s15/vm/vmm";
 import { githubConnectionRuntime } from "../../src/s15/github/runtime";
 import { s15GithubRecipient } from "../../src/s15/github/connection";
+import { assertAssistantStartup, bindAssistantWriter } from "./operations";
 import { openProvider } from "./provider";
 import { webhookHandler, webhookOrigin } from "./webhook";
 import { routineLimits } from "../../src/s16/routines/service";
@@ -30,7 +31,7 @@ if (process.getuid!() === 0 || !location || !profiles || !["open", "serve"].incl
   throw Error("assistant_mode");
 const base = resolve(location);
 // An offline recovery handoff must never trigger first-run initialization or dispatch.
-if (existsSync(join(base, "recovery.hold"))) throw Error("recovery_hold");
+assertAssistantStartup(base);
 const root = join(base, "trial"),
   port = Number(listenPort ?? 3016);
 if (!Number.isInteger(port) || port < 1024 || port > 65535) throw Error("assistant_port");
@@ -71,6 +72,7 @@ if (create) {
   writeFileSync(join(root, "id"), "s16_" + randomUUID().replaceAll("-", ""), { flag: "wx", mode: 0o600 });
 } else if (!existsSync(join(root, "complete")) || !existsSync(ownerFile)) throw Error("incomplete_installation");
 if (lstatSync(root).mode & 0o077 || !lstatSync(root).isDirectory()) throw Error("assistant_private");
+bindAssistantWriter(base, readFileSync("/etc/machine-id", "utf8").trim());
 const installationId = readFileSync(join(root, "id"), "utf8");
 const vmm = existsSync(join(base, "vmm.json"))
   ? validateVmm(JSON.parse(readFileSync(join(base, "vmm.json"), "utf8")))

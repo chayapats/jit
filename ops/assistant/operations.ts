@@ -1,6 +1,6 @@
 import { Database } from "bun:sqlite";
 import { createHash, randomUUID } from "node:crypto";
-import { closeSync, cpSync, existsSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, realpathSync, renameSync, writeFileSync } from "node:fs";
+import { closeSync, cpSync, existsSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 
 function requireState(ok: unknown, code: string): asserts ok { if (!ok) throw new Error(code); }
@@ -46,15 +46,24 @@ export async function fingerprint(root: string): Promise<string> {
 
 /** Check working copies only. Some SQLite versions create shared memory when opening a WAL. */
 export function checkStores(root: string) {
-  for (const item of ["id", "complete", "owner/owner.sqlite", "runtime/conversation.sqlite", "runtime/policy.sqlite",
-      "runtime/bots.sqlite", "runtime/routines.sqlite", "runtime/skills.sqlite", "runtime/files.sqlite", "runtime/vm.sqlite"])
-    requireState(lstatSync(join(root, item)).isFile(), "incomplete_image");
+  const file = (item: string) => requireState(lstatSync(join(root, item), { throwIfNoEntry: false })?.isFile(), "incomplete_image");
+  for (const item of ["id", "complete", "owner/owner.sqlite", "owner/owner.sqlite.lifecycle.sqlite", "runtime/composition.json"]) file(item);
+  const manifest = JSON.parse(read(join(root, "runtime/composition.json")));
+  const required = ["conversation", "policy", "bots", "routines", "skills", "files", "vm", "harness-budget", "work"];
+  requireState(manifest.contract === "s15-composition/v1" && manifest.installationId === read(join(root, "id")) &&
+    Array.isArray(manifest.stores) && new Set(manifest.stores).size === manifest.stores.length &&
+    required.every(store => manifest.stores.includes(store + ".sqlite")), "incomplete_image");
+  for (const store of manifest.stores) {
+    requireState(typeof store === "string" && /^[a-z0-9-]+[.]sqlite$/.test(store), "incomplete_image");
+    file(join("runtime", store));
+  }
   let stores = 0;
   for (const dir of ["owner", "runtime"]) for (const file of readdirSync(join(root, dir))) {
     if (!file.endsWith(".sqlite") || file.endsWith(".runtime-lock.sqlite")) continue;
     const db = new Database(join(root, dir, file), { readonly: true });
     try {
-      requireState(JSON.stringify(db.query("PRAGMA quick_check").values()) === '[["ok"]]', "integrity_failed");
+      requireState(db.query("SELECT 1 FROM sqlite_schema WHERE type='table' LIMIT 1").get() &&
+        JSON.stringify(db.query("PRAGMA quick_check").values()) === '[["ok"]]', "integrity_failed");
       stores++;
     } finally { db.close(); }
   }
@@ -68,10 +77,39 @@ export interface AssistantHost {
   release(): string;
   /** Switch executable paths only. Never alter security directives, profiles or installation paths. */
   select(release: string): void;
-  stop(): void; start(): void; healthy(): Promise<boolean>;
+  stop(): void | Promise<void>; start(): void | Promise<void>; healthy(): Promise<boolean>;
   /** Block independent activation while the owner is moving state. */
+  held(): boolean;
   fence(held: boolean): void;
   binding(): string;
+}
+
+/** Refuse a lost marker or missing managed installation before opening owner state or listeners. */
+export function assertAssistantStartup(base: string) {
+  requireState(!lstatSync(join(base, "recovery.hold"), { throwIfNoEntry: false }), "recovery_hold");
+  const journal = join(base, "recovery/state.json");
+  if (!existsSync(journal)) return;
+  const state: RecordState = JSON.parse(read(journal));
+  requireState(state.phase === "active" || state.phase === "updating", "recovery_hold");
+  requireState(state.point.installation === hex(read(join(base, "trial/id"))), "installation_changed");
+}
+
+/** Pin this installation to its original Linux machine and canonical BASE, including in future cold points. */
+export function bindAssistantWriter(base: string, machine: string) {
+  const root = join(base, "trial"), path = join(root, "writer");
+  privateDirectory(root);
+  requireState(/^[a-f0-9]{32}$/.test(machine), "invalid_machine_id");
+  const binding = hex(JSON.stringify([machine, base, read(join(root, "id"))]));
+  if (!lstatSync(path, { throwIfNoEntry: false })) {
+    writeFileSync(path, binding, { mode: 0o600, flag: "wx" });
+    sync(path); sync(root);
+  }
+  requireState(lstatSync(path).isFile() && read(path) === binding, "installation_changed");
+}
+
+function syncTree(root: string) {
+  for (const relative of readdirSync(root, { recursive: true, encoding: "utf8" })) sync(join(root, relative));
+  sync(root);
 }
 
 /** Maintenance of one local, single-writer installation. A prior snapshot never outranks current control. */
@@ -106,8 +144,7 @@ export class AssistantOperations {
     const point: Point = { id: key, digest, release: name(this.host.release()), installation: hex(read(join(this.data, "id"))), binding: this.host.binding() };
     cpSync(this.data, join(dest, "trial"), { recursive: true, force: false, errorOnExist: true });
     requireState(this.host.stopped() && digest === await fingerprint(this.data) && digest === await fingerprint(join(dest, "trial")), "capture_changed");
-    for (const relative of readdirSync(join(dest, "trial"), { recursive: true, encoding: "utf8" })) sync(join(dest, "trial", relative));
-    sync(join(dest, "trial"));
+    syncTree(join(dest, "trial"));
     replace(dest, "manifest.json", JSON.stringify(point)); sync(this.store);
     await this.verify(key);
     return point;
@@ -115,7 +152,7 @@ export class AssistantOperations {
   async verify(key: string) {
     const path = this.path(key); privateDirectory(path);
     const point: Point = JSON.parse(read(join(path, "manifest.json")));
-    requireState(point.id === key && point.digest === await fingerprint(join(path, "trial")), "corrupt_backup");
+    requireState(point.id === key && point.installation === hex(read(join(path, "trial/id"))) && point.digest === await fingerprint(join(path, "trial")), "corrupt_backup");
     const scratch = join(this.store, ".verify-" + id());
     try {
       cpSync(join(path, "trial"), scratch, { recursive: true });
@@ -123,20 +160,19 @@ export class AssistantOperations {
       return { point: key, stores };
     } finally {
       if (existsSync(scratch)) {
-        const { rmSync } = await import("node:fs");
         rmSync(scratch, { recursive: true });
       }
     }
   }
   private async start() {
     this.host.fence(false);
-    this.host.start();
+    await this.host.start();
     requireState(await this.host.healthy(), "service_unhealthy");
   }
   /** A normal backup restarts the same writer. Park keeps it fenced for an explicit restore and activation. */
   async maintain(action: "backup" | "park" | "update", next?: string) {
     const state = this.state();
-    requireState(!state || state.phase === "active", "recover_first");
+    requireState(!this.host.held() && (!state || state.phase === "active"), "recover_first");
     requireState(await this.host.healthy(), "service_unhealthy");
     if (action === "update") requireState(next && name(next) !== this.host.release(), "invalid_release");
     // Journal the executable selector before taking the service offline. Recovery only switches
@@ -147,7 +183,7 @@ export class AssistantOperations {
     this.host.fence(true);
     let point: Point | undefined;
     try {
-      this.host.stop();
+      await this.host.stop();
       point = await this.capture();
       this.record({ phase: action === "park" ? "paused" : "updating", point });
       if (action === "park") return { point: point.id, paused: true };
@@ -157,7 +193,7 @@ export class AssistantOperations {
       return { point: point.id, release: this.host.release(), healthy: true };
     } catch (error) {
       if (point) {
-        this.host.stop();
+        await this.host.stop();
         if (this.host.release() !== point.release) this.host.select(point.release);
       }
       await this.start();
@@ -169,40 +205,62 @@ export class AssistantOperations {
     const state = this.state();
     requireState(state?.phase === "updating", "no_interrupted_update");
     requireState(state.point.installation === hex(read(join(this.data, "id"))) && this.host.binding() === state.point.binding, "installation_changed");
-    this.host.stop();
+    await this.host.stop();
     if (this.host.release() !== state.point.release) this.host.select(state.point.release);
     await this.start();
     this.record({ phase: "active", point: state.point });
     return { recovered: true, healthy: true };
   }
-  /** Restore only the current offline handoff. The parked source remains available for inspection. */
+  private parked(point: Point) {
+    requireState(this.host.held() && this.host.stopped(), "not_current_handoff");
+    requireState(this.host.binding() === point.binding && this.host.release() === point.release, "installation_changed");
+  }
+  /** Restore only the current offline handoff. Neither a missing tree nor an old point proves retirement. */
   async restore(key: string) {
     const state = this.state();
-    requireState(state && ["paused", "restoring"].includes(state.phase) && state.point.id === name(key) && this.host.stopped(), "not_current_handoff");
+    requireState(state && ["paused", "restoring"].includes(state.phase) && state.point.id === name(key), "not_current_handoff");
     const point = state.point;
-    requireState(this.host.binding() === point.binding && this.host.release() === point.release, "installation_changed");
+    this.parked(point);
     await this.verify(key);
-    if (existsSync(this.data)) requireState(await fingerprint(this.data) === point.digest, "newer_state");
-    const stage = join(this.store, ".restore-" + id());
-    cpSync(join(this.path(key), "trial"), stage, { recursive: true });
-    requireState(point.digest === await fingerprint(stage) && hex(read(join(stage, "id"))) === point.installation, "invalid_restore");
-    const retired = state.retired ?? id();
-    if (existsSync(this.data)) {
-      requireState(await fingerprint(this.data) === point.digest && !existsSync(this.path(retired)), "newer_state");
-      this.record({ phase: "restoring", point, retired });
-      renameSync(this.data, this.path(retired)); sync(this.base);
+    requireState(state.phase === "paused" ? !state.retired : !!state.retired, "missing_current_state");
+    const retired = state.retired ?? id(), original = this.path(retired);
+    const moved = state.phase === "restoring" && existsSync(original);
+    const current = moved ? original : this.data;
+    requireState(existsSync(current), "missing_current_state");
+    requireState(await fingerprint(current) === point.digest, "newer_state");
+    if (moved && existsSync(this.data)) {
+      // The replacement was published before the last journal write.
+      requireState(await fingerprint(this.data) === point.digest, "newer_state");
+    } else {
+      const stage = join(this.store, ".restore-" + id());
+      try {
+        cpSync(join(this.path(key), "trial"), stage, { recursive: true });
+        requireState(point.digest === await fingerprint(stage) && hex(read(join(stage, "id"))) === point.installation, "invalid_restore");
+        syncTree(stage);
+        requireState(await fingerprint(current) === point.digest, "newer_state");
+        this.parked(point);
+        if (!moved) {
+          requireState(!existsSync(original), "newer_state");
+          this.record({ phase: "restoring", point, retired });
+          renameSync(this.data, original); sync(this.store); sync(this.base);
+        }
+        requireState(!lstatSync(this.data, { throwIfNoEntry: false }), "newer_state");
+        renameSync(stage, this.data); sync(this.base); sync(this.store);
+      } finally {
+        if (existsSync(stage)) rmSync(stage, { recursive: true });
+      }
     }
-    requireState(this.host.stopped(), "service_running");
-    renameSync(stage, this.data); sync(this.base);
+    this.parked(point);
     this.record({ phase: "paused", point });
     return { point: key, paused: true };
   }
   async activate(key: string) {
     const state = this.state();
-    requireState(state?.phase === "paused" && state.point.id === key && this.host.stopped(), "not_current_handoff");
+    requireState(state?.phase === "paused" && state.point.id === key, "not_current_handoff");
     const point = state.point;
-    requireState(this.host.binding() === point.binding && this.host.release() === point.release &&
-      point.digest === await fingerprint(this.data), "newer_state");
+    this.parked(point);
+    requireState(point.digest === await fingerprint(this.data), "newer_state");
+    this.parked(point);
     this.record({ phase: "updating", point });
     await this.start(); this.record({ phase: "active", point });
     return { healthy: true };
