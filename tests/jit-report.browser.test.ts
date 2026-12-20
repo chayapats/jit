@@ -90,6 +90,14 @@ run("first file, reviewed method, another file draft, correction, rollback and r
     await page.getByRole("button", { name: en["s16.routine.pause"], exact: true }).waitFor();
     expect(await page.getByRole("button", { name: en["s16.routine.start"], exact: true }).count()).toBe(0);
     expect((await (await f.request("routines")).json()).routines[0].routine.automaticSchedule).toBe(true);
+    await page.getByText(en["s16.routine.source.autoLead"], { exact: true }).waitFor();
+    await page.locator("#routine-source-kind").selectOption("signed");
+    await page.locator("#routine-source-names").fill("inbox.updated");
+    await page.getByRole("button", { name: en["s16.routine.source.enable"], exact: true }).click();
+    await page.locator(".routine-source").first().waitFor();
+    const { routines } = await (await f.request("routines")).json();
+    const detail = await (await f.request("routines/" + routines[0].routine.id)).json();
+    expect(detail.sources[0].automatic).toBe(true);
     expect(f.state.turns).toBe(2);
     await page.goto(origin + "/s16/chat/conversation");
     await options();

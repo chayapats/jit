@@ -49,7 +49,8 @@ Use `JIT_S16_BROWSER_TESTS=1` with `JIT_BROWSER_EXECUTABLE` and
 - [#525](https://github.com/chayapats/jit/issues/525) adds [operator commands](../../ops/assistant/OPERATIONS.md) for a single installation. Recovery on another machine remains open.
 - [#526](https://github.com/chayapats/jit/issues/526) removes the sample and visible diagnostics, applies harmless owner preferences and keeps read-only service failures out of the approval inbox.
 
-- [#527](https://github.com/chayapats/jit/issues/527) starts each eligible clock occurrence from one confirmed schedule. File and webhook reactions still wait for Start.
+- [#527](https://github.com/chayapats/jit/issues/527) starts each eligible clock occurrence from one confirmed schedule.
+- [#528](https://github.com/chayapats/jit/issues/528) runs new personal webhook and file sources on verified events without per-run Start.
 
 Preserve the distinction between live service checks, scripted failures and independent owner acceptance. The default runtime remains unchanged.
 

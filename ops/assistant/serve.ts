@@ -229,6 +229,7 @@ const server = Bun.serve({
         p === "/s15/forms/rules/review" ||
         p === "/s15/forms/rules/install" ||
         p.startsWith("/api/s16/client/") ||
+        (request.method === "POST" && /^\/hooks\/s16\/routines\/rs_[a-f0-9]{32}$/.test(p)) ||
         (request.method === "GET" && p === "/rules")
       ) {
         const response = await service.fetch(request);

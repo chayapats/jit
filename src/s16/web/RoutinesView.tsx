@@ -145,7 +145,7 @@ export function RoutinesView({ client, t, locale, available, artifacts, initialR
         {routine.state === "ended" && <p className="notice">{t(routine.endedReason === "exhausted" ? "s16.routine.ended.exhausted" : routine.endedReason === "expired" ? "s16.routine.ended.expired" : "s16.routine.ended.completed")}</p>}
         {!!detail!.next.length && <><h3>{t("s16.routine.nextRuns")}</h3><ol className="memory-facts">{detail!.next.map(item => <li key={item.at}>{instant(item, routine.draft.timezone)}</li>)}</ol></>}
         <div className="memory-actions">
-          {routine.state === "active" && <button type="button" className="primary" disabled={summary.remainingRuns === 0 || detail!.occurrences.some(row => row.state === "pending" && (routine.automaticSchedule || row.code === "owner_start_required"))} onClick={() => void run({ kind: "routine.run_now", routineId: routine.id, expectedRevision: routine.revision })}>{t("s16.routine.runNow")}</button>}
+          {routine.state === "active" && <button type="button" className="primary" disabled={summary.remainingRuns === 0 || detail!.occurrences.some(row => row.state === "pending" && (routine.automaticSchedule || row.reaction || row.code === "owner_start_required"))} onClick={() => void run({ kind: "routine.run_now", routineId: routine.id, expectedRevision: routine.revision })}>{t("s16.routine.runNow")}</button>}
           {routine.state === "active" && <button type="button" onClick={() => void run({ kind: "routine.pause", routineId: routine.id, expectedRevision: routine.revision })}>{t("s16.routine.pause")}</button>}
           {routine.state === "paused" && <button type="button" className="primary" onClick={() => void run({ kind: "routine.resume", routineId: routine.id, expectedRevision: routine.revision })}>{t("s16.routine.resume")}</button>}
           <button type="button" className="memory-link" onClick={() => onOpenConversation(routine.draft.conversationId)}>{t("s16.routine.openConversation")}</button>
@@ -194,7 +194,7 @@ function Sources({ t, client, detail, artifacts, run, minted, date, onFailure }:
     const source = kind === "github" ? { kind, repository: repository.trim(), events } : kind === "signed" ? { kind, events: names.split(",").map(value => value.trim()).filter(Boolean) } : { kind, artifactId };
     void run({ kind: "routine.source.create", routineId: routine.id, expectedRevision: routine.revision, source });
   };
-  return <section className="routine-sources" aria-labelledby="routine-sources-title"><h3 id="routine-sources-title">{t("s16.routine.source.title")}</h3><p className="limits">{t("s16.routine.source.lead")}</p>
+  return <section className="routine-sources" aria-labelledby="routine-sources-title"><h3 id="routine-sources-title">{t("s16.routine.source.title")}</h3><p className="limits">{t(detail.automaticReactions ? "s16.routine.source.autoLead" : "s16.routine.source.lead")}</p>
     {minted && <div className="notice routine-secret" role="status"><p>{t("s16.routine.source.copyOnce")}</p><dl><dt>{t("s16.routine.source.url")}</dt><dd><code>{minted.url}</code></dd><dt>{t("s16.routine.source.secret")}</dt><dd><code>{minted.secret}</code></dd></dl><p className="limits">{t(minted.source.kind === "github" ? "s16.routine.source.githubHelp" : "s16.routine.source.signedHelp")}</p></div>}
     {detail.sources.filter(source => source.state === "active").map(source => <div className="routine-source" key={source.id}><p><strong>{sourceLabel(source)}</strong></p>
       {source.path && <p className="limits"><code>{client.origin + source.path}</code></p>}
@@ -212,7 +212,7 @@ function Sources({ t, client, detail, artifacts, run, minted, date, onFailure }:
       {kind === "signed" && signedAllowed && <><label htmlFor="routine-source-names">{t("s16.routine.source.names")}</label><input id="routine-source-names" value={names} placeholder="inbox.updated" onChange={event => setNames(event.target.value)} /></>}
       {kind === "artifact" && artifactAllowed && (files === null ? <p role="status">{t("s16.common.loading")}</p> : files.length === 0 ? <p className="limits">{t("s16.routine.source.noArtifacts")}</p>
         : <><label htmlFor="routine-source-artifact">{t("s16.routine.source.artifactPick")}</label><select id="routine-source-artifact" value={artifactId} onChange={event => setArtifactId(event.target.value)}>{files.map(item => <option key={item.artifact.id} value={item.artifact.id}>{item.artifact.name} · r{item.revision}</option>)}</select></>)}
-      <div className="memory-actions"><button type="submit" disabled={kind === "github" ? !signedAllowed || !repository.trim() || !events.length : kind === "signed" ? !signedAllowed || !names.trim() : !artifactAllowed || !artifactId}>{t("s16.routine.source.add")}</button></div>
+      <div className="memory-actions"><button type="submit" disabled={kind === "github" ? !signedAllowed || !repository.trim() || !events.length : kind === "signed" ? !signedAllowed || !names.trim() : !artifactAllowed || !artifactId}>{t(detail.automaticReactions ? "s16.routine.source.enable" : "s16.routine.source.add")}</button></div>
     </form>}
   </section>;
 }

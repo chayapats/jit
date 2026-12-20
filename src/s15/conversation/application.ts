@@ -964,7 +964,8 @@ export class ConversationApplication<OwnerActor, WorkContext> {
         !request.fileInputs && !request.clarifications && !request.intent.hold && !request.intent.subject &&
         !("web" in request.command) && request.interpretation!.purposes.length === 1
         ? this.options.research?.extension?.(request.command.text) : null;
-      const personal = !!harness?.assistant && !request.githubTarget && !request.routine && !request.intent.subject &&
+      // A watched revision is an exact, adopted input. Use the same bounded file path as a chat attachment.
+      const personal = !!harness?.assistant && !request.githubTarget && (!request.routine || !!request.fileInputs?.length) && !request.intent.subject &&
         request.interpretation!.purposes.length === 1 && !this.options.research?.connected?.(request.command.text);
       const reportRequested = !!this.options.research?.report(request.command.text);
       const workspaceRequest = !extension && personal && !("web" in request.command) && !request.group;
@@ -1029,7 +1030,7 @@ export class ConversationApplication<OwnerActor, WorkContext> {
         // A routine occurrence may only interpret within its owner-confirmed pin; it can narrow, never broaden.
         const pin = current.routine, purposes = pin ? current.interpretation!.purposes.filter(purpose => purpose === pin.purposeId) : current.interpretation!.purposes;
         const resources = pin ? current.interpretation!.resources.filter(resource => pin.resourceIds.includes(resource)) : current.interpretation!.resources;
-        if (pin && (!purposes.length || !resources.length)) throw new AppError("outside_scope");
+        if (pin && (!purposes.length || !resources.length || selectedWorkspace && !resources.includes(selectedWorkspace.resource))) throw new AppError("outside_scope");
         current.intent = extension ? {
           kind: extension.run ? "execute" : "inspect", instruction: current.command.text, subject: null,
           scope: { purposeId: purposes[0]!, resourceIds: [...new Set(extensionResources)], access: extension.run ? "reversible_write" : "read" },

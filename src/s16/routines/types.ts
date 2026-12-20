@@ -48,7 +48,7 @@ export interface Routine {
 /** One trigger merged into an occurrence. Keys are derived identities, never payload text. */
 export interface RoutineTrigger { kind: "schedule" | "run_now" | "event" | "file"; key: string; sourceId: string | null; at: number }
 /**
- * One occurrence. Automatic clock slots coalesce separately from owner-started reactions. `dispatching` is committed before the
+ * One occurrence. Clocks and each automatically enabled source coalesce separately. `dispatching` is committed before the
  * CHAT submit, so restart resubmits the same request ID instead of creating a second responsibility.
  * `waiting_review` and an unacknowledged `unknown` hold the routine's next occurrence: one obligation at a time.
  */
@@ -58,16 +58,20 @@ export interface RoutineOccurrence {
   coalesced: number; triggers: RoutineTrigger[]; input: FileReference | null;
   state: "pending" | "dispatching" | "submitted" | "running" | "waiting_review" | "unknown" | "needs_you" | "succeeded" | "quiet" | "failed" | "denied" | "stopped" | "refused" | "dropped";
   code: string | null; requestId: string | null; committedAt: number; dispatchedAt: number | null; settledAt: number | null;
-  /** A clock claim records the confirmed proposal and instant, never a synthetic owner command. */
-  start?: { commandId: string; revision: number } | { schedule: string; dueAt: number; revision: number };
+  /** Only protected admission can pin the enabled source and its key revision. */
+  reaction?: { sourceId: string; revision: number };
+  /** Automated starts record their own authority, never a synthetic owner command. */
+  start?: { commandId: string; revision: number } | { schedule: string; dueAt: number; revision: number } | { reaction: string; revision: number };
   acknowledged: boolean; notified: boolean;
 }
 /** Diagnostic counters for one source. Refusals before a valid signature write nothing and are not counted. */
 export interface RoutineSourceStats { accepted: number; coalesced: number; duplicates: number; ignored: number; refused: number; lastAt: number | null; lastOutcome: string | null }
 /** A reaction source bound to exactly one routine. Its payload is a wake-up, never an instruction. */
 export interface RoutineSource {
+  /** Set on new personal sources at authenticated creation. Older sources retain their original mode. */
+  automatic?: true;
   contract: "s16-routine-source/v1"; id: string; routineId: string; kind: "github" | "signed" | "artifact"; revision: number;
-  state: "active" | "revoked"; repository: string | null; events: string[]; artifact: { rootId: string; lastSeen: string | null } | null;
+  state: "active" | "revoked"; repository: string | null; events: string[]; artifact: { rootId: string; lastSeen: string | null; lastCreatedAt?: number } | null;
   createdAt: number; rotatedAt: number | null; revokedAt: number | null; stats: RoutineSourceStats;
 }
 /** Owner-facing source view: a path to configure, never the secret or its derivation key. */
@@ -80,15 +84,16 @@ export interface RoutineSummary {
   next: RoutineInstant | null; remainingRuns: number; last: RoutineOccurrence | null; sources: number;
 }
 export interface RoutineList { contract: "s16-client-routines/v1"; routines: RoutineSummary[]; attention: number; feed: RoutineFeedView }
-export interface RoutineDetail { contract: "s16-client-routine/v1"; summary: RoutineSummary; next: RoutineInstant[]; occurrences: RoutineOccurrence[]; sources: RoutineSourceView[] }
+export interface RoutineDetail { automaticReactions?: true; contract: "s16-client-routine/v1"; summary: RoutineSummary; next: RoutineInstant[]; occurrences: RoutineOccurrence[]; sources: RoutineSourceView[] }
 /** Command receipt. A minted secret or feed URL appears only in the response that created it, never in a replay. */
 export interface RoutineReceipt { contract: "s16-routine-receipt/v1"; routine: Routine | null; source: RoutineSourceView | null; secret: string | null; feed: RoutineFeedView | null; url: string | null }
 
 /** Protected composition ports. None of them is reachable by a model, tool, guest or channel message. */
 export interface RoutineServiceOptions<Actor> {
-  /** Subscription work requires a valid start receipt. Only the personal assistant can issue clock receipts. */
+  /** Subscription work requires a valid start receipt. Only the personal assistant can issue automatic receipts. */
   requireOwnerStart?: boolean;
   automaticSchedules?: boolean;
+  automaticReactions?: boolean;
   path: string; installationId: string; create: boolean;
   /** 0600 installation key file that derives per-source signing secrets; it never enters the journal. */
   keyPath: string; origin: string; now?: () => number;

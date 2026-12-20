@@ -809,7 +809,7 @@ export async function composeS15(options: S15CompositionOptions) {
       principal: principalOf, owner: snapshot => channelOwner(snapshot, () => true), now: clockNow });
     // S16 routines: occurrences post through CHAT's protected routine ingress and re-establish only this owner's
     // authority; a changed owner generation refuses instead of running under a new owner.
-    const routines: RoutineService<OwnerActor> | undefined = options.routines ? new RoutineService<OwnerActor>({ requireOwnerStart: !!harness, automaticSchedules: !!harness?.assistant, path: join(root, 'routines.sqlite'), installationId: options.installationId, create: options.create || created.includes('routines.sqlite'), keyPath: join(root, 'routine-hooks.key'), origin: options.origin, now: clockNow,
+    const routines: RoutineService<OwnerActor> | undefined = options.routines ? new RoutineService<OwnerActor>({ requireOwnerStart: !!harness, automaticSchedules: !!harness?.assistant, automaticReactions: !!harness?.assistant, path: join(root, 'routines.sqlite'), installationId: options.installationId, create: options.create || created.includes('routines.sqlite'), keyPath: join(root, 'routine-hooks.key'), origin: options.origin, now: clockNow,
       principal: principalOf, owner: snapshot => channelOwner(snapshot, () => true),
       catalog: owner => {
         const current = policy.owner.current(owner); if (!current) return null;

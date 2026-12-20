@@ -73,8 +73,13 @@ original directory and leaves dispatch off. An interrupted restore can be
 retried with the same parked point. Activate starts exactly one service.
 Check owner sign-in, workspace, connections and routine status. Reconnect via
 the protected account view if needed. Confirmed automatic schedules run after activation under their saved misfire rules.
-A file or webhook trigger still needs explicit Start. Once an automatic schedule
-has been saved, use only releases that support routine ledger format 3. Do not repeat an uncertain external action.
+Newly enabled sources automatically start on verified deliveries or revisions of the selected file.
+The sender needs network access to the displayed HTTPS endpoint. The listener accepts
+`POST /hooks/s16/routines/rs_<32 lowercase hex digits>` and rejects browser credentials.
+Keep the existing private network boundary. The release opens no new port.
+Legacy manual sources retain their original behavior. Use a release that supports
+routine ledger format 3 after saving an automatic schedule and format 4 after enabling
+an automatic source. Do not repeat an uncertain external action.
 
 Points contain private controller data including the owner database and vault.
 Keep them under BASE on protected storage. They are **not export archives**.
