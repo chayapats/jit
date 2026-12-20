@@ -359,7 +359,8 @@ export class BotDirectory<Owner> {
   }
   /** Install the owner's next standing-policy revision with `transform`; nothing else in the policy changes. */
   #install(owner: Owner, requestId: string, transform: (policy: PolicyInput) => PolicyInput): void {
-    const current = this.#policy(owner); if (!current) throw new AppError("policy_required", 409);
+    const current = this.options.policy.owner.current(owner as never, { requireUsable: true });
+    if (!current) throw new AppError("policy_required", 409);
     const { contract: _contract, revision, ownerGeneration: _generation, ...input } = structuredClone(current);
     this.options.policy.owner.install(owner as never, `bot_${digest(requestId).slice(0, 40)}`, revision, transform(input));
   }

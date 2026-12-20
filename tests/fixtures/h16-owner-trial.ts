@@ -2,9 +2,10 @@ import { Database } from "bun:sqlite";
 import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
 import type { ChildProcessWithoutNullStreams } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { workspaceIdentity } from "../../ops/assistant/operations";
 import { openTrialChat, trialDisclosure, trialModelRoutes } from "../../ops/evidence/h16-trial-chat";
 import { s15InstallerConfig } from "../../ops/package/installer/s15";
 import { AppError } from "../../src/errors";
@@ -16,8 +17,10 @@ import type { CodexLoginHost } from "../../src/s16/harness/account-protocol";
 /** Real owner route, policy, chat, budget and reload with an in-memory scripted app-server and a disposable store. */
 export async function trialFixture(origin = "http://localhost:3099", reader?: import("../../src/s16/assistant/web").PublicReader,
   parserRuntime?: import("../../src/attachments/sanitizer-runtime").AttachmentSanitizerRuntime,
-  screen?: import("../../src/s15/vm/screen").VmScreenDevice, clock?: import("schway/host").HostClock, webhookOrigin?: string) {
-  const root = mkdtempSync(join(tmpdir(), "h16-chat-"));
+  screen?: import("../../src/s15/vm/screen").VmScreenDevice, clock?: import("schway/host").HostClock, webhookOrigin?: string,
+  storage?: { root: string; create: boolean }) {
+  if (storage && readFileSync(join(storage.root, "id"), "utf8") !== "trial_fixture") throw Error("not_fixture");
+  const root = storage?.root ?? mkdtempSync(join(realpathSync(tmpdir()), "h16-chat-"));
   const db = new Database(":memory:");
   const proof = {}, revision = crypto.randomUUID(), cookie = crypto.randomUUID(), csrf = crypto.randomUUID();
   const config = s15InstallerConfig({ installationId: "trial_fixture", origin, vmm: null });
@@ -142,7 +145,7 @@ export async function trialFixture(origin = "http://localhost:3099", reader?: im
     },
   };
   async function start(create: boolean) {
-    const trial = await openTrialChat({ host, db, ...(state.assistant && reader ? { assistant: { reader, computer: config.vm.resource, team: () => service.team } } : {}), installationId: config.installationId, bot: config.conversation.bot, route,
+    const trial = await openTrialChat({ host, db, ...(state.assistant && reader ? { assistant: { reader, ...(storage ? { identity: workspaceIdentity(join(root, "owner")) } : {}), computer: config.vm.resource, team: () => service.team, skills: () => service.skills?.records() ?? [] } } : {}), installationId: config.installationId, bot: config.conversation.bot, route,
       owner: () => service.policy.owner, generation: () => state.generation, now: () => state.now,
       matches: (identity, g) => state.matched && g === 1 && identity.userId === "person" && identity.accountId === "personal",
       account: {
@@ -170,7 +173,7 @@ export async function trialFixture(origin = "http://localhost:3099", reader?: im
         upperBound: () => config.vm.upperBound, destination: () => null },
     });
   }
-  let service: Awaited<ReturnType<typeof composeS15>> = await start(true);
+  let service: Awaited<ReturnType<typeof composeS15>> = await start(storage?.create ?? true);
   if (screen) {
     const manager = { screen: () => screen, async inspect(): Promise<never> { throw Error("unexpected inspection"); },
       async stop() {}, async snapshot() {}, async restore() {}, async retireSnapshot() {} };
@@ -183,14 +186,14 @@ export async function trialFixture(origin = "http://localhost:3099", reader?: im
     method: body ? "POST" : "GET", headers: { cookie: "jit_s14=" + cookie, origin, "x-csrf-token": csrf, "content-type": "application/json", ...headers },
     ...(body ? { body: JSON.stringify(body) } : {}),
   }));
-  return { state, request, cookie, get service() { return service; },
+  return { state, request, cookie, owner: () => service.policy.owner.authenticate(proof), get service() { return service; },
     async upload(id: string, body: string | Buffer<ArrayBuffer>) {
       const response = await service.fetch(new Request(origin + "/api/s16/client/uploads/" + id + "/bytes", { method: "POST",
         headers: { cookie: "jit_s14=" + cookie, origin, "x-csrf-token": csrf, "content-type": "application/octet-stream" }, body }));
       return response.json();
     },
     async restart() { await service.close(); service = await start(false); },
-    async close() { await service.close(); db.close(); rmSync(root, { recursive: true, force: true }); },
+    async close() { await service.close(); db.close(); if (!storage) rmSync(root, { recursive: true, force: true }); },
     async message(text: string, requestId: string, choice?: { model: string; effort: string }) {
       const response = await request("conversations/conversation/messages", { ...(choice ? { contract: "s16-selected-chat/v1", choice } : { contract: "s15-conversation/v1" }), requestId, conversationId: "conversation", text, continuation: null });
       if (!response.ok) throw new Error(JSON.stringify(await response.json()));

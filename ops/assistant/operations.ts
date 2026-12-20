@@ -107,6 +107,19 @@ export function bindAssistantWriter(base: string, machine: string) {
   requireState(lstatSync(path).isFile() && read(path) === binding, "installation_changed");
 }
 
+/** Protected comparison only. This digest cannot sign in, supply a receipt or extend an expiry. */
+export function workspaceIdentity(owner: string) {
+  privateDirectory(owner);
+  const file = "workspace-binding", path = join(owner, file);
+  return {
+    matches(binding: string) { return existsSync(path) && read(path) === binding; },
+    remember(binding: string) {
+      requireState(/^[a-f0-9]{64}$/.test(binding), "invalid_binding");
+      if (!this.matches(binding)) replace(owner, file, binding);
+    },
+  };
+}
+
 function syncTree(root: string) {
   for (const relative of readdirSync(root, { recursive: true, encoding: "utf8" })) sync(join(root, relative));
   sync(root);

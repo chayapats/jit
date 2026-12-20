@@ -7,7 +7,7 @@ import type { OwnerActor, OwnerPort, PolicyInput, Ref } from "../../s15/policy";
 import type { TeamService, TeamResource } from "../../s15/team";
 import type { PublicReader } from "./web";
 import { s15DefaultRefs, s15DefaultPolicy } from "../../s15/policy/defaults";
-import { digest, equal } from "../../s15/policy/validation";
+import { digest, equal, PolicyError } from "../../s15/policy/validation";
 import { chatEfforts, chatModels, type ChatModel } from "../client/chat-models";
 import { accountView, type CodexAccountView } from "../client/codex-account";
 import { codexEntitlement, codexIdentity, type CodexAccount } from "../harness/account";
@@ -106,7 +106,11 @@ export async function openAssistant(options: {
   owner(): Pick<OwnerPort, "current" | "install">; generation(): number; now(): number;
   matches(identity: Identity, generation: number): boolean;
   route: ApprovedModelRoute; bot: Ref;
-  assistant?: { reader: PublicReader; computer: Ref; team(): TeamService };
+  assistant?: {
+    reader: PublicReader; computer: Ref; team(): TeamService;
+    skills?(): readonly import("../skills/types").SkillRecord[];
+    identity?: { matches(binding: string): boolean; remember(binding: string): void };
+  };
 }) {
   const { host, account, db, installationId, now, generation } = options;
   const { assistant } = options;
@@ -302,9 +306,27 @@ export async function openAssistant(options: {
       // A Bot explicitly added under these rules stays registered across a provider renewal.
       // A restricted Bot, non-default rule or extra destination still requires separate policy review.
       const extraBots = assistant && previous ? previous.bots.filter(bot => !equal(bot, options.bot)) : [];
+      // Only retain memberships already on this policy. A profile reconnect cannot select
+      // a candidate, install a new resource, restore a revoked pin or add an adapter.
+      const workspacePolicy = (expiresAt: number) => {
+        const proposed = policyFor(expiresAt, reviewed.choices, !!assistant, extraBots);
+        if (!assistant || !previous) return proposed;
+        const skills = previous.resources.filter(ref => /^skr_[a-f0-9]{24}$/.test(ref.id));
+        if (!skills.length) return proposed;
+        const records = assistant.skills?.() ?? [];
+        for (const ref of skills) {
+          const record = records.find(item => equal(item.resource, ref));
+          const member = assistant.team().resourceRecord(ref.id);
+          requireCurrent(record && record.ownerGeneration === generation() && record.state === "active" &&
+            record.activePin && record.review?.pin === record.activePin && !record.review.executable &&
+            !Object.keys(record.review.dependencies).length && member?.active && member.kind === "data" &&
+            member.revision === ref.revision && member.generation === ref.generation);
+        }
+        return { ...proposed, resources: [...proposed.resources, ...skills] };
+      };
       if (previous) {
         const { contract, ownerGeneration, revision, ...prior } = previous;
-        requireCurrent(ownerGeneration === generation() && (equal({ ...prior, selections: [] }, { ...policyFor(previous.expiresAt, reviewed.choices, !!assistant, extraBots), selections: [] }) ||
+        requireCurrent(ownerGeneration === generation() && (equal({ ...prior, selections: [] }, { ...workspacePolicy(previous.expiresAt), selections: [] }) ||
           !!assistant && equal({ ...prior, selections: [] }, { ...policyFor(previous.expiresAt, reviewed.choices, false), selections: [] })) &&
           prior.selections.every(selection => registered.some(r => equal(r.selection, selection))));
       }
@@ -317,6 +339,13 @@ export async function openAssistant(options: {
         const { expiresAt, revision } = reviewed;
         const receiptId = digest(assistant ? "s16.assistant.reload-off.v1" : "h16.trial.reload-off.v1", {
           binding: binding(reviewed, !!assistant), expiresAt, revision, concurrency: assistant ? 2 : 1, limits: assistant ? workspaceLimits : limits });
+        // Recheck after provider I/O. Revocation does not change the revision number.
+        requireCurrent(equal(owner.current(principal), previous));
+        if (previous) {
+          try { owner.current(principal, { requireUsable: true }); }
+          catch (error) { requireCurrent(error instanceof PolicyError && error.code === "expired"); }
+        }
+        const proposed = workspacePolicy(expiresAt);
         if (workspace && assistant) {
           // Never revive a disabled resource or overwrite a narrower Bot restriction. A registration
           // has no execution power on its own. Only a current policy and a matching grant can run work.
@@ -326,10 +355,17 @@ export async function openAssistant(options: {
             existing.generation === workspace.generation);
           guard();
         }
-        const standing = owner.install(principal, receiptId, previous?.revision ?? 0, policyFor(expiresAt, reviewed.choices, !!assistant, extraBots));
+        // A fresh profile has no receipt. Only after explicit confirmation of the same
+        // identity and full live scope can it retain the revision that protects file history.
+        const identity = binding(reviewed, !!assistant);
+        const unchanged = previous && previous.expiresAt > now() && assistant?.identity?.matches(identity) &&
+          equal(previous, { ...workspacePolicy(previous.expiresAt), contract: previous.contract,
+            revision: previous.revision, ownerGeneration: generation() });
+        const standing = unchanged ? previous : owner.install(principal, receiptId, previous?.revision ?? 0, proposed);
         guard();
         requireCurrent(eligible(reviewed) && standing.ownerGeneration === generation());
-        const next = { ...(assistant ? { workspace: true as const } : {}), binding: binding(reviewed, !!assistant), receiptId, scopeHash: digest("s15.policy.v1", standing), expiresAt, revision };
+        const next = { ...(assistant ? { workspace: true as const } : {}), binding: identity, receiptId, scopeHash: digest("s15.policy.v1", standing), expiresAt: Math.min(expiresAt, standing.expiresAt), revision };
+        assistant?.identity?.remember(identity);
         db.run("INSERT OR REPLACE INTO trial_grant VALUES (?,?)", [installationId, JSON.stringify(next)]);
         grant = next;
         offer = undefined;
@@ -353,6 +389,8 @@ export async function openAssistant(options: {
     await session.close();
   }
   try { await inspect(() => {}); } catch { holdAt("unavailable"); }
+  const existing = active();
+  if (existing?.workspace) assistant?.identity?.remember(existing.binding);
   // Recheck a temporarily unavailable profile with the original receipt only. Never sign in,
   // extend its lifetime or retry a message in the background.
   if (assistant) {

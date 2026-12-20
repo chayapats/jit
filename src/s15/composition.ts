@@ -58,7 +58,7 @@ import type { FileLimits } from '../s16/files/types';
 import { createHostCredentialLifecycle, type HostAuthFetch, type HostClock, type HostCredentialStore, type Model } from 'schway/host';
 import { AppError } from '../errors';
 import { openPolicyService, type ActionAdapter, type AuthenticatedOwner, type CatalogPort, type OwnerActor, type PolicyInput, type ReadHandler, type Ref, type S15PolicyService, type SubscriptionModels, type WorkActor } from './policy';
-import { canonical, digest, equal, unknownUsage } from './policy/validation';
+import { canonical, digest, equal, unknownUsage, PolicyError } from './policy/validation';
 import { ConversationApplication, ConversationStore, conversationOwnerView, conversationRequestView, createConversationHandler, createConversationPolicy, createConversationVmTools, type ConversationPolicyWork, type ConversationToolPort } from './conversation';
 import { runNativeApp, type NativeTask } from '../s16/assistant/native';
 import { WorkingVmService, VmEnrollment, VmManagers, VmPolicyIntegration, VmPool, VmStore, LocalVmProvisioning, createVmApi, isVmLocalManagement, placeWorkingVm, probeLocalVmHost, startLocalVmControl, type LocalVmControlOptions, type WorkingVmOptions } from './vm';
@@ -916,7 +916,14 @@ export async function composeS15(options: S15CompositionOptions) {
      * for the owner on /rules. POLICY's membership exemption keeps work that does not use the changed connection current.
      */
     const connectionMembership = (owner: OwnerActor, requestId: string): 'installed' | 'unchanged' | 'review_required' => {
-      const current = policy.owner.current(owner), next = defaultPolicyInput(owner, null)?.scopeInput;
+      // Membership changes cannot reinstall an expired or revoked standing policy.
+      let current;
+      try { current = policy.owner.current(owner, { requireUsable: true }); }
+      catch (failure) {
+        if (failure instanceof PolicyError && ['expired', 'policy_required', 'authority_revoked'].includes(failure.code)) return 'review_required';
+        throw failure;
+      }
+      const next = defaultPolicyInput(owner, null)?.scopeInput;
       if (!current || !next) return 'review_required';
       const managed = (id: string) => /^gh_|^src[rs]?_[a-f0-9]{24}$|^skr_[a-f0-9]{24}$/.test(id) || id === s15GithubRecipient.id;
       const githubOps = new Set(['push', 'pr_create', 'pr_update', 'review_reply', 'merge']);

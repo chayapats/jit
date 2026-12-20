@@ -334,3 +334,12 @@ test('DELEG16-01: with every computer session held by ordinary work, a new assig
   const output = JSON.parse(f.service.conversation.store.evidence(parent.requestId).find(e => e.tool === 'delegate')!.content) as { assignments: { state: string; code: string | null }[] };
   expect(output.assignments).toEqual([{ to: 'temporary', state: 'not_started', code: 'capacity_busy', result: null } as never]);
 });
+
+test('a Bot proposal cannot reactivate a revoked standing policy', async () => {
+  const f = await bots();
+  const proposal = await json<BotProposal>(await f.request('/api/s16/client/bots/proposals', 'POST', { draft: draft('Ledger') }), 201);
+  f.service.policy.owner.revoke(f.owner, 'withdraw', { kind: 'policy' });
+  const result = await command(f, { kind: 'bot.accept', proposalId: proposal.id, proposalHash: proposal.proposalHash });
+  expect(result.ok).toBe(false);
+  expect(() => f.service.policy.owner.current(f.owner, { requireUsable: true })).toThrow('authority_revoked');
+});

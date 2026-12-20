@@ -110,3 +110,45 @@ online backup can be verified and inspected offline. It cannot overwrite later
 authority. A missing machine, lost provider credentials or migration to a
 different host requires separate custody and single-writer recovery evidence.
 Do not use these commands to clone a running assistant.
+
+## Reconnection and isolated drill
+
+A cold point does not include a provider login. Reconnect through the protected
+account view and explicitly confirm the workspace. A protected comparison digest
+in the owner directory identifies the previously verified profile, owner,
+installation, model choices and scope. It cannot authenticate a request. With
+the same live policy and binding, confirmation keeps the revision and caps
+the new receipt at the existing expiry. Check the file history after reconnect.
+Changed identity, missing binding or expired policy cannot reuse that revision.
+Review affected schedules and sources before enabling replacements. A revoked
+policy needs separate owner review. Never reset policy to make a restore pass.
+
+Run `bun test tests/jit-assistant-operations.test.ts tests/jit-assistant-recovery.test.ts`
+with the frozen dependencies. For a two-process rehearsal with two checkouts
+of the same revision, use an empty private directory on each host:
+
+```sh
+umask 077
+point=$(bun tests/fixtures/assistant-recovery.ts seed "$private/source")
+test -f "$private/source/recovery.hold"
+test "$(cat "$point/trial/id")" = trial_fixture
+tar -C "$point" -cf "$private/fixture.tar" fixture.json manifest.json trial
+```
+
+Transfer only this freshly generated synthetic archive over a trusted channel
+to the isolated test directory. Keep the source stopped. On the other host:
+
+```sh
+umask 077
+mkdir "$private/incoming"
+tar -C "$private/incoming" -xpf "$private/fixture.tar"
+bun tests/fixtures/assistant-recovery.ts check "$private/incoming" "$private/target"
+```
+
+The checker refuses an existing target. It compares the complete byte image,
+proves the installed writer binding refuses the copy, then exercises the test
+composition with a new scripted provider. Expect one report across retry and
+restart, the same skill pin, a revoked skill and source, and a paused routine.
+The fixture omits the optional GitHub connection ledger. The source and target
+are disposable. Never substitute a real point. There is no production command
+for releasing a machine binding or transferring live writer authority.

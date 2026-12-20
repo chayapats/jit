@@ -19,7 +19,7 @@ import { binaryFileRuntime, validateBinaryFileConfig } from "../../src/s16/files
 import { validateVmm } from "../../src/s15/vm/vmm";
 import { githubConnectionRuntime } from "../../src/s15/github/runtime";
 import { s15GithubRecipient } from "../../src/s15/github/connection";
-import { assertAssistantStartup, bindAssistantWriter } from "./operations";
+import { assertAssistantStartup, bindAssistantWriter, workspaceIdentity } from "./operations";
 import { openProvider } from "./provider";
 import { webhookHandler, webhookOrigin } from "./webhook";
 import { routineLimits } from "../../src/s16/routines/service";
@@ -127,7 +127,7 @@ const pins = () => ({ route: null, model: null, effort: null });
 let ports: import("../../src/s15/policy").OwnerPort;
 const assistant = await openAssistant({
   ...provider,
-  assistant: { reader: publicReader(), computer: config.vm.resource, team: () => service.team },
+  assistant: { reader: publicReader(), identity: workspaceIdentity(join(root, "owner")), computer: config.vm.resource, team: () => service.team, skills: () => service.skills?.records() ?? [] },
   route: config.models[0]!,
   installationId,
   bot: config.conversation.bot,
