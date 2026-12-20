@@ -47,7 +47,10 @@ installations keep their systemd environment and provider bindings.
 ```
 
 Doctor checks the effective release, maintenance state, TLS login and rejection
-of an unauthenticated API request. Verify the signed-in account separately. Let
+of an unauthenticated API request. If the webhook origin is configured, it also
+checks that the second loopback listener rejects login and API routes with 404
+and an unsigned delivery with 401. Check the tunnel and the signed-in account
+separately. Let
 active work settle before maintenance. The service briefly stops for a consistent
 backup. Updates take their own backup. Use a migration-specific plan for changes
 to dependencies or storage formats. Failed health checks select the previous
@@ -94,7 +97,7 @@ identities. Keep the private and webhook origins, parser and VM settings
 unchanged throughout maintenance. A stopped installation with a missing
 hold or mismatched journal needs inspection before any activation.
 
-Verify checks the owner lifecycle database and every ledger named by
+Verify matches the current point to its journal and checks the owner lifecycle database and every ledger named by
 the runtime composition, including usage. It checks SQLite integrity on
 scratch copies. Compare the installation and release separately. A passing
 check cannot establish that a missing external profile is still usable.

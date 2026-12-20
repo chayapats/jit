@@ -76,6 +76,17 @@ test("reject new state, symlinks, tampered bytes and a different host", async ()
   expect(f.starts()).toBe(0);
 });
 
+test("a parked manifest must match the journal even when the image is intact", async () => {
+  const f = fixture();
+  const { point } = await f.ops.maintain("park");
+  const manifest = join(f.ops.store, point, "manifest.json");
+  writeFileSync(manifest, JSON.stringify({ ...f.ops.state()!.point, binding: "different" }));
+  await expect(f.ops.verify(point)).rejects.toThrow("corrupt_backup");
+  await expect(f.ops.restore(point)).rejects.toThrow("corrupt_backup");
+  expect(f.host.held() && f.host.stopped()).toBe(true);
+  expect(f.starts()).toBe(0);
+});
+
 test("a missing live tree is not proof of retirement, even with a good backup", async () => {
   const f = fixture();
   const { point } = await f.ops.maintain("park");

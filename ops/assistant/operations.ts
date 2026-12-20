@@ -165,6 +165,11 @@ export class AssistantOperations {
   async verify(key: string) {
     const path = this.path(key); privateDirectory(path);
     const point: Point = JSON.parse(read(join(path, "manifest.json")));
+    const current = this.state()?.point;
+    if (current?.id === key) {
+      requireState(point.binding === current.binding && point.release === current.release &&
+        point.digest === current.digest && point.installation === current.installation, "corrupt_backup");
+    }
     requireState(point.id === key && point.installation === hex(read(join(path, "trial/id"))) && point.digest === await fingerprint(join(path, "trial")), "corrupt_backup");
     const scratch = join(this.store, ".verify-" + id());
     try {
