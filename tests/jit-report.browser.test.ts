@@ -1,10 +1,12 @@
 import { expect, test } from "bun:test";
 import { chromium } from "playwright-core";
+import { th } from "../src/i18n/th";
 import { en } from "../src/i18n/en";
 import { trialFixture } from "./fixtures/h16-owner-trial";
 
 const run = process.env.JIT_S16_BROWSER_TESTS === "1" ? test : test.skip;
-run("first file, reviewed method, another file draft, correction, rollback and revocation", async () => {
+for (const [locale, width, copy] of [["en-US", 390, en], ["th-TH", 1440, th]] as const)
+run("first file, reviewed method, correction, rollback and revocation in " + locale, async () => {
   const browser = await chromium.launch({ executablePath: process.env.JIT_BROWSER_EXECUTABLE! });
   const server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: req => f.service.fetch(req) });
   const origin = server.url.origin;
@@ -12,7 +14,7 @@ run("first file, reviewed method, another file draft, correction, rollback and r
   try {
     const { revision } = await (await f.request("codex-account")).json();
     expect((await f.request("codex-account", { action: "enableWorkspace", revision })).ok).toBe(true);
-    const page = await browser.newPage({ viewport: { width: 390, height: 810 }, locale: "en-US", serviceWorkers: "block" });
+    const page = await browser.newPage({ viewport: { width, height: 810 }, locale, serviceWorkers: "block" });
     page.setDefaultTimeout(6500);
     await page.context().addCookies([{ name: "jit_s14", value: f.cookie, url: origin, httpOnly: true, sameSite: "Strict" }]);
     let file = "";
@@ -23,9 +25,11 @@ run("first file, reviewed method, another file draft, correction, rollback and r
     await page.goto(origin + "/s16/chat/conversation");
     await page.locator(".empty-mark").waitFor();
     expect(await page.locator(".starter,.sample-report,.first-report").count()).toBe(0);
-    const attach = async () => {
+    const attach = async (week = 2) => {
+      file = "";
       await page.locator(".composer input[type=file]").setInputFiles({
-        name: "Campaign.csv", mimeType: "text/csv", buffer: Buffer.from("week,views,saves\n1,1200,100\n2,1500,128\n"),
+        name: "Campaign.csv", mimeType: "text/csv", buffer: Buffer.from("week,views,saves\n" +
+          (week === 2 ? "1,1200,100\n2,1500,128\n" : "3,1800,156\n")),
       });
       await page.waitForFunction(() => !document.querySelector<HTMLButtonElement>("button.send")?.disabled);
       expect(await page.locator("#message").inputValue()).toBe("");
@@ -42,7 +46,7 @@ run("first file, reviewed method, another file draft, correction, rollback and r
     expect(await page.locator(".result").first().innerText()).toContain("128");
     expect(performance.now() - start).toBeLessThan(300000);
     expect(await page.locator(".exchange .source-details:visible,.exchange .model-usage:visible,.exchange .method-toggle:visible").count()).toBe(0);
-    expect(await page.locator(".exchange").innerText()).not.toContain("Details");
+    expect(await page.locator(".exchange").innerText()).not.toContain(copy["s16.common.details"]);
     expect(await page.locator(".exchange").innerText()).not.toContain("2,1500,128");
     const sheet = page.locator("main .method-sheet");
     const options = async () => {
@@ -63,19 +67,24 @@ run("first file, reviewed method, another file draft, correction, rollback and r
     const pin = await confirm(true);
     await sheet.locator(".method-actions").first().locator("button").last().click();
     expect(await confirm()).not.toBe(pin);
-    await sheet.getByText("Restore previous method").click();
+    await sheet.getByText(copy["s16.report.undo"]).click();
     expect(await confirm()).toBe(pin);
     await sheet.locator(".use-method").click();
     await sheet.waitFor({ state: "hidden" });
     const draft = await page.locator("#message").inputValue();
-    expect(draft).toContain("three findings");
+    expect(draft).toContain(copy["s16.report.brief"]);
     expect(draft).not.toContain("128");
     await page.locator("#message").fill("");
-    await attach();
+    const firstFile = file;
+    await attach(3);
+    expect(file).not.toBe(firstFile);
+    f.state.answer = JSON.stringify({ findings: [{ source: 1, quote: "3,1800,156" }], assessment: "156 saves in week three." });
     f.state.calls = [{ tool: "file_read", arguments: { id: file, offset: 0 } }];
     await page.locator("button.send").click();
     await page.locator(".result").nth(1).waitFor();
-    expect(await page.locator(".owner-message").nth(1).innerText()).toContain("three findings");
+    expect(await page.locator(".owner-message").nth(1).innerText()).toContain(copy["s16.report.brief"]);
+    expect(await page.locator(".result").nth(1).innerText()).toContain("156");
+    expect(await page.locator(".result").nth(1).innerText()).not.toContain("128");
     expect(f.state.turns).toBe(2);
     await page.reload();
     await options();
@@ -83,17 +92,17 @@ run("first file, reviewed method, another file draft, correction, rollback and r
     await page.locator(".routine-sheet").waitFor();
     const schedule = page.locator(".routine-sheet");
     expect(await schedule.innerText()).not.toContain("Campaign.csv");
-    await schedule.getByRole("button", { name: en["s16.routine.sheet.review"], exact: true }).click();
-    await schedule.getByText(en["s16.routine.automatic"], { exact: true }).waitFor();
-    await schedule.getByRole("button", { name: en["s16.routine.enableSchedule"], exact: true }).click();
+    await schedule.getByRole("button", { name: copy["s16.routine.sheet.review"], exact: true }).click();
+    await schedule.getByText(copy["s16.routine.automatic"], { exact: true }).waitFor();
+    await schedule.getByRole("button", { name: copy["s16.routine.enableSchedule"], exact: true }).click();
     await schedule.waitFor({ state: "hidden" });
-    await page.getByRole("button", { name: en["s16.routine.pause"], exact: true }).waitFor();
-    expect(await page.getByRole("button", { name: en["s16.routine.start"], exact: true }).count()).toBe(0);
+    await page.getByRole("button", { name: copy["s16.routine.pause"], exact: true }).waitFor();
+    expect(await page.getByRole("button", { name: copy["s16.routine.start"], exact: true }).count()).toBe(0);
     expect((await (await f.request("routines")).json()).routines[0].routine.automaticSchedule).toBe(true);
-    await page.getByText(en["s16.routine.source.autoLead"], { exact: true }).waitFor();
+    await page.getByText(copy["s16.routine.source.autoLead"], { exact: true }).waitFor();
     await page.locator("#routine-source-kind").selectOption("signed");
     await page.locator("#routine-source-names").fill("inbox.updated");
-    await page.getByRole("button", { name: en["s16.routine.source.enable"], exact: true }).click();
+    await page.getByRole("button", { name: copy["s16.routine.source.enable"], exact: true }).click();
     await page.locator(".routine-source").first().waitFor();
     const { routines } = await (await f.request("routines")).json();
     const detail = await (await f.request("routines/" + routines[0].routine.id)).json();
@@ -103,6 +112,19 @@ run("first file, reviewed method, another file draft, correction, rollback and r
     expect(await page.locator(".routine-source code").first().innerText()).toBe(expected);
     expect(f.state.turns).toBe(2);
     await page.goto(origin + "/s16/chat/conversation");
+    const catalog = f.service.skills!.options;
+    const recipients = catalog.recipients;
+    catalog.recipients = () => recipients().map(r => ({ ...r, revision: r.revision + 1 }));
+    await attach(4);
+    f.state.calls = [{ tool: "file_read", arguments: { id: file, offset: 0 } }];
+    await page.locator("button.send").click();
+    await page.locator(".result").nth(2).waitFor();
+    expect(await page.locator(".owner-message").nth(2).innerText()).toContain(copy["s16.report.summarize"]);
+    await options();
+    await sheet.locator(".activate-method").waitFor();
+    expect(await sheet.locator(".use-method").count()).toBe(0);
+    catalog.recipients = recipients;
+    await page.reload();
     await options();
     await sheet.locator(".disable-method").click();
     await sheet.waitFor({ state: "hidden" });

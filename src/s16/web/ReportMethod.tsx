@@ -23,7 +23,8 @@ async function inspect(client: JitClient, id: string, botId: string, candidate: 
   const scope = record.review?.availability;
   if (!pkg || !/^jit-report-[a-f0-9]{12}$/.test(pkg.name) || pkg.origin.kind !== "upload" || pkg.origin.label !== "Jit report method" ||
       pkg.files.length !== 1 || pkg.files[0]?.path !== "SKILL.md" || pkg.scripts.length || pkg.dependencies.length ||
-      !candidate && (record.state !== "active" || record.review?.executable || scope?.kind !== "bots" || scope.botIds.length !== 1 || scope.botIds[0] !== botId))
+      pkg.pin !== (candidate ? record.candidatePin : record.activePin) ||
+      !candidate && (record.state !== "active" || record.review?.pin !== pkg.pin || record.review.executable || scope?.kind !== "bots" || scope.botIds.length !== 1 || scope.botIds[0] !== botId))
     throw new Error("unavailable");
   const file = await client.skillFile(id, pkg.pin, "SKILL.md", signal);
   const method = (["brief", "trend"] as const).find(key => reportPackage(key, pkg.name).files[0]!.base64 === file.base64);
@@ -41,6 +42,19 @@ async function findMethod(client: JitClient, botId: string, signal: AbortSignal)
   });
 }
 
+// A reviewed format never authorizes a different audience. Re-read the revision
+// after the async file and recipient reads so a concurrent withdrawal wins.
+async function changedAudience(client: JitClient, active: Saved, signal: AbortSignal): Promise<Review | null> {
+  const { id, activePin, revision, review } = active.record;
+  if (!activePin || !review || active.record.candidatePin) throw new Error("stale");
+  const sharing = await client.skillRecipients(id, activePin, {}, signal);
+  const { record } = await client.skill(id, signal);
+  if (signal.aborted || record.revision !== revision || record.state !== "active" ||
+      record.activePin !== activePin || record.candidatePin) throw new Error("stale");
+  return sharing.hash === review.recipientsHash ? null :
+    { ...active, pin: activePin, hash: sharing.hash, recipients: sharing.recipients.map(r => r.id) };
+}
+
 /** Use only a verified built-in format for an uncaptioned file. Never put imported text into the owner's message. */
 export async function reportDefault(client: JitClient, botId: string, t: Copy): Promise<string | null> {
   const signal = AbortSignal.timeout(3000);
@@ -48,7 +62,7 @@ export async function reportDefault(client: JitClient, botId: string, t: Copy): 
     const item = await findMethod(client, botId, signal);
     if (!item?.record.activePin || item.record.candidatePin) return null;
     const active = await inspect(client, item.record.id, botId, false, signal);
-    if (active.record.revision !== item.record.revision) return null;
+    if (active.record.revision !== item.record.revision || await changedAudience(client, active, signal)) return null;
     return instruction(active.method, t);
   } catch (error) {
     if (error instanceof JitClientError && [401, 403].includes(error.status ?? 0)) throw error;
@@ -111,6 +125,7 @@ export function ReportMethod({ client, t, botId, onFailure, onUse, schedule, lib
       if (item.record.activePin) {
         const active = await inspect(client, item.record.id, botId, false, signal);
         setSaved(active); setMethod(active.method);
+        if (!item.record.candidatePin) setReview(await changedAudience(client, active, signal));
       }
       if (item.record.candidatePin) await preview(item.record.id, signal);
     });
@@ -148,6 +163,8 @@ export function ReportMethod({ client, t, botId, onFailure, onUse, schedule, lib
             <button type="button" className="primary use-method" onClick={() => void run(async signal => {
               const active = await inspect(client, saved.record.id, botId, false, signal);
               if (active.record.revision !== saved.record.revision || signal.aborted) throw new Error("stale");
+              const changed = await changedAudience(client, active, signal);
+              if (changed) { setReview(changed); return; }
               onUse(instruction(active.method, t)); setOpen(false);
             })}>{t("s16.report.apply")}</button>
             {saved.record.revision >= 4 && <button type="button" onClick={() => setMethod(method === "brief" ? "trend" : "brief")}>{t("s16.report.undo")}</button>}
