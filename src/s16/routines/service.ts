@@ -58,7 +58,7 @@ export class RoutineService<Actor> {
    * resubmitted once with its original request ID and pin; CHAT dedupes and only re-registers a queued request. */
   readonly #resubmit = new Set<string>();
   constructor(readonly options: RoutineServiceOptions<Actor>) {
-    this.journal = new DurableJournal(options.path, options.installationId, options.create, 0x52543136, undefined, options.requireOwnerStart ? [1, 2] : [1]);
+    this.journal = new DurableJournal(options.path, options.installationId, options.create, 0x52543136, undefined, options.requireOwnerStart ? options.automaticSchedules ? [1, 2, 3] : [1, 2] : [1]);
     this.#now = options.now ?? Date.now;
     this.#rate = new FixedWindowRate({ requests: routineLimits.hookRequests, windowMs: routineLimits.hookWindowMs }, this.#now);
     const db = this.journal.db;
@@ -125,9 +125,11 @@ export class RoutineService<Actor> {
     const next = draft.schedule ? upcoming(draft.schedule, draft.timezone, now, now, 3, draft.limits.endsAt) : [];
     if (draft.schedule && !next.length) bad("routine_never_runs", 409);
     const clean = safe(() => JSON.parse(canonical(draft))) as RoutineDraft;
-    return { contract: "s16-routine-proposal/v1", draft: clean, ownerGeneration: owner.generation, policyRevision: catalog!.policyRevision, next,
+    const mode = this.options.requireOwnerStart && this.options.automaticSchedules && draft.schedule
+      ? { automaticSchedule: true as const } : {};
+    return { contract: "s16-routine-proposal/v1", ...mode, draft: clean, ownerGeneration: owner.generation, policyRevision: catalog!.policyRevision, next,
       effective: { purpose: structuredClone(purpose!), resources: structuredClone(resources as NonNullable<(typeof resources)[number]>[]), access: draft.scope.access, reactions: { signed: draft.scope.access === "read", github: draft.scope.access === "read", artifacts: !!this.options.files && draft.scope.access !== "effect" } },
-      proposalHash: digest("s16.routine.proposal.v1", { draft: clean, ownerGeneration: owner.generation, policyRevision: catalog!.policyRevision }) };
+      proposalHash: digest("s16.routine.proposal.v1", { ...mode, draft: clean, ownerGeneration: owner.generation, policyRevision: catalog!.policyRevision }) };
   }
   /** Bounded owner list, newest first. Reading never ticks, dispatches or notifies. */
   /** All current-owner configuration identities, independent of the 64-row navigation window. */
@@ -145,16 +147,16 @@ export class RoutineService<Actor> {
     const routine = this.#owned(actor, routineId), summary = this.#summary(routine);
     const next = routine.state === "active" && routine.draft.schedule && summary.remainingRuns > 0 ? upcoming(routine.draft.schedule, routine.draft.timezone, routine.anchor, routine.cursor, Math.min(3, summary.remainingRuns), routine.draft.limits.endsAt) : [];
     const occurrences = this.occurrences(routine.id).reverse().slice(0, routineLimits.history);
-    for (const row of occurrences) if (row.state === "pending" && this.options.requireOwnerStart) row.code = "owner_start_required";
+    for (const row of occurrences) if (row.state === "pending" && this.options.requireOwnerStart && !this.#clock(routine, row)) row.code = "owner_start_required";
     return { contract: "s16-client-routine/v1", summary, next, occurrences, sources: this.sources(routine.id).map(source => this.#sourceView(source)) };
   }
   #summary(routine: Routine): RoutineSummary {
-    const rows = this.occurrences(routine.id), pending = rows.some(row => row.state === "pending"), last = rows.filter(row => row.state !== "pending").at(-1) ?? null;
-    const remainingRuns = Math.max(0, routine.draft.limits.maxRuns - routine.runsUsed - (pending ? 1 : 0));
+    const rows = this.occurrences(routine.id), pending = rows.filter(row => row.state === "pending"), last = rows.filter(row => row.state !== "pending").at(-1) ?? null;
+    const remainingRuns = Math.max(0, routine.draft.limits.maxRuns - routine.runsUsed - Number(pending.some(row => !routine.automaticSchedule || this.#clock(routine, row))));
     const next = routine.state === "active" && routine.draft.schedule && remainingRuns > 0 ? nextInstant(routine.draft.schedule, routine.draft.timezone, routine.anchor, routine.cursor) : null;
     const holding = rows.find(row => row.state === "waiting_review" || row.state === "unknown" && !row.acknowledged || row.state === "needs_you" && !row.acknowledged);
     const display: RoutineSummary["display"] = routine.state === "stopped" ? "stopped" : routine.state === "ended" ? "ended" : routine.state === "paused" ? "paused"
-      : holding || pending && this.options.requireOwnerStart ? "waiting_for_you" : rows.some(row => blocking.has(row.state)) ? "running" : last?.state === "refused" ? "blocked" : "active";
+      : holding || this.options.requireOwnerStart && pending.some(row => !this.#clock(routine, row)) ? "waiting_for_you" : rows.some(row => blocking.has(row.state)) ? "running" : last?.state === "refused" ? "blocked" : "active";
     return { routine: structuredClone(routine), display, next: next && next.at < routine.draft.limits.endsAt ? next : null, remainingRuns, last, sources: this.sources(routine.id).filter(source => source.state === "active").length };
   }
   #sourceView(source: RoutineSource): RoutineSourceView { return { ...structuredClone(source), path: source.kind === "artifact" || source.state !== "active" ? null : `/hooks/s16/routines/${source.id}` }; }
@@ -183,6 +185,11 @@ export class RoutineService<Actor> {
       if (this.#routines().filter(row => row.owner.ownerId === owner.ownerId && (row.state === "active" || row.state === "paused")).length >= routineLimits.routines) bad("routine_capacity", 409);
       const routine: Routine = { contract: "s16-routine/v1", id: uid("rt"), revision: 1, owner: { ...owner }, draft: proposal.draft, proposalHash: proposal.proposalHash, policyRevision: proposal.policyRevision,
         state: "active", endedReason: null, anchor: now, cursor: now, runsUsed: 0, skipped: 0, attention: 0, createdAt: now, updatedAt: now, pausedAt: null };
+      if (proposal.automaticSchedule) {
+        // Older readers assume every pending slot needs a manual start and cannot interpret separate clock claims.
+        this.journal.db.exec("PRAGMA user_version=3");
+        routine.automaticSchedule = true;
+      }
       this.#saveRoutine(routine); return receipt(routine);
     }
     if (kind.startsWith("feed.")) return this.#feedCommand(owner, kind, raw);
@@ -216,8 +223,8 @@ export class RoutineService<Actor> {
         bump(); return receipt(routine);
       }
       case "routine.start": {
-        const pending = this.occurrences(routine.id, ["pending"])[0];
-        if (!this.options.requireOwnerStart || !pending || pending.id !== raw.occurrenceId ||
+        const pending = this.occurrences(routine.id, ["pending"]).find(row => row.id === raw.occurrenceId);
+        if (!this.options.requireOwnerStart || !pending || this.#clock(routine, pending) ||
             pending.coalesced !== nat(raw.coalesced)) return bad("occurrence_not_waiting", 409);
         this.#claim(actor, routine, pending, id(raw.requestId));
         bump(); return receipt(routine);
@@ -294,12 +301,26 @@ export class RoutineService<Actor> {
   #drop(routine: Routine, code: string): void {
     for (const occurrence of this.occurrences(routine.id, ["pending"])) { occurrence.state = "dropped"; occurrence.code = code; occurrence.settledAt = this.now(); this.#saveOccurrence(occurrence); }
   }
+  #clock(routine: Routine, row: RoutineOccurrence): boolean {
+    return !!(this.options.automaticSchedules && routine.automaticSchedule && routine.draft.schedule &&
+      row.trigger === "schedule" && !row.input && row.triggers.length &&
+      row.triggers.every(trigger => trigger.kind === "schedule" && trigger.sourceId === null));
+  }
+  #slot(routine: Routine, rows: RoutineOccurrence[], kind: RoutineTrigger["kind"]) {
+    // A signed delivery or file cannot ride an approved timer or postpone the timer indefinitely.
+    return rows.find(row => row.state === "pending" &&
+      (!routine.automaticSchedule || this.#clock(routine, row) === (kind === "schedule")));
+  }
+  #stampStart() {
+    if (this.options.requireOwnerStart && this.journal.db.query<{ user_version: number }, []>("PRAGMA user_version").get()!.user_version < 2)
+      this.journal.db.exec("PRAGMA user_version=2");
+  }
   /**
-   * Merge a trigger into the single pending slot, or open it. Budget is consumed only at dispatch. Returns
+   * Merge a trigger into its pending slot, or open it. Budget is consumed only at dispatch. Returns
    * false when the finite run budget has no room for another occurrence.
    */
   #enqueue(routine: Routine, trigger: RoutineTrigger, fields: Pick<RoutineOccurrence, "dueAt" | "local" | "resolution" | "coalesced" | "input">): RoutineOccurrence | null {
-    const rows = this.occurrences(routine.id), pending = rows.find(row => row.state === "pending");
+    const rows = this.occurrences(routine.id), pending = this.#slot(routine, rows, trigger.kind);
     if (pending) {
       pending.coalesced += 1 + fields.coalesced; pending.dueAt = Math.max(pending.dueAt, fields.dueAt);
       if (fields.local) { pending.local = fields.local; pending.resolution = fields.resolution; }
@@ -309,8 +330,12 @@ export class RoutineService<Actor> {
     }
     if (routine.runsUsed >= routine.draft.limits.maxRuns || this.now() >= routine.draft.limits.endsAt) return null;
     const occurrence: RoutineOccurrence = { contract: "s16-routine-occurrence/v1", id: uid("oc"), routineId: routine.id, seq: (rows.at(-1)?.seq ?? 0) + 1, trigger: trigger.kind, ...structuredClone(fields), triggers: [trigger],
-      state: "pending", code: this.options.requireOwnerStart ? "owner_start_required" : null, requestId: null, committedAt: this.now(), dispatchedAt: null, settledAt: null, acknowledged: false, notified: false };
-    if (this.options.requireOwnerStart) { this.journal.db.exec("PRAGMA user_version=2"); routine.attention++; this.#saveRoutine(routine); }
+      state: "pending", code: null, requestId: null, committedAt: this.now(), dispatchedAt: null, settledAt: null, acknowledged: false, notified: false };
+    this.#stampStart();
+    if (this.options.requireOwnerStart && trigger.kind !== "run_now" && !this.#clock(routine, occurrence)) {
+      occurrence.code = "owner_start_required";
+      routine.attention++; this.#saveRoutine(routine);
+    }
     this.#saveOccurrence(occurrence);
     // Bound the journal without limiting admission: only the oldest rows that consumed no run are discarded.
     this.journal.db.query(`DELETE FROM occurrences_v1 WHERE routine_id=? AND state IN ('refused','dropped') AND id NOT IN (SELECT id FROM occurrences_v1 WHERE routine_id=? ORDER BY seq DESC LIMIT ?)`).run(routine.id, routine.id, routineLimits.history);
@@ -330,7 +355,10 @@ export class RoutineService<Actor> {
     let reason: Routine["endedReason"] = null;
     if (this.now() >= routine.draft.limits.endsAt) { this.#drop(routine, "expired"); if (!busy) reason = "expired"; }
     else if (rows.some(row => this.#clarifiable(routine, row))) return;
-    else if (routine.runsUsed >= routine.draft.limits.maxRuns && !pending && !busy) reason = "exhausted";
+    else if (routine.runsUsed >= routine.draft.limits.maxRuns && !busy) {
+      if (pending) this.#drop(routine, "routine_budget_exhausted");
+      reason = "exhausted";
+    }
     else if (routine.draft.schedule?.kind === "once" && !nextInstant(routine.draft.schedule, routine.draft.timezone, routine.anchor, routine.cursor) && !pending && !busy && !this.sources(routine.id).some(source => source.state === "active")) reason = "completed";
     if (!reason) return;
     routine.state = "ended"; routine.endedReason = reason; routine.revision++;
@@ -402,7 +430,7 @@ export class RoutineService<Actor> {
     this.journal.db.query("DELETE FROM event_keys_v1 WHERE first_at<=?").run(now - routineLimits.keyRetentionMs);
     const seen = this.journal.db.query<{ count: number }, [string, string]>("SELECT count FROM event_keys_v1 WHERE routine_id=? AND key=?").get(routine.id, key);
     if (seen) { this.journal.db.query("UPDATE event_keys_v1 SET count=count+1 WHERE routine_id=? AND key=?").run(routine.id, key); source.stats.coalesced++; return "coalesced"; }
-    const merged = this.occurrences(routine.id, ["pending"]).length > 0;
+    const merged = !!this.#slot(routine, this.occurrences(routine.id, ["pending"]), kind);
     const occurrence = this.#enqueue(routine, { kind, key, sourceId: source.id, at: now }, { dueAt: now, local: null, resolution: null, coalesced: 0, input });
     if (!occurrence) { source.stats.refused++; return "exhausted"; }
     this.journal.db.query("INSERT INTO event_keys_v1 VALUES (?,?,?,?,?)").run(routine.id, key, now, 1, occurrence.id);
@@ -418,14 +446,18 @@ export class RoutineService<Actor> {
         scope.resourceIds.some(id => !catalog.resources.some(item => item.id === id))) bad("outside_scope", 409);
   }
 
-  // Called only inside the authenticated command transaction. A later event gets a fresh slot.
-  #claim(actor: Actor, routine: Routine, occurrence: RoutineOccurrence, commandId: string): void {
-    if (this.options.requireOwnerStart) this.journal.db.exec("PRAGMA user_version=2");
+  // Called within a journal transaction. A manual command bumps the revision, a timer never edits the schedule.
+  #claim(actor: Actor, routine: Routine, occurrence: RoutineOccurrence, commandId: string | null): void {
+    this.#stampStart();
+    if (occurrence.state !== "pending" || this.#clock(routine, occurrence) !== (commandId === null))
+      bad("occurrence_not_waiting", 409);
     this.#checkScope(actor, routine);
     if (routine.runsUsed >= routine.draft.limits.maxRuns || occurrence.dueAt > this.now() ||
         this.occurrences(routine.id).some(row => blocking.has(row.state) || row.state === "unknown" && !row.acknowledged))
       bad("occurrence_not_waiting", 409);
-    occurrence.start = { commandId, revision: routine.revision + 1 };
+    occurrence.start = commandId === null
+      ? { schedule: routine.proposalHash, dueAt: occurrence.dueAt, revision: routine.revision }
+      : { commandId, revision: routine.revision + 1 };
     occurrence.code = null;
     occurrence.state = "dispatching";
     occurrence.dispatchedAt = this.now();
@@ -434,11 +466,20 @@ export class RoutineService<Actor> {
     this.#saveOccurrence(occurrence);
   }
 
-  /** Verify the live, owner-started CHAT binding before any subscription inference. */
+  #started(routine: Routine, row: RoutineOccurrence) {
+    const start = row.start;
+    if (!start || start.revision !== routine.revision) return false;
+    if ("commandId" in start) return !this.#clock(routine, row);
+    return this.#clock(routine, row) && start.schedule === routine.proposalHash &&
+      start.dueAt === row.dueAt && start.dueAt <= this.now() && row.requestId === `ro_${row.id.slice(3)}`;
+  }
+  /** Verify the live CHAT binding before any subscription inference, including after a restart. */
   guardStart(pin: ConversationRoutinePin, requestId: string): void {
     const routine = this.routine(pin.routineId);
     const row = this.occurrences(pin.routineId).find(item => item.id === pin.occurrenceId);
-    if (!routine || !row?.start || row.start.revision !== routine.revision || row.requestId !== requestId ||
+    if (!routine || !row || !this.#started(routine, row) || row.requestId !== requestId ||
+        pin.purposeId !== routine.draft.scope.purposeId || pin.access !== routine.draft.scope.access ||
+        pin.quiet !== routine.draft.quiet || canonical(pin.resourceIds) !== canonical(routine.draft.scope.resourceIds) ||
         !(["dispatching", "submitted", "running"].includes(row.state) ||
           this.#clarifiable(routine, row))) return bad("owner_start_required", 409);
     const actor = this.options.owner(routine.owner);
@@ -467,9 +508,11 @@ export class RoutineService<Actor> {
         continue;
       }
       if (!occurrence) {
-        if (this.options.requireOwnerStart) continue;
-        if (routine.state !== "active" || rows.some(row => blocking.has(row.state) || row.state === "unknown" && !row.acknowledged)) continue;
-        occurrence = rows.find(row => row.state === "pending"); if (!occurrence) continue;
+        if (routine.state !== "active" || rows.some(row => blocking.has(row.state) ||
+            (row.state === "unknown" || routine.automaticSchedule && row.state === "needs_you") && !row.acknowledged)) continue;
+        occurrence = rows.find(row => row.state === "pending" && (!this.options.requireOwnerStart ||
+          this.#clock(routine, row) && row.dueAt <= this.now()));
+        if (!occurrence) continue;
       }
       const actor = this.options.owner(routine.owner);
       if (!actor) { this.#settle(routine.id, occurrence.id, "refused", "owner_changed"); continue; }
@@ -486,7 +529,17 @@ export class RoutineService<Actor> {
       let files: { id: string; sha256: string }[] | null;
       try {
         if (this.options.requireOwnerStart) {
-          if (occurrence.start?.revision !== routine.revision) bad("owner_start_required", 409);
+          if (occurrence.state === "pending") {
+            const id = occurrence.id;
+            occurrence = safe(() => this.journal.tx(() => {
+              const owner = this.routine(routine.id)!;
+              const current = this.occurrences(owner.id).find(row => row.id === id)!;
+              this.#claim(actor, owner, current, null);
+              this.#saveRoutine(owner);
+              return current;
+            }));
+          }
+          if (!this.#started(routine, occurrence)) bad("owner_start_required", 409);
           this.#checkScope(actor, routine);
         }
         files = this.#files(actor, routine, occurrence); }

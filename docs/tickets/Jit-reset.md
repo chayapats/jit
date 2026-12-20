@@ -17,7 +17,7 @@ Use Paper by default, the Studio view when inspecting a computer and brief Pop f
 | Outcome | First change | Evidence required |
 | --- | --- | --- |
 | 1. I can always intervene | Reproduce a stalled operation and queued write on the existing screen and request paths. Close the first observed gap. | Takeover waits for exclusive input. Stop is reachable without the model. Pause survives restart and hand-back. Late commands cannot write. Uncertain effects stay visible. Repeat on a real isolated guest before release. |
-| 2. I get useful work in five minutes | Connect the existing Bot, attachment, cited answer and draft in one conversation. Include an editable routine preview. | Observe an unfamiliar owner after sign-in. Time the first accurate result. Verify source withdrawal and no duplicate report. A subscription occurrence waits for owner Start under [H16-D04](../specs/S16-chat-first-harness.md). |
+| 2. I get useful work in five minutes | Connect the existing Bot, attachment, cited answer and draft in one conversation. Include an editable routine preview. | Observe an unfamiliar owner after sign-in. Time the first accurate result. Verify source withdrawal and no duplicate report. A confirmed assistant schedule starts automatically under [ADR 0142](../adr/0142-automatic-schedules.md). |
 | 3. I can teach it and extend it | Save a reviewed instruction-only skill from the successful run. Supply one read-only connector example with a fixture. | A second report works, a correction can be reversed and a developer adds a tool with zero edits to core dispatch. No private example, grant or executable is learned. |
 | 4. I can recover it | Give a second operator one setup, diagnosis, update and restore guide. | Interrupt an update, restore on another host and compare history, grants, files and skill versions. Keep automation paused until single-writer ownership is verified. One owner start yields one result. |
 
@@ -40,7 +40,7 @@ owner could still send a key after Stop and access loss removed the frame.
 Use `JIT_S16_BROWSER_TESTS=1` with `JIT_BROWSER_EXECUTABLE` and
 `JIT_WEBKIT_EXECUTABLE` set to the respective Playwright-compatible browsers.
 
-## Follow-up implementation · #523 through #526
+## Follow-up implementation · #523 through #527
 
 [ADR 0141](../adr/0141-everyday-personal-assistant.md) records the owner's follow-up. Start with a blank personal chat. Attach a file and press Send. The answer menu contains sources and reusable formats. A future attachment can use a reviewed format automatically. Explicit preferences can change the response style within existing memory scope.
 
@@ -48,6 +48,8 @@ Use `JIT_S16_BROWSER_TESTS=1` with `JIT_BROWSER_EXECUTABLE` and
 - [#524](https://github.com/chayapats/jit/issues/524) adds reviewed report formats, daily schedule review and a [read-only MCP example](../../examples/report-source/README.md).
 - [#525](https://github.com/chayapats/jit/issues/525) adds [operator commands](../../ops/assistant/OPERATIONS.md) for a single installation. Recovery on another machine remains open.
 - [#526](https://github.com/chayapats/jit/issues/526) removes the sample and visible diagnostics, applies harmless owner preferences and keeps read-only service failures out of the approval inbox.
+
+- [#527](https://github.com/chayapats/jit/issues/527) starts each eligible clock occurrence from one confirmed schedule. File and webhook reactions still wait for Start.
 
 Preserve the distinction between live service checks, scripted failures and independent owner acceptance. The default runtime remains unchanged.
 

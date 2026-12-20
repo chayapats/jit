@@ -18,7 +18,7 @@ Complete authorized steps using sensible, reversible defaults. Ask one short que
 
 Use the existing scoped memory packet to select a presentation style from explicit owner preferences. Limit the selector to brief, bullets, detailed or default. Apply corrections and forgetting through the memory service. For report formatting, only a byte-verified built-in method without scripts or dependencies can be reused automatically after review. A single Save can replace that format for the same Bot and identical recipient revisions. A new audience, executable package, changed binding or pending import requires its own review. No old attachment accompanies a new report.
 
-A read-only provider failure with no pending actions stays in chat. Approval, unknown effects, paused work and takeover remain independently visible. Keep subscription Start requirements. Coalesce only contiguous text deltas of the same message before journaling. Flush before callbacks and terminal events. Keep the existing byte limits and event queue bound.
+A read-only provider failure with no pending actions stays in chat. Approval, unknown effects, paused work and takeover remain independently visible. Apply [ADR 0142](0142-automatic-schedules.md) to subscription schedules and reactions. Coalesce only contiguous text deltas of the same message before journaling. Flush before callbacks and terminal events. Keep the existing byte limits and event queue bound.
 
 ## Operation and rollback
 

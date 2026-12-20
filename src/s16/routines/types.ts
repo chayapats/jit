@@ -19,6 +19,8 @@ export interface RoutineDraft {
 }
 /** Server-computed review sheet. Saving requires this exact hash; it never stores or grants anything. */
 export interface RoutineProposal {
+  /** Present when confirming also authorizes the clock to claim future instants. */
+  automaticSchedule?: true;
   contract: "s16-routine-proposal/v1"; draft: RoutineDraft; ownerGeneration: number; policyRevision: number;
   next: RoutineInstant[]; effective: { purpose: RoutineCatalogEntry; resources: RoutineCatalogEntry[]; access: RoutineScope["access"]; reactions: { signed: boolean; github: boolean; artifacts: boolean } };
   proposalHash: string;
@@ -37,6 +39,8 @@ export interface RoutineOptions {
 export interface Routine {
   contract: "s16-routine/v1"; id: string; revision: number; owner: { ownerId: string; generation: number };
   draft: RoutineDraft; proposalHash: string; policyRevision: number;
+  /** Absent on legacy subscription routines and reaction-only responsibilities. */
+  automaticSchedule?: true;
   state: "active" | "paused" | "stopped" | "ended"; endedReason: "exhausted" | "expired" | "completed" | null;
   anchor: number; cursor: number; runsUsed: number; skipped: number; attention: number;
   createdAt: number; updatedAt: number; pausedAt: number | null;
@@ -44,7 +48,7 @@ export interface Routine {
 /** One trigger merged into an occurrence. Keys are derived identities, never payload text. */
 export interface RoutineTrigger { kind: "schedule" | "run_now" | "event" | "file"; key: string; sourceId: string | null; at: number }
 /**
- * One occurrence. `pending` is the single coalescing slot of a routine; `dispatching` is committed before the
+ * One occurrence. Automatic clock slots coalesce separately from owner-started reactions. `dispatching` is committed before the
  * CHAT submit, so restart resubmits the same request ID instead of creating a second responsibility.
  * `waiting_review` and an unacknowledged `unknown` hold the routine's next occurrence: one obligation at a time.
  */
@@ -54,8 +58,8 @@ export interface RoutineOccurrence {
   coalesced: number; triggers: RoutineTrigger[]; input: FileReference | null;
   state: "pending" | "dispatching" | "submitted" | "running" | "waiting_review" | "unknown" | "needs_you" | "succeeded" | "quiet" | "failed" | "denied" | "stopped" | "refused" | "dropped";
   code: string | null; requestId: string | null; committedAt: number; dispatchedAt: number | null; settledAt: number | null;
-  /** The owner command and exact routine revision that claimed this occurrence for subscription use. */
-  start?: { commandId: string; revision: number };
+  /** A clock claim records the confirmed proposal and instant, never a synthetic owner command. */
+  start?: { commandId: string; revision: number } | { schedule: string; dueAt: number; revision: number };
   acknowledged: boolean; notified: boolean;
 }
 /** Diagnostic counters for one source. Refusals before a valid signature write nothing and are not counted. */
@@ -82,7 +86,9 @@ export interface RoutineReceipt { contract: "s16-routine-receipt/v1"; routine: R
 
 /** Protected composition ports. None of them is reachable by a model, tool, guest or channel message. */
 export interface RoutineServiceOptions<Actor> {
+  /** Subscription work requires a valid start receipt. Only the personal assistant can issue clock receipts. */
   requireOwnerStart?: boolean;
+  automaticSchedules?: boolean;
   path: string; installationId: string; create: boolean;
   /** 0600 installation key file that derives per-source signing secrets; it never enters the journal. */
   keyPath: string; origin: string; now?: () => number;

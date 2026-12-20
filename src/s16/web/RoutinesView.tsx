@@ -135,6 +135,7 @@ export function RoutinesView({ client, t, locale, available, artifacts, initialR
         <h3>{t("s16.routine.instruction")}</h3><p className="memory-text">{routine.draft.instruction}</p>
         <ul className="memory-facts">
           <li>{describe(routine.draft.schedule)} · {routine.draft.timezone}</li>
+          {routine.automaticSchedule && <li>{t("s16.routine.automatic")}</li>}
           <li>{t(routine.draft.misfire === "coalesce" ? "s16.routine.misfire.coalesce" : "s16.routine.misfire.skip")}</li>
           <li>{t(routine.draft.quiet ? "s16.routine.quiet.on" : "s16.routine.quiet.off")}</li>
           <li>{t("s16.routine.scopeLine", { purpose: routine.draft.scope.purposeId, resources: routine.draft.scope.resourceIds.join(", "), access: access(routine.draft.scope.access) })}</li>
@@ -144,7 +145,7 @@ export function RoutinesView({ client, t, locale, available, artifacts, initialR
         {routine.state === "ended" && <p className="notice">{t(routine.endedReason === "exhausted" ? "s16.routine.ended.exhausted" : routine.endedReason === "expired" ? "s16.routine.ended.expired" : "s16.routine.ended.completed")}</p>}
         {!!detail!.next.length && <><h3>{t("s16.routine.nextRuns")}</h3><ol className="memory-facts">{detail!.next.map(item => <li key={item.at}>{instant(item, routine.draft.timezone)}</li>)}</ol></>}
         <div className="memory-actions">
-          {routine.state === "active" && <button type="button" className="primary" disabled={summary.remainingRuns === 0 || detail!.occurrences.some(row => row.state === "pending" && row.code === "owner_start_required")} onClick={() => void run({ kind: "routine.run_now", routineId: routine.id, expectedRevision: routine.revision })}>{t("s16.routine.runNow")}</button>}
+          {routine.state === "active" && <button type="button" className="primary" disabled={summary.remainingRuns === 0 || detail!.occurrences.some(row => row.state === "pending" && (routine.automaticSchedule || row.code === "owner_start_required"))} onClick={() => void run({ kind: "routine.run_now", routineId: routine.id, expectedRevision: routine.revision })}>{t("s16.routine.runNow")}</button>}
           {routine.state === "active" && <button type="button" onClick={() => void run({ kind: "routine.pause", routineId: routine.id, expectedRevision: routine.revision })}>{t("s16.routine.pause")}</button>}
           {routine.state === "paused" && <button type="button" className="primary" onClick={() => void run({ kind: "routine.resume", routineId: routine.id, expectedRevision: routine.revision })}>{t("s16.routine.resume")}</button>}
           <button type="button" className="memory-link" onClick={() => onOpenConversation(routine.draft.conversationId)}>{t("s16.routine.openConversation")}</button>
@@ -304,10 +305,11 @@ function RoutineSheet({ client, t, seed, describe, instant, access, onClose, onS
         <div className="memory-actions"><button type="submit" className="primary" disabled={busy || !form.name.trim() || !form.instruction.trim() || !form.resourceIds.length || form.repeat === "weekly" && !form.days.length}>{t(busy ? "s16.routine.saving" : "s16.routine.sheet.review")}</button><button type="button" onClick={onClose}>{t("s16.common.cancel")}</button></div>
       </form>}
       {proposal && <div className="routine-review">
-        <p className="limits">{t("s16.routine.sheet.reviewLead")}</p>
+        {!proposal.automaticSchedule && <p className="limits">{t("s16.routine.sheet.reviewLead")}</p>}
         <h3>{proposal.draft.name}</h3><p className="memory-text">{proposal.draft.instruction}</p>
         <ul className="memory-facts">
           <li>{describe(proposal.draft.schedule)} · {proposal.draft.timezone}</li>
+          {proposal.automaticSchedule && <li>{t("s16.routine.automatic")}</li>}
           <li>{t(proposal.draft.misfire === "coalesce" ? "s16.routine.misfire.coalesce" : "s16.routine.misfire.skip")}</li>
           <li>{t(proposal.draft.quiet ? "s16.routine.quiet.on" : "s16.routine.quiet.off")}</li>
           <li>{t("s16.routine.scopeLine", { purpose: proposal.effective.purpose.label, resources: proposal.effective.resources.map(entry => entry.label).join(", "), access: access(proposal.effective.access) })}</li>
@@ -317,7 +319,7 @@ function RoutineSheet({ client, t, seed, describe, instant, access, onClose, onS
         </ul>
         {proposal.next.length ? <><h3>{t("s16.routine.nextRuns")}</h3><ol className="memory-facts">{proposal.next.map(item => <li key={item.at}>{instant(item, proposal.draft.timezone)}</li>)}</ol>{proposal.draft.schedule?.kind === "interval" && <p className="limits">{t("s16.routine.sheet.intervalNote")}</p>}</> : <p className="limits">{t("s16.routine.repeat.noneLong")}</p>}
         {error && <div className="notice" role="alert"><p>{t(errorKey(error))}</p><details><summary>{t("s16.common.details")}</summary><code>{error}</code></details></div>}
-        <div className="memory-actions">{saving && !busy && <p className="limits" role="status">{t("s16.routine.unknown")}</p>}<button type="button" className="primary" disabled={busy} onClick={() => void save()}>{t(busy ? "s16.routine.saving" : saving ? "s16.memory.checkAgain" : "s16.routine.sheet.save")}</button><button type="button" disabled={!!saving} onClick={edit}>{t("s16.routine.sheet.edit")}</button></div>
+        <div className="memory-actions">{saving && !busy && <p className="limits" role="status">{t("s16.routine.unknown")}</p>}<button type="button" className="primary" disabled={busy} onClick={() => void save()}>{t(busy ? "s16.routine.saving" : saving ? "s16.memory.checkAgain" : proposal.automaticSchedule ? "s16.routine.enableSchedule" : "s16.routine.sheet.save")}</button><button type="button" disabled={!!saving} onClick={edit}>{t("s16.routine.sheet.edit")}</button></div>
       </div>}
     </div>
   </div>;

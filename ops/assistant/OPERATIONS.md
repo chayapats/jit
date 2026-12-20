@@ -72,8 +72,9 @@ verifies the manifest, store integrity, release and host binding, retains the
 original directory and leaves dispatch off. An interrupted restore can be
 retried with the same parked point. Activate starts exactly one service.
 Check owner sign-in, workspace, connections and routine status. Reconnect via
-the protected account view if needed. A pending subscription occurrence still
-needs explicit Start. Do not repeat an uncertain external action.
+the protected account view if needed. Confirmed automatic schedules run after activation under their saved misfire rules.
+A file or webhook trigger still needs explicit Start. Once an automatic schedule
+has been saved, use only releases that support routine ledger format 3. Do not repeat an uncertain external action.
 
 Points contain private controller data including the owner database and vault.
 Keep them under BASE on protected storage. They are **not export archives**.

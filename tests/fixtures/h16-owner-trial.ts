@@ -16,7 +16,7 @@ import type { CodexLoginHost } from "../../src/s16/harness/account-protocol";
 /** Real owner route, policy, chat, budget and reload with an in-memory scripted app-server and a disposable store. */
 export async function trialFixture(origin = "http://localhost:3099", reader?: import("../../src/s16/assistant/web").PublicReader,
   parserRuntime?: import("../../src/attachments/sanitizer-runtime").AttachmentSanitizerRuntime,
-  screen?: import("../../src/s15/vm/screen").VmScreenDevice) {
+  screen?: import("../../src/s15/vm/screen").VmScreenDevice, clock?: import("schway/host").HostClock) {
   const root = mkdtempSync(join(tmpdir(), "h16-chat-"));
   const db = new Database(":memory:");
   const proof = {}, revision = crypto.randomUUID(), cookie = crypto.randomUUID(), csrf = crypto.randomUUID();
@@ -32,7 +32,7 @@ export async function trialFixture(origin = "http://localhost:3099", reader?: im
     current: (kind, id) => rows.find(row => row.kind === kind && row.ref.id === id) ?? null, allows: () => true,
   };
   const vault = new ConnectionVault(join(root, "vault"), { forbidden: [join(root, "runtime")] });
-  const state = { generation: 1, now: Date.now(), balance: "0.00", account: "personal", user: "person",
+  const state = { generation: 1, now: clock?.now() ?? Date.now(), balance: "0.00", account: "personal", user: "person",
     quota: false, matched: true, negotiated: true, rollingCredits: false, checks: 0, turns: 0, choices: [] as string[], drop: false, downgrade: false, lost: false,
     childCalls: [] as { tool: string; arguments: object }[], mcpCalls: 0, appLink: "first", answer: "Synthetic answer", assistant: !!reader, offers: [] as string[][], publicQueries: [] as string[], webEvents: "normal", batch: false, missingHost: false, history: [] as string[], rpcResults: [] as number[], lastInput: "", retain: false, instruction: "", calls: [] as { tool: string; arguments: object }[], successes: [] as boolean[], warning: {} as Record<string, unknown>, moderation: {} as Record<string, unknown> };
   const host: CodexLoginHost = {
@@ -156,7 +156,7 @@ export async function trialFixture(origin = "http://localhost:3099", reader?: im
       },
     });
     return composeS15({
-      runtime: "s15", installationId: config.installationId, origin, create, directory: join(root, "runtime"),
+      runtime: "s15", ...(clock ? { clock } : {}), installationId: config.installationId, origin, create, directory: join(root, "runtime"),
       owner: { authenticate(token) { if (token !== cookie) throw new AppError("authentication_required", 401); return { proof, csrf }; },
         verifyOwner: p => p === proof ? { id: "owner", generation: state.generation, expiresAt: Date.now() + 3600000 } : null,
         generation: () => state.generation, verifyCsrf(expected, actual) { if (expected !== actual) throw new AppError("csrf_rejected", 403); } },

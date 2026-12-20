@@ -20,7 +20,7 @@ interface RoutineDraft { contract: "s16-routine-draft/v1"; conversationId; name 
   scope: { purposeId; resourceIds: string[] /* 1..16 */; access: "read" | "reversible_write" | "effect" } }
 ```
 
-- `POST /api/s16/client/routines/proposals` (body: draft) validates against the live standing policy and TEAM registrations. It returns `s16-routine-proposal/v1`: the canonical draft, the next three instants with their local reading and DST resolution, the effective purpose/resources/access and which reaction kinds the scope allows, plus `proposalHash = sha256("s16.routine.proposal.v1", { draft, ownerGeneration, policyRevision })`. Nothing is stored.
+- `POST /api/s16/client/routines/proposals` (body: draft) validates against the live standing policy and TEAM registrations. It returns `s16-routine-proposal/v1`: the canonical draft, the next three instants with their local reading and DST resolution, the effective purpose/resources/access and which reaction kinds the scope allows, plus a proposal hash over the canonical draft, owner generation, policy revision and, when offered, `automaticSchedule: true`. Nothing is stored.
 - `GET /api/s16/client/routines/options` lists the selectable purposes (standing purposes except the interpretation purpose), registered active resources with their TEAM labels, the policy expiry, defaults and fixed limits.
 - `routine.confirm { requestId, draft, proposalHash }` recomputes the proposal and saves only an identical hash (`stale_proposal` otherwise). A routine records the owner snapshot `{ ownerId, generation }`, the conversation it was set up from, the policy revision it was reviewed under, `anchor = cursor = now`, `runsUsed = 0`. At most 32 active or paused routines per owner (`routine_capacity`).
 
@@ -48,8 +48,8 @@ interface RoutineOccurrence { id /* oc_… */; routineId; seq; trigger: "schedul
   state: "pending" | "dispatching" | "submitted" | "running" | "waiting_review" | "unknown" | "needs_you" | "succeeded" | "quiet" | "failed" | "denied" | "stopped" | "refused" | "dropped"; code; requestId; … acknowledged; notified }
 ```
 
-- **One coalescing slot.** A routine has at most one `pending` occurrence. Later due instants, Run now and reaction triggers while it exists merge into it (`coalesced++`, trigger list).
-- **One obligation at a time.** The next occurrence dispatches only when nothing of the routine is `dispatching`, `submitted`, `running`, `waiting_review` or an unacknowledged `unknown`. A review wait therefore holds the routine while scheduled instants coalesce into the single pending slot.
+- **Coalescing slots.** An automatic schedule has one pending slot for clock instants and a separate slot for reactions. Repeated triggers coalesce only within the same slot. Manual routines keep one pending slot. Run now cannot claim a pending subscription occurrence.
+- **One obligation at a time.** The next occurrence dispatches only when nothing of the routine is `dispatching`, `submitted`, `running`, `waiting_review` or an unacknowledged `unknown`. Automatic schedules also wait for unresolved `needs_you` outcomes. A review wait therefore holds the routine while scheduled instants coalesce into their pending slot.
 - **Dispatch.** In one journal transaction the occurrence becomes `dispatching`, receives the deterministic CHAT request ID `ro_<occurrence>` and consumes one run. The service then calls `ConversationApplication.submitRoutine`. A process loss in between resubmits the same request ID on restart; CHAT's dedupe returns the original receipt, so exactly one responsibility exists. If CHAT refused before committing, the run is returned to the budget. Transient refusals (`conversation_unavailable`, `continuity_capacity`, `service_closed`) retry up to five times. CHAT keeps a queued request's runnable registration in process memory only, so a restarted service resubmits every `submitted`/`running` occurrence once with its original request ID, pin and the file receipts from CHAT's own saved command (never a fresh adoption); CHAT returns the original receipt and re-registers it if still queued. A `dispatching` claim that CHAT already saved is recovered the same way; if CHAT refuses to re-register it, the saved request is stopped so it settles instead of waiting forever.
 - **Owner authority.** Background dispatch and observation re-establish only the recorded owner snapshot through the protected composition seam. A changed owner generation makes the occurrence `refused` with `owner_changed` (no budget, display `blocked`); it never runs as the new owner.
 - **Budget and end.** `maxRuns` counts dispatched occurrences. No occurrence is admitted once the budget is spent or the end date passed (the pending slot is dropped). After the end date a claimed `dispatching` run is recovered only if CHAT already saved its request; otherwise it is refused with `expired` and its run returned. The routine becomes `ended` only after its outstanding run settles, so a final run can still be retried and stopped: budget spent, end date passed, or one-time schedule run with no active reaction source. Ended and stopped routines revoke their sources.
@@ -160,8 +160,14 @@ Deterministic, scripted models and protocol fixtures with a fake clock; no live 
 
 ### H16-11 · Subscription occurrences
 
-In the selected Codex composition a pending schedule, signed event or file
-revision waits for the owner. The authenticated `routine.start` command
+The personal assistant offers `automaticSchedule: true` for clock schedules.
+After confirmation, the routine ledger uses format 3 and a timer start stores
+`{ schedule: proposalHash, dueAt, revision }`. Only the clock slot may receive
+that start. No per-run Start prompt or pending notice is produced. The
+confirmed scope, revision and current subscription limits still apply at use.
+See [ADR 0142](../adr/0142-automatic-schedules.md).
+
+A legacy subscription schedule, signed event or file revision waits for the owner. The authenticated `routine.start` command
 includes the routine ID, expected revision, occurrence ID, coalesced count
 and request ID. The owner command and debit commit together before CHAT.
 A changed slot needs a fresh review. Run now can claim only its own fresh

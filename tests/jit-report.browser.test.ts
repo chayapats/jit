@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { chromium } from "playwright-core";
+import { en } from "../src/i18n/en";
 import { trialFixture } from "./fixtures/h16-owner-trial";
 
 const run = process.env.JIT_S16_BROWSER_TESTS === "1" ? test : test.skip;
@@ -80,7 +81,16 @@ run("first file, reviewed method, another file draft, correction, rollback and r
     await options();
     await sheet.locator(".schedule-method").click();
     await page.locator(".routine-sheet").waitFor();
-    expect(await page.locator(".routine-sheet").innerText()).not.toContain("Jit-sample.csv");
+    const schedule = page.locator(".routine-sheet");
+    expect(await schedule.innerText()).not.toContain("Campaign.csv");
+    await schedule.getByRole("button", { name: en["s16.routine.sheet.review"], exact: true }).click();
+    await schedule.getByText(en["s16.routine.automatic"], { exact: true }).waitFor();
+    await schedule.getByRole("button", { name: en["s16.routine.enableSchedule"], exact: true }).click();
+    await schedule.waitFor({ state: "hidden" });
+    await page.getByRole("button", { name: en["s16.routine.pause"], exact: true }).waitFor();
+    expect(await page.getByRole("button", { name: en["s16.routine.start"], exact: true }).count()).toBe(0);
+    expect((await (await f.request("routines")).json()).routines[0].routine.automaticSchedule).toBe(true);
+    expect(f.state.turns).toBe(2);
     await page.goto(origin + "/s16/chat/conversation");
     await options();
     await sheet.locator(".disable-method").click();
