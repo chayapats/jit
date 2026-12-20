@@ -90,6 +90,8 @@ export async function openCodexSession(input: CodexAttempt): Promise<HarnessSess
     if (!closed) {
       closed = true;
       clearTimeout(timer);
+      clearTimeout(flushTimer);
+      pendingText = undefined;
       signal.removeEventListener("abort", fail);
       callbacks.clear();
       const error = new Error(dispatched ? "harness_outcome_unknown" : "harness_unavailable");
@@ -114,7 +116,37 @@ export async function openCodexSession(input: CodexAttempt): Promise<HarnessSess
     send({ id: n, method, params });
     return response.promise;
   }
+  // A native read can contain hundreds of tiny deltas. Charge contiguous text
+  // in bounded chunks before the consumer journals it, preserving item order,
+  // callback boundaries and the existing queue limit for distinct events.
+  let pendingText: Extract<HarnessObservation, { type: "text" }> | undefined;
+  let flushTimer: ReturnType<typeof setTimeout> | undefined;
+  let textBytes = 0;
+  function flushText() {
+    clearTimeout(flushTimer);
+    flushTimer = undefined;
+    const chunk = pendingText;
+    pendingText = undefined;
+    textBytes = 0;
+    if (chunk && !closed) enqueue(chunk);
+  }
   function emit(data: HarnessObservation) {
+    if (data.type !== "text") {
+      flushText();
+      enqueue(data);
+      return;
+    }
+    if (!data.delta.isWellFormed()) throw new Error("invalid_text");
+    const size = Buffer.byteLength(data.delta);
+    if (pendingText && (pendingText.itemId !== data.itemId || textBytes + size > 2048)) flushText();
+    if (!pendingText) {
+      pendingText = data;
+      flushTimer = setTimeout(() => { try { flushText(); } catch { fail(); } }, 16);
+    } else pendingText.delta += data.delta;
+    textBytes += size;
+    if (textBytes >= 2048) flushText();
+  }
+  function enqueue(data: HarnessObservation) {
     if ((stream.desiredSize ?? 0) < 1) throw new Error("overflow");
     stream.enqueue({ ...data, instanceId, attemptId, sequence: ++sequence, threadId, turnId });
   }

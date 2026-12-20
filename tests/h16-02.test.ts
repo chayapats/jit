@@ -146,3 +146,16 @@ test("abort while waiting for a start acknowledgement fences further submission"
   await session.close();
   expect(active.size).toBe(0);
 });
+
+test("a burst of short Unicode deltas preserves exact message boundaries and bytes", async () => {
+  const session = await open("burst");
+  try {
+    await session.startTurn("hello");
+    const events = await collect(session);
+    expect(events.at(-1)).toMatchObject({ type: "terminal", status: "completed" });
+    const text = events.filter(event => event.type === "text");
+    expect(text.filter(event => event.itemId === "intro").map(event => event.delta).join("")).toBe("café ".repeat(80));
+    expect(text.filter(event => event.itemId === "answer").map(event => event.delta).join("")).toBe("café ".repeat(240));
+    expect(events.map(e => e.sequence)).toEqual(events.map((_, i) => i + 1));
+  } finally { await session.close(); }
+});
