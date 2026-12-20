@@ -1,0 +1,6 @@
+#!/bin/sh
+set -eu
+umask 077
+test "$#" -ge 2 && test -d "$2" || { echo "Usage: jit ACTION BASE [RELEASE_OR_POINT] [PROFILES]" >&2; exit 2; }
+dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+exec /usr/bin/flock -n -E 75 "$2" bun "$dir/manage.ts" "$@"

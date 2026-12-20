@@ -1,0 +1,131 @@
+import { createHash, randomUUID } from "node:crypto";
+import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, unlinkSync, writeFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { AssistantOperations, type AssistantHost } from "./operations";
+
+const unit = "jit-s16.service", unitDir = "/etc/systemd/system", conf = unitDir + "/" + unit + ".d/60-assistant-release.conf";
+const read = (path: string) => readFileSync(path, "utf8");
+const check = (ok: unknown, code: string) => { if (!ok) throw new Error(code); };
+function exec(args: string[], optional = false) {
+  const p = Bun.spawnSync(args, { stderr: "pipe", stdout: "pipe" });
+  if (!optional) check(p.success, "failed_" + args[0]!.split("/").pop());
+  return p.stdout.toString().trim();
+}
+const admin = (...args: string[]) => exec(["/usr/bin/sudo", "-n", ...args]);
+const system = (...args: string[]) => admin("/usr/bin/systemctl", ...args);
+const show = (key: string) => exec(["/usr/bin/systemctl", "show", unit, "--value", "-p", key]);
+function put(path: string, text: string) {
+  const temp = path + "." + randomUUID();
+  const p = Bun.spawnSync(["/usr/bin/sudo", "-n", "/usr/bin/tee", temp],
+    { stdin: Buffer.from(text), stdout: "pipe", stderr: "pipe" });
+  check(p.success && p.stdout.toString() === text, "install_failed");
+  admin("/usr/bin/chmod", "0644", temp);
+  admin("/usr/bin/mv", "-T", temp, path);
+}
+function location(path: string) {
+  check(/^\/[a-zA-Z0-9_.\/-]+$/.test(path) && resolve(path) === realpathSync(path) && lstatSync(path).isDirectory(), "invalid_path");
+  return path;
+}
+function release(base: string, key: string) {
+  check(/^[A-Za-z0-9_-]{6,80}$/.test(key), "invalid_release");
+  const path = location(join(base, "releases", key));
+  for (const file of ["ops/assistant/serve.ts", "src/s16/http.ts", "bun.lock", "package.json"])
+    check(lstatSync(join(path, file)).isFile(), "incomplete_release");
+  check(existsSync(join(path, "node_modules/schway")), "install_frozen_dependencies");
+  return path;
+}
+function hostFor(base: string): AssistantHost {
+  const hold = join(base, "recovery.hold");
+  const configured = () => {
+    const current = show("WorkingDirectory"), key = current.split("/").pop()!;
+    check(release(base, key) === current && read(conf).includes(current + "/ops/assistant/serve.ts serve " + base + " "), "wrong_installation");
+    return key;
+  };
+  const reachable = () => {
+    if (show("ActiveState") !== "active") return false;
+    const target = new URL(read(join(base, "https-origin")).trim());
+    check(target.protocol === "https:" && /^[a-z0-9.-]+$/.test(target.hostname), "bad_origin");
+    const request = (suffix: string) => exec(["/usr/bin/curl", "--silent", "--noproxy", "*", "--max-time", "3", "--resolve",
+      target.hostname + ":3016:127.0.0.1", "-H", "Host: " + target.host, "-o", "/dev/null", "-w", "%{http_code}",
+      "https://" + target.hostname + ":3016" + suffix], true);
+    return request("/s14/login") === "200" && request("/api/s16/client/bootstrap") === "401";
+  };
+  return {
+    release: configured,
+    select(key) {
+      const old = release(base, configured()), next = release(base, key);
+      const source = read(conf);
+      check(source.split(old).length === 3 && source.includes("WorkingDirectory=" + old + "\n"), "unrecognized_unit");
+      check(read(old + "/bun.lock") === read(next + "/bun.lock"), "dependency_change_requires_review");
+      put(conf, source.replaceAll(old, next)); system("daemon-reload");
+      check(configured() === key, "selection_failed");
+    },
+    stopped: () => show("MainPID") === "0" && ["failed", "inactive"].includes(show("ActiveState")),
+    stop() { system("stop", unit); },
+    start() { system("reset-failed", unit); system("start", unit); },
+    async healthy() {
+      for (let i = 0; i < 30; i++) { if (reachable()) return true; await Bun.sleep(500); }
+      return false;
+    },
+    fence(held) {
+      if (held) {
+        const gate = unitDir + "/" + unit + ".d/61-maintenance.conf";
+        const condition = "[Unit]\nConditionPathExists=!" + hold + "\n";
+        if (!existsSync(gate)) { put(gate, condition); system("daemon-reload"); }
+        check(read(gate) === condition, "maintenance_conflict");
+        writeFileSync(hold, "paused\n", { mode: 0o600, flag: "wx" });
+      }
+      else if (existsSync(hold)) unlinkSync(hold);
+    },
+    binding() {
+      const hash = createHash("sha256");
+      hash.update(read("/etc/machine-id")).update(base);
+      for (const key of ["https-origin", "files.json", "vmm.json"]) if (existsSync(join(base, key))) hash.update(read(join(base, key)));
+      return hash.digest("hex");
+    }
+  };
+}
+async function main() {
+  process.umask(0o077);
+  check(process.platform === "linux" && process.getuid!() !== 0, "use_service_account");
+  const [action, dir, key, profiles] = process.argv.slice(2);
+  const base = location(dir!);
+  check(lstatSync(base).uid === process.getuid!() && !(lstatSync(base).mode & 0o077), "directory_not_private");
+  const host = hostFor(base), ops = new AssistantOperations(base, host);
+  if (action === "install") {
+    const path = release(base, key!), user = exec(["/usr/bin/id", "-un"]);
+    check(profiles && location(profiles) === profiles && !profiles.startsWith(base + "/") && !base.startsWith(profiles + "/") &&
+      profiles !== base && !(lstatSync(profiles).mode & 0o077) && lstatSync(profiles).uid === process.getuid!(), "profiles_not_private");
+    check(/^[a-z_][a-z0-9_-]*$/.test(user) && !existsSync(join(base, "trial")) && show("LoadState") === "not-found" &&
+      !existsSync(conf) && !existsSync(join(unitDir, unit)), "already_installed");
+    for (const file of ["https-origin", "bin/codex", "codex-resources/bwrap", "mobile/live/tls.crt", "mobile/live/tls.key"])
+      check(lstatSync(join(base, file)).isFile(), "installation_missing_dependency");
+    mkdirSync(join(base, "home"), { recursive: true, mode: 0o700 });
+    const bun = realpathSync(process.execPath);
+    check(/^\/[a-zA-Z0-9_.\/-]+$/.test(bun), "bad_bun_path");
+    admin("/usr/bin/install", "-d", "-m", "0755", unitDir + "/" + unit + ".d");
+    put(conf, `[Service]\nWorkingDirectory=${path}\nExecStart=\nExecStart=${bun} ${path}/ops/assistant/serve.ts serve ${base} ${profiles} 3016\n`);
+    put(join(unitDir, unit), `[Unit]\nDescription=Jit assistant\nAfter=network-online.target\n[Service]\nUser=${user}\nEnvironment=HOME=${base}/home\nUMask=0077\nLimitCORE=0\nKillMode=mixed\nTimeoutStopSec=100s\nRestart=on-failure\n[Install]\nWantedBy=multi-user.target\n`);
+    system("daemon-reload"); system("enable", "--now", unit);
+    check(await host.healthy(), "initial_setup_failed");
+    return { installed: true, release: host.release() };
+  }
+  check(show("User") === exec(["/usr/bin/id", "-un"]), "wrong_account");
+  if (action === "recover") system("daemon-reload");
+  const selected = host.release();
+  switch (action) {
+    case "doctor": return { release: selected, point: ops.state()?.point.id, phase: ops.state()?.phase ?? "unmanaged", healthy: !host.stopped() && await host.healthy(), held: existsSync(join(base, "recovery.hold")) };
+    case "verify": return ops.verify(key!);
+    case "backup": case "park": return ops.maintain(action);
+    case "update": release(base, key!); return ops.maintain("update", key!);
+    case "recover": return ops.recover();
+    case "restore": return ops.restore(key!);
+    case "activate": return ops.activate(key!);
+    default: throw new Error("unknown_action");
+  }
+}
+try { console.log(JSON.stringify(await main())); }
+catch (failure) {
+  const code = failure instanceof Error && /^[a-zA-Z0-9_]+$/.test(failure.message) ? failure.message : "operation_failed";
+  console.error(JSON.stringify({ ok: false, code })); process.exitCode = 1;
+}

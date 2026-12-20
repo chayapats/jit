@@ -27,6 +27,8 @@ const [mode, location, profiles, listenPort] = process.argv.slice(2);
 if (process.getuid!() === 0 || !location || !profiles || !["open", "serve"].includes(mode!))
   throw Error("assistant_mode");
 const base = resolve(location);
+// An offline recovery handoff must never trigger first-run initialization or dispatch.
+if (existsSync(join(base, "recovery.hold"))) throw Error("recovery_hold");
 const root = join(base, "trial"),
   port = Number(listenPort ?? 3016);
 if (!Number.isInteger(port) || port < 1024 || port > 65535) throw Error("assistant_port");
