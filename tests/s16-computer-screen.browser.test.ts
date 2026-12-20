@@ -217,6 +217,15 @@ async function checkWorkspace(engine: Browser, width: number) {
     }
     await other.close();
     await page.bringToFront();
+    await button(copy["s16.control.pause"]).click();
+    await button(copy["s16.control.resume"]).waitFor();
+    await button(copy["s16.screen.handBack"]).click();
+    await button(copy["s16.screen.takeOver"]).waitFor();
+    expect(await button(copy["s16.control.resume"]).isVisible()).toBe(true);
+    await button(copy["s16.control.resume"]).click();
+    await button(copy["s16.control.pause"]).waitFor();
+    await button(copy["s16.screen.takeOver"]).click();
+    await field.fill("unsent");
     await button(copy["s16.chat.stop"]).click();
     await page.waitForFunction(() => !document.querySelector(".workspace-request") && document.querySelector(".status-stopped"));
     await workspace.locator(".workspace-ack").waitFor();

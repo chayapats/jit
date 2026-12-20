@@ -1112,3 +1112,10 @@ main.chat-empty .transcript{margin-top:auto;min-height:auto;flex:none;display:bl
 @keyframes jit-wink{0%,100%{transform:scaleY(1)}55%{transform:scaleY(.2)}}
 @keyframes jit-nod{0%{translate:0 0}40%{translate:0 -5px;rotate:-9deg}70%{rotate:5deg}100%{translate:0 0;rotate:0deg}}
 @keyframes jit-beat{0%,100%{transform:scaleY(.45)}50%{transform:scaleY(1)}}
+
+.workspace-request{flex-wrap:wrap;gap:8px}
+.workspace-request span{flex:1 1 100px}
+.workspace-request .pause-work{color:var(--studio)}
+.workspace-request small,.work-controls small{flex:1 0 100%;order:3;color:var(--fg2);line-height:1.55}
+.workspace-request button{margin-left:0}
+.chat-view .pause-work{color:var(--ember)}

@@ -21,6 +21,7 @@ interface Props {
   onSelect(target: WorkspaceTarget): void;
   onClose(): void;
   active: ClientRequest["row"][];
+  onControl(row: ClientRequest["row"]): Promise<boolean>;
   onStop(id: string): Promise<boolean>;
 }
 
@@ -80,10 +81,27 @@ function ScreenPicker({ client, t, onFailure, onSelect, botName, botId }: Pick<P
   </section>;
 }
 
-function StopRequest({ row, t, onStop }: { row: ClientRequest["row"]; t: Copy; onStop: Props["onStop"] }) {
+/** Keep Stop independently operable even if the pause response is lost. */
+export function WorkPause({ row, t, onControl }: Pick<Props, "t" | "onControl"> & { row: ClientRequest["row"] }) {
+  const [pending, setPending] = useState(false), [failed, setFailed] = useState(false);
+  const control = row.control;
+  if (!control) return null;
+  const paused = control.state !== "available";
+  return <>
+    {control.state !== "review" && <button type="button" className="pause-work" disabled={pending} onClick={async () => {
+      setPending(true);
+      try { setFailed(!await onControl(row)); } finally { setPending(false); }
+    }}>{t(paused ? "s16.control.resume" : "s16.control.pause")}</button>}
+    {paused && <small role="status">{t(control.state === "review" ? "s16.control.review" : control.state === "paused" ? "s16.control.paused" : "s16.control.settling")}</small>}
+    {failed && <small role="alert">{t("s16.control.failed")}</small>}
+  </>;
+}
+
+function StopRequest({ row, t, onStop, onControl }: { row: ClientRequest["row"]; t: Copy; onStop: Props["onStop"]; onControl: Props["onControl"] }) {
   const [pending, setPending] = useState(false);
   return <div className="workspace-request">
     <span>{row.ownerMessage || t("s16.chat.receivedFiles")}</span>
+    <WorkPause row={row} t={t} onControl={onControl} />
     <button type="button" disabled={pending} onClick={async () => {
       setPending(true);
       try { await onStop(row.requestId); } finally { setPending(false); }
@@ -129,7 +147,7 @@ export function ChatWorkspace(props: Props) {
     </header>
     {active.length > 0 && <section className="workspace-work" aria-label={t("s16.workspace.work")}>
       <h3>{t("s16.workspace.work")}</h3>
-      {active.map(row => <StopRequest key={row.requestId} row={row} t={t} onStop={stop} />)}
+      {active.map(row => <StopRequest key={row.requestId} row={row} t={t} onStop={stop} onControl={props.onControl} />)}
     </section>}
     {stopRequested && <p role="status" className="workspace-ack">{t("s16.workspace.requested")}</p>}
     {target === "choose" ? <ScreenPicker {...props} /> :

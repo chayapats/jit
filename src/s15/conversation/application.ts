@@ -225,7 +225,7 @@ export class ConversationApplication<OwnerActor, WorkContext> {
     if (!(this.options.harness ? ["peer", "temporary", "harness"] : ["peer", "temporary"]).includes(input.kind)) throw new AppError("invalid_data");
     const receipt = this.store.transaction(() => {
       const parent = this.store.request(input.parentRequestId); this.owner(actor, parent);
-      if (this.#paused(parent)) throw new AppError("work_paused", 409);
+      if (this.isWorkPaused(parent)) throw new AppError("work_paused", 409);
       if (this.#closing) throw new AppError("conversation_unavailable", 503);
       if (parent.state !== "running" || parent.phase !== "work" || !parent.authority || !parent.intent.scope || parent.delegation || parent.code) throw new AppError("delegation_unavailable", 409);
       const children = this.store.db.query<{ state: string }, [string]>("SELECT state FROM requests WHERE json_extract(record_json,'$.delegation.parentRequestId')=?").all(parent.receipt.rootRequestId);
@@ -400,7 +400,7 @@ export class ConversationApplication<OwnerActor, WorkContext> {
       if (this.#closing) throw new AppError("conversation_unavailable", 503);
       this.store.capacity();
       const target = this.store.request(input.target); this.owner(actor, target);
-      if (this.#paused(target)) throw new AppError("work_paused", 409);
+      if (this.isWorkPaused(target)) throw new AppError("work_paused", 409);
       if (target.receipt.conversationId !== input.conversationId || target.receipt.rootRequestId !== input.target) throw new AppError("outside_scope", 403);
       const receipt: ConversationReceipt = { contract: "s15-conversation-receipt/v1", requestId: input.requestId, rootRequestId: input.target, conversationId: input.conversationId, receivedAt: this.clock.now() };
       this.store.db.query("INSERT INTO commands VALUES (?,?,?,?,?)").run(input.requestId, hash, input.target, canonical(receipt), canonical(input));
@@ -428,7 +428,7 @@ export class ConversationApplication<OwnerActor, WorkContext> {
   }
   /** Hands every still-queued steer of a live run to it, in acceptance order. */
   #deliverSteers(requestId: string): void {
-    if (this.#paused(this.store.request(requestId))) return;
+    if (this.isWorkPaused(this.store.request(requestId))) return;
     for (const row of this.store.steers(requestId)) {
       const sink = this.#steerSinks.get(requestId);
       if (!sink?.steer) return;
@@ -454,7 +454,7 @@ export class ConversationApplication<OwnerActor, WorkContext> {
     const actor = this.#steerActors.get(steerId);
     const row = this.store.db.query<{ request_id: string; state: ConversationSteerState }, [string]>("SELECT request_id,state FROM steers WHERE id=?").get(steerId);
     if (!row || (row.state !== "queued" && row.state !== "sent")) return;
-    if (!actor || this.#paused(this.store.request(row.request_id)) || this.store.request(row.request_id).state === "stopped" || this.#closing) { this.#setSteer(steerId, "unapplied"); return; }
+    if (!actor || this.isWorkPaused(this.store.request(row.request_id)) || this.store.request(row.request_id).state === "stopped" || this.#closing) { this.#setSteer(steerId, "unapplied"); return; }
     const followUp = `${steerId.slice(0, 100)}_f${digest(`s16.chat.steer.follow-up.v1\n${steerId}`).slice(0, 16)}`;
     try {
       this.store.transaction(() => {
@@ -665,7 +665,7 @@ export class ConversationApplication<OwnerActor, WorkContext> {
     if (request.memory) { if (!this.options.memory) throw new AppError("memory_context_stale", 409); this.options.memory.guard(work, request.receipt.rootRequestId); }
   }
   /** A delegated run cannot outlive a pause on its parent. Delegation depth is bounded on ingress. */
-  #paused(request: ConversationRequest): boolean {
+  isWorkPaused(request: ConversationRequest): boolean {
     for (let depth = 0; depth < 16; depth++) {
       if (request.control?.paused) return true;
       if (!request.delegation) return false;
@@ -709,7 +709,7 @@ export class ConversationApplication<OwnerActor, WorkContext> {
   }
   /** A live continuation can wait only within its original time budget. Never replay a lost call. */
   async #checkpoint(id: string, signal: AbortSignal) {
-    while (this.#paused(this.store.request(id))) {
+    while (this.isWorkPaused(this.store.request(id))) {
       if (signal.aborted) throw new AppError("aborted");
       await new Promise<void>(resolve => {
         const wake = () => { this.#pauseWaiters.delete(wake); signal.removeEventListener("abort", wake); resolve(); };
@@ -761,7 +761,7 @@ export class ConversationApplication<OwnerActor, WorkContext> {
           // Only process-local authenticated registrations are runnable after restart. Delegated children use their own
           // finite pool: a parent waiting on its children holds an ordinary slot and must not starve them.
           const delegated = delegatedPool();
-          const runnable = (id: string) => { const request = this.store.request(id); return !active.has(id) && request.state === "queued" && !this.#paused(request) && !busy.has(request.receipt.conversationId) && (request.delegation ? children.size < delegated : active.size - children.size < max); };
+          const runnable = (id: string) => { const request = this.store.request(id); return !active.has(id) && request.state === "queued" && !this.isWorkPaused(request) && !busy.has(request.receipt.conversationId) && (request.delegation ? children.size < delegated : active.size - children.size < max); };
           const id = [...this.#owners.keys()].find(runnable);
           if (id) {
             if (this.store.request(id).delegation) children.add(id);
@@ -878,7 +878,7 @@ export class ConversationApplication<OwnerActor, WorkContext> {
     const guard = (stage: "model" | "tool" | "publication" = "tool") => {
       const current = this.store.request(id);
       if (abort.signal.aborted || current.state !== "running") throw new AppError("aborted");
-      if (this.#paused(current)) throw new AppError("work_paused", 409);
+      if (this.isWorkPaused(current)) throw new AppError("work_paused", 409);
       if (current.code) throw new AppError(current.code);
       if (this.clock.now() - startedAt >= (current.phase === "interpretation" ? current.interpretation!.authority : current.authority!).limits.activeMs) throw new AppError("expired");
       this.options.policy.guard(work, stage);
@@ -1000,7 +1000,7 @@ export class ConversationApplication<OwnerActor, WorkContext> {
           current.interpretationCallAttempt = attempt; current.interpretationCalls++; this.store.save(current); return reservation;
         }), correlated: (sessionId, branchId) => { this.store.db.query("INSERT INTO native_sessions VALUES (?,?,?,?)").run(id, `interpretation_${request.interpretationAttempt ?? 1}`, sessionId, branchId); },
       });
-      if (this.#paused(this.store.request(id))) await this.#checkpoint(id, abort.signal);
+      if (this.isWorkPaused(this.store.request(id))) await this.#checkpoint(id, abort.signal);
       request = this.store.transaction(() => {
         guard("model"); const current = this.store.request(id), actor = registration!.actor;
         this.owner(actor, current);
@@ -1138,7 +1138,7 @@ export class ConversationApplication<OwnerActor, WorkContext> {
           execute: async (input, context) => {
             let slot: string | undefined;
             try {
-              if (this.#paused(this.store.request(id))) await this.#checkpoint(id, abort.signal);
+              if (this.isWorkPaused(this.store.request(id))) await this.#checkpoint(id, abort.signal);
               guard(); const inputHash = digest(canonical(input));
               slot = this.store.transaction(() => {
                 guard(); const current = this.store.request(id);
@@ -1198,7 +1198,7 @@ export class ConversationApplication<OwnerActor, WorkContext> {
         }), correlated: (sessionId, branchId) => {
           this.store.db.query("INSERT INTO native_sessions VALUES (?,?,?,?)").run(id, "work", sessionId, branchId);
         } });
-      if (this.#paused(this.store.request(id))) await this.#checkpoint(id, abort.signal);
+      if (this.isWorkPaused(this.store.request(id))) await this.#checkpoint(id, abort.signal);
       const publish = (): undefined => this.store.transaction(() => {
         guard("publication"); const current = this.store.request(id), evidence = this.store.evidence(id);
         if (current.code) throw new AppError(current.code);

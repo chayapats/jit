@@ -19,6 +19,7 @@ export interface ConversationOwnerRow {
   intentLine: "report_only" | "started_work" | "obligation_only" | "question" | null;
   scopeLine: { modelStepId?: string; authorityId: string; purposeId: string; policyRevision: number; resources: readonly string[]; access: ConversationScope["access"] } | null;
   /** Control progress never certifies completion; only observed committed evidence appears below. */
+  control?: { version: number; state: "available" | "paused" | "settling" | "review" };
   progress: { provisional: true; phase: "interpretation" | "work" | "decision"; active: boolean };
   evidence: ConversationEvidence[];
   result: { status: "done"; text: string } | null;
@@ -88,7 +89,7 @@ export function conversationOwnerView<Actor, Work>(app: ConversationApplication<
 
 /** One owner row; app.view rechecks the owner and reacquires publication guards for result and evidence. */
 function ownerRow<Actor, Work>(app: ConversationApplication<Actor, Work>, actor: Actor, id: string): ConversationOwnerRow {
-    const request = app.view(actor, id);
+    const request = app.view(actor, id), control = app.workControl(request);
     const serviceNotice = request.state === "held" && !request.slips.length &&
       (request.code === "public_search_unavailable" || request.code === "desktop_unavailable" || request.code === "desktop_incomplete")
       ? request.code : null;
@@ -107,6 +108,7 @@ function ownerRow<Actor, Work>(app: ConversationApplication<Actor, Work>, actor:
       scopeLine: request.authority && request.intent.scope ? { ...(request.computerContinuation ? { modelStepId: conversationModelStepId(request) } : {}), authorityId: request.authority.id, purposeId: request.authority.purposeId, policyRevision: request.authority.policyRevision, resources: request.authority.resources, access: request.intent.scope.access } : null,
       ...(progress ? { github: request.code === "github_follow_unavailable" ? { ...progress, state: "stalled" as const } : progress } : {}),
       ...(request.result && request.githubTarget?.mode === "inspect" ? { githubReport: true } : {}),
+      ...(control ? { control } : {}),
       progress: { provisional: true, phase: request.phase, active: request.state === "running" }, evidence: request.evidence,
       result: request.result === null ? null : { status: "done", text: request.result }, needsYou, slips: request.slips, memory: request.memory ?? null, question, ...(request.skillUses?.length ? { skills: request.skillUses } : {}),
       ...(request.fileInputs ? { files: { inputs: request.fileInputs, artifacts: request.result === null ? [] : request.artifacts ?? [] } } : {}),

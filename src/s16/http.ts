@@ -486,6 +486,17 @@ export function createS16ClientHandler<Actor, Work>(app: ConversationApplication
           return json(receipt, 202);
         }
       }
+      const control = /^\/api\/s16\/client\/requests\/([A-Za-z0-9_-]{1,128})\/(pause|resume)$/.exec(url.pathname);
+      if (control && request.method === "POST") {
+        if (url.search) throw new AppError("invalid_body");
+        const input = await body(request); exact(input, ["version"]);
+        if (typeof input.version !== "number") throw new AppError("invalid_body");
+        const current = options.authentication.authenticate(cookies[0]!.slice(options.cookieName.length + 1));
+        options.authentication.verifyCsrf(current.csrf, request.headers.get("x-csrf-token"));
+        const result = app.controlWork(current.actor, control[1]!, control[2] === "pause", input.version);
+        if (control[2] === "resume") void app.drain().catch(() => {});
+        return json(result);
+      }
       const work = /^\/api\/s16\/client\/requests\/([A-Za-z0-9_-]{1,128})(\/stop)?$/.exec(url.pathname);
       if (work && request.method === "GET" && !work[2]) {
         if (url.search) throw new AppError("invalid_body");

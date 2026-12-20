@@ -51,7 +51,7 @@ for (const [name, engine, executablePath] of [
       await page.locator(".search-options > summary").click();
       expect(await page.locator(".memory-filters").isVisible()).toBe(true);
       await page.locator(".header-chat").click();
-      await page.locator(".welcome-art").waitFor();
+      await page.locator(".empty-mark").waitFor();
       await page.locator(".menu-toggle").click();
       expect(await page.locator(".rail .tool-menu,.rail .bot,.rail .manage-helpers").count()).toBe(0);
       await page.locator(".settings-entry").click();
@@ -115,7 +115,7 @@ for (const [name, engine, executablePath] of [
       expect(await page.locator(".children .child-card").isVisible()).toBe(false);
       expect(page.url()).toBe(chat);
       await page.locator(".rail-new").click();
-      await page.locator(".welcome-art").waitFor();
+      await page.locator(".empty-mark").waitFor();
       expect(await page.locator(".talk-to").count()).toBe(0);
       expect(await page.locator(".chat-title h1").innerText()).toBe("Jit");
     } finally { await f.close(); server.stop(true); await browser.close(); }
@@ -341,7 +341,7 @@ for (const [name, engine, executablePath] of [
         await page.setViewportSize({ width, height: 780 });
         await view.click();
         if (width === 1440) {
-          const wake = dialog.getByRole("button", { name: th["s16.computers.wake"] });
+          const wake = dialog.getByRole("button", { name: new RegExp(th["s16.computers.wake"]) });
           await wake.waitFor();
           expect(wakes).toBe(0);
           await wake.click();

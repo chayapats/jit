@@ -390,6 +390,11 @@ export class JitClient {
     if (!record(data) || data.contract !== "s16-native-notification-device/v1" || typeof data.subscribed !== "boolean" || Object.keys(data).sort().join() !== "contract,subscribed") return invalid();
     return data as unknown as NativeNotificationDevice;
   }
+  /** Send one revision-bound work control, without retrying an ambiguous acknowledgement. */
+  async controlWork(requestId: string, paused: boolean, version: number): Promise<void> {
+    const result = await this.call(`/requests/${id(requestId)}/${paused ? "pause" : "resume"}`, "POST", { version }, undefined, requestId);
+    if (!record(result) || result.version !== version + 1 || !(paused ? ["paused", "settling"].includes(String(result.state)) : result.state === "available")) invalid();
+  }
   /** Stops only the named work. The acknowledgement does not certify external process/effect settlement. */
   async stop(requestId: string, signal?: AbortSignal): Promise<void> {
     const data = await this.call(`/requests/${id(requestId)}/stop`, "POST", {}, signal, requestId);

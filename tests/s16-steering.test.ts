@@ -207,3 +207,46 @@ test("steering refuses foreign targets, other conversations and malformed comman
   expect(() => f.app.steer(f.actor, { ...steer(work.requestId, "x"), authority: "all" })).toThrow();
   expect(() => f.app.steer(f.actor, steer(work.requestId, "  "))).toThrow("invalid_text");
 });
+
+test("paused dispatch survives a fresh store and a stale resume never releases a newer pause", async () => {
+  const f = fixture(), work = message("Create hello.txt containing hello.");
+  const id = work.requestId;
+  f.app.submit(f.actor, work);
+  expect(() => f.app.controlWork({ ownerId: "owner" }, id, true, 0)).toThrow();
+  expect(f.app.controlWork(f.actor, id, true, 0).state).toBe("paused");
+  f.app.submit(f.actor, work);
+  await f.app.drain();
+  expect(f.counts().calls).toBe(0);
+  f.store.close();
+  const next = new ConversationStore(f.path, "fixture"); stores.push(next);
+  const app = new ConversationApplication(next, f.appOptions);
+  expect(app.workControl(app.view(f.actor, id))).toEqual({ version: 1, state: "paused" });
+  app.controlWork(f.actor, id, false, 1);
+  app.controlWork(f.actor, id, true, 2);
+  expect(() => app.controlWork(f.actor, id, false, 1)).toThrow();
+  await app.drain(); expect(f.counts().turn).toBe(0);
+  app.controlWork(f.actor, id, false, 3);
+  await app.drain(); await app.drain();
+  expect(f.counts().calls).toBe(1);
+  expect(app.view(f.actor, id).state).toBe("completed");
+});
+
+test("a paused live model cannot submit a new write or steer until the owner resumes", async () => {
+  const entered = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
+  const f = fixture({ async turns(turn) {
+    if (turn > 1) return [{ type: "text", text: "Done." }];
+    entered.resolve(); await release.promise;
+    return [{ type: "tool_call", id: "write1", name: "write_file", arguments: {} }];
+  } });
+  const work = message("Create hello.txt containing hello.");
+  f.app.submit(f.actor, work);
+  const draining = f.app.drain();
+  await entered.promise;
+  expect(f.app.controlWork(f.actor, work.requestId, true, 0).state).toBe("settling");
+  expect(() => f.app.steer(f.actor, steer(work.requestId, "Also change the file."))).toThrow();
+  release.resolve(); await settle();
+  expect(f.counts().calls).toBe(0);
+  f.app.controlWork(f.actor, work.requestId, false, 1);
+  await draining;
+  expect(f.counts().calls).toBe(1);
+});
