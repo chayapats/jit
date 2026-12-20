@@ -57,7 +57,7 @@ test("a missing profile binding cannot reuse the previous policy revision", asyn
     cpSync(join(image, "trial"), dir, { recursive: true });
     rmSync(join(dir, "owner/workspace-binding"));
     const f = await trialFixture(undefined, { lookup: async () => null }, undefined, undefined, undefined, undefined,
-      { root: realpathSync(dir), create: false });
+      { storage: { root: realpathSync(dir), create: false } });
     try {
       const previous = f.service.policy.owner.current(f.owner())!;
       const { revision } = await (await f.request("codex-account")).json();

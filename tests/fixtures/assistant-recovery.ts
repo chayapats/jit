@@ -13,7 +13,7 @@ type Fixture = Awaited<ReturnType<typeof trialFixture>>;
 const privateDir = (path: string) => mkdirSync(path, { mode: 0o700 });
 const read = (file: string) => readFileSync(file, "utf8");
 const make = (root: string, create: boolean) => trialFixture(undefined, { lookup: async () => null },
-  undefined, undefined, undefined, undefined, { root, create });
+  undefined, undefined, undefined, undefined, { storage: { root, create } });
 const text = "Campaign saves increased from 100 to 128.";
 async function json(f: Fixture, path: string, body?: object) {
   const response = await f.request(path, body);
