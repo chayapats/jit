@@ -105,6 +105,15 @@ A reaction source belongs to exactly one routine (≤8 active). Its delivery is 
 
 ### Ingress
 
+An installation can opt into a separate public HTTPS delivery origin under
+[ADR 0142](../adr/0142-automatic-schedules.md). An active network source then
+includes `deliveryUrl` alongside its private relative `path`. Only the owner
+view and command response use this URL. No secret, calendar URL, session,
+assistant route or source configuration is available through the public
+listener. The dedicated endpoint accepts only HTTPS-forwarded POST with
+one signature format and calls the same receiver as private deliveries.
+See [operations](../../ops/assistant/tunnel/README.md).
+
 `POST /hooks/s16/routines/<sourceId>` on the service origin, no session. Each step refuses before the next and every refusal before a valid signature writes nothing:
 
 1. foreign `Host` → 403; not `POST` → 405; any `Origin`, `Sec-Fetch-Site` or `Cookie` → 403;
@@ -158,7 +167,7 @@ Deterministic, scripted models and protocol fixtures with a fake clock and no li
 - Notifications are in-app attention and Needs you only; Web Push delivery of routine outcomes belongs to NOTIFY16-01 [#441](https://github.com/chayapats/jit/issues/441) (S16-D10).
 - File reactions watch committed artifact lineages; host folder watching is not offered. Working-computer file output collection remains #433.
 - CI/review reactions wake a routine; they do not settle S15 WORK `ci`/`review` waits, which have no production driver yet.
-- Live GitHub webhook delivery, Linux x64/arm64 runs and owner-host activation are pending (#431/#432).
+- Record live GitHub delivery evidence separately for each installation. Linux x64/arm64 runs and owner-host activation remain tracked separately (#431/#432).
 
 ### H16-11 · Subscription occurrences
 

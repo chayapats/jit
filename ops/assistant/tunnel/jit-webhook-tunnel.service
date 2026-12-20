@@ -1,0 +1,28 @@
+[Unit]
+Description=Jit signed webhook tunnel
+Wants=network-online.target
+After=network-online.target jit-s16.service
+
+[Service]
+Type=simple
+DynamicUser=yes
+LoadCredential=config.yml:/etc/jit-webhook-tunnel/config.yml
+LoadCredential=tunnel.json:/etc/jit-webhook-tunnel/tunnel.json
+ExecStart=/opt/jit-webhook-tunnel/bin/cloudflared tunnel --no-autoupdate --config %d/config.yml --metrics 127.0.0.1:20317 run --credentials-file %d/tunnel.json
+Restart=on-failure
+RestartSec=5s
+TimeoutStopSec=40s
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+CapabilityBoundingSet=
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

@@ -20,6 +20,8 @@ import { validateVmm } from "../../src/s15/vm/vmm";
 import { githubConnectionRuntime } from "../../src/s15/github/runtime";
 import { s15GithubRecipient } from "../../src/s15/github/connection";
 import { openProvider } from "./provider";
+import { webhookHandler, webhookOrigin } from "./webhook";
+import { routineLimits } from "../../src/s16/routines/service";
 import { AppError } from "../../src/errors";
 
 process.umask(0o077);
@@ -47,6 +49,7 @@ if (
 )
   throw Error("assistant_origin_invalid");
 const host = canonical.host;
+const hooks = webhookOrigin(base, origin);
 const tlsDir = join(base, "mobile", "live");
 const tls = { cert: readFileSync(join(tlsDir, "tls.crt")), key: readFileSync(join(tlsDir, "tls.key")) };
 const create = !existsSync(root);
@@ -168,7 +171,7 @@ const options: S15CompositionOptions = {
   skills: {},
   bots: {},
   connections: { vault },
-  routines: {},
+  routines: hooks ? { webhookOrigin: hooks } : {},
   notifications: {},
   computers: { idleStopMs: 1800000 },
   ...(vmm ? { screen: {} } : {}),
@@ -248,6 +251,14 @@ const server = Bun.serve({
     }
   },
 });
+// Tunnel connections terminate on a separate loopback socket with no owner routes.
+const hookServer = hooks ? Bun.serve({
+  hostname: "127.0.0.1",
+  port: 3017,
+  idleTimeout: 10,
+  maxRequestBodySize: routineLimits.hookBodyBytes,
+  fetch: webhookHandler(hooks, (id, request) => service.routines!.receive(id, request), () => service.drain()),
+}) : null;
 if (create) writeFileSync(join(root, "complete"), "s16-owner\n", { flag: "wx" });
 // Provision the default computer only after explicit workspace enrollment. A failed setup
 // stays visible for review. Neither a page read nor a model response triggers a retry.
@@ -272,6 +283,7 @@ const drain = setInterval(() => {
 }, 1000);
 async function shutdown() {
   clearInterval(drain);
+  await hookServer?.stop(false);
   await server.stop(false);
   await service.close();
   await owner.signIns.close();

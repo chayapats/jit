@@ -154,7 +154,7 @@ export class RoutineService<Actor> {
     const next = routine.state === "active" && routine.draft.schedule && summary.remainingRuns > 0 ? upcoming(routine.draft.schedule, routine.draft.timezone, routine.anchor, routine.cursor, Math.min(3, summary.remainingRuns), routine.draft.limits.endsAt) : [];
     const occurrences = this.occurrences(routine.id).reverse().slice(0, routineLimits.history);
     for (const row of occurrences) if (row.state === "pending" && this.options.requireOwnerStart && !this.#automatic(routine, row)) row.code = "owner_start_required";
-    return { contract: "s16-client-routine/v1", ...(this.#automaticReactions ? { automaticReactions: true as const } : {}), summary, next, occurrences, sources: this.sources(routine.id).map(source => this.#sourceView(source)) };
+    return { contract: "s16-client-routine/v1", ...(this.#automaticReactions ? { automaticReactions: true as const } : {}), summary, next, occurrences, sources: this.sources(routine.id).map(source => this.#delivery(this.#sourceView(source))) };
   }
   #summary(routine: Routine): RoutineSummary {
     const rows = this.occurrences(routine.id), pending = rows.filter(row => row.state === "pending"), last = rows.filter(row => row.state !== "pending").at(-1) ?? null;
@@ -166,6 +166,12 @@ export class RoutineService<Actor> {
     return { routine: structuredClone(routine), display, next: next && next.at < routine.draft.limits.endsAt ? next : null, remainingRuns, last, sources: this.sources(routine.id).filter(source => source.state === "active").length };
   }
   #sourceView(source: RoutineSource): RoutineSourceView { return { ...structuredClone(source), path: source.kind === "artifact" || source.state !== "active" ? null : `/hooks/s16/routines/${source.id}` }; }
+
+  // Public URLs are presentation state. Keep them out of command receipts saved in the journal.
+  #delivery(source: RoutineSourceView): RoutineSourceView {
+    return source.path && this.options.webhookOrigin
+      ? { ...source, deliveryUrl: this.options.webhookOrigin + source.path } : source;
+  }
 
   // ---------------------------------------------------------------- owner commands
   /** Exact owner command: Web session only, revisioned, idempotent by request ID and replay-safe for secrets. */
@@ -180,7 +186,7 @@ export class RoutineService<Actor> {
       minted = { secret: result.secret, url: result.url };
       return { ...result, secret: null, url: null } satisfies RoutineReceipt;
     })));
-    return { ...receipt, secret: minted.secret, url: minted.url };
+    return { ...receipt, source: receipt.source && this.#delivery(receipt.source), secret: minted.secret, url: minted.url };
   }
   #execute(actor: Actor, owner: { ownerId: string; generation: number }, kind: string, raw: Record<string, unknown>): RoutineReceipt {
     const now = this.now(), receipt = (routine: Routine | null, extra: Partial<RoutineReceipt> = {}): RoutineReceipt => ({ contract: "s16-routine-receipt/v1", routine: routine ? structuredClone(routine) : null, source: null, secret: null, feed: null, url: null, ...extra });

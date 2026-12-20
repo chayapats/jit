@@ -74,9 +74,9 @@ retried with the same parked point. Activate starts exactly one service.
 Check owner sign-in, workspace, connections and routine status. Reconnect via
 the protected account view if needed. Confirmed automatic schedules run after activation under their saved misfire rules.
 Newly enabled sources automatically start on verified deliveries or revisions of the selected file.
-The sender needs network access to the displayed HTTPS endpoint. The listener accepts
-`POST /hooks/s16/routines/rs_<32 lowercase hex digits>` and rejects browser credentials.
-Keep the existing private network boundary. The release opens no new port.
+By default senders must reach the private origin. To make only signed routine
+deliveries public, follow [the tunnel guide](tunnel/README.md). The optional receiver
+binds a separate loopback port with no route to the owner application.
 Legacy manual sources retain their original behavior. Use a release that supports
 routine ledger format 3 after saving an automatic schedule and format 4 after enabling
 an automatic source. Do not repeat an uncertain external action.

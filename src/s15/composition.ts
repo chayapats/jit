@@ -108,7 +108,7 @@ export interface S15CompositionOptions {
   recurring?: RecurringRuleOptions;
   /** Explicit S16 routines (`s16-routines/v1`): owner-confirmed schedules and signed/file reactions. Opt-in; it adds
    * `routines.sqlite` and changes no installed standing policy. `feedLabel` names calendar events when routine names stay private. */
-  routines?: { feedLabel?: string };
+  routines?: { feedLabel?: string; webhookOrigin?: string };
   /** Explicit S16 Web Push (`s16-notifications/v1`). Opt-in; it adds `notifications.sqlite` and a VAPID key file that is
    * created on first use, and changes no installed standing policy. `fetch` is the push transport (tests inject a fake
    * push service); `resultAfterMs` is how long a request must take before its finished result is announced. */
@@ -821,6 +821,7 @@ export async function composeS15(options: S15CompositionOptions) {
       },
       conversation: { submitRoutine: (actor, command, pin) => conversation.submitRoutine(actor, command, pin), row: (actor, id) => conversationRequestView(conversation, actor, id), stop: (actor, id) => conversation.stop(actor, id), saved: id => store.db.query('SELECT 1 FROM requests WHERE id=?').get(id) !== null },
       ...(files ? { files: { committed: (actor: OwnerActor) => committedArtifacts(conversation, files!, actor).map(item => ({ artifact: item.artifact, parents: item.parents.map(parent => parent.id) })), adopt: (actor: OwnerActor, input: import('../s16/files/types').FileArtifactInputCommand) => files!.adoptArtifact(actor, input) } } : {}),
+      ...(options.routines.webhookOrigin ? { webhookOrigin: options.routines.webhookOrigin } : {}),
       ...(options.routines.feedLabel ? { feedLabel: options.routines.feedLabel } : {}) }) : undefined;
     if (routines) cleanup.push(() => routines.close());
     // S16 Web Push: notices are derived from CHAT's immutable event journal and settled routine outcomes, each read as its

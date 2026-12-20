@@ -8,7 +8,7 @@ run("first file, reviewed method, another file draft, correction, rollback and r
   const browser = await chromium.launch({ executablePath: process.env.JIT_BROWSER_EXECUTABLE! });
   const server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: req => f.service.fetch(req) });
   const origin = server.url.origin;
-  const f = await trialFixture(origin, { lookup: async () => null });
+  const f = await trialFixture(origin, { lookup: async () => null }, undefined, undefined, undefined, "https://hooks.example.org");
   try {
     const { revision } = await (await f.request("codex-account")).json();
     expect((await f.request("codex-account", { action: "enableWorkspace", revision })).ok).toBe(true);
@@ -98,6 +98,9 @@ run("first file, reviewed method, another file draft, correction, rollback and r
     const { routines } = await (await f.request("routines")).json();
     const detail = await (await f.request("routines/" + routines[0].routine.id)).json();
     expect(detail.sources[0].automatic).toBe(true);
+    const expected = "https://hooks.example.org" + detail.sources[0].path;
+    expect(await page.locator(".routine-secret code").first().innerText()).toBe(expected);
+    expect(await page.locator(".routine-source code").first().innerText()).toBe(expected);
     expect(f.state.turns).toBe(2);
     await page.goto(origin + "/s16/chat/conversation");
     await options();

@@ -16,7 +16,7 @@ import type { CodexLoginHost } from "../../src/s16/harness/account-protocol";
 /** Real owner route, policy, chat, budget and reload with an in-memory scripted app-server and a disposable store. */
 export async function trialFixture(origin = "http://localhost:3099", reader?: import("../../src/s16/assistant/web").PublicReader,
   parserRuntime?: import("../../src/attachments/sanitizer-runtime").AttachmentSanitizerRuntime,
-  screen?: import("../../src/s15/vm/screen").VmScreenDevice, clock?: import("schway/host").HostClock) {
+  screen?: import("../../src/s15/vm/screen").VmScreenDevice, clock?: import("schway/host").HostClock, webhookOrigin?: string) {
   const root = mkdtempSync(join(tmpdir(), "h16-chat-"));
   const db = new Database(":memory:");
   const proof = {}, revision = crypto.randomUUID(), cookie = crypto.randomUUID(), csrf = crypto.randomUUID();
@@ -164,7 +164,7 @@ export async function trialFixture(origin = "http://localhost:3099", reader?: im
       disclosure: trialDisclosure(config.disclosure!, route, catalogs, undefined, trial.approvals),
       codexAccount: trial.account, codexChat: trial.chat, proposedPolicy: null, ...(reader ? { defaultPolicy: { concurrency: 2 } } : {}),
       subscriptionModels: s15SubscriptionModels(trial.chat.registry.list, state.assistant ? 2 : 1), team: { maxConcurrentOperations: 1, retention: work => state.retain ? { kind: "bot", botId: work.request.bot.id, origin: "s15" } : null },
-      files: { memory: true, ...(parserRuntime ? { parserRuntime, imageProbes: [] } : {}) }, bots: {}, skills: {}, connections: { vault }, routines: {}, notifications: {}, computers: { idleStopMs: 1800000 },
+      files: { memory: true, ...(parserRuntime ? { parserRuntime, imageProbes: [] } : {}) }, bots: {}, skills: {}, connections: { vault }, routines: webhookOrigin ? { webhookOrigin } : {}, notifications: {}, computers: { idleStopMs: 1800000 },
       ...(screen ? { screen: {} } : {}),
       vm: { id: config.vm.id, resource: config.vm.resource, managers: new Map<string, import("../../src/s15/vm/types").VmManagement>(), managementVault: vault,
         upperBound: () => config.vm.upperBound, destination: () => null },

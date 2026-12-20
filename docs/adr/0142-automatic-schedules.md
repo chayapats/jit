@@ -18,6 +18,15 @@ The authenticated owner enables a signed webhook, selected GitHub event or watch
 
 One occurrence runs at a time. Outstanding approvals and unacknowledged unknown effects block the next run. Keep Stop and Pause available. Resume skips times and file revisions missed while paused. Rotation and revocation invalidate pending work for the affected source. Downtime follows the selected skip or coalesce policy. A committed request retains its identity across restart. Never submit a second copy of a saved result.
 
+## Optional public delivery
+
+The owner authorized a Cloudflare Tunnel for signed events in [#529](https://github.com/chayapats/jit/issues/529).
+The tunnel points to a dedicated loopback listener that can call only the
+routine receiver. Deny unmatched paths both at the connector and at the
+listener. Retain signature verification, no browser credentials, owner-only
+source creation, and the private application origin. A missing configuration
+keeps public delivery off. Keep the connector credential outside Jit.
+
 ## Upgrade and recovery
 
 A confirmed automatic schedule stamps the routine ledger as format 3. Enabling an automatic source requires format 4. The assistant reads formats 1 through 4 and never lowers the version. An older runtime must refuse the new format. Use a compatible release for recovery and never rewind policy or scheduling state. Pausing a schedule preserves its remaining limits. Stopping it permanently retires future occurrences.

@@ -75,7 +75,7 @@ export interface RoutineSource {
   createdAt: number; rotatedAt: number | null; revokedAt: number | null; stats: RoutineSourceStats;
 }
 /** Owner-facing source view: a path to configure, never the secret or its derivation key. */
-export interface RoutineSourceView extends RoutineSource { path: string | null }
+export interface RoutineSourceView extends RoutineSource { path: string | null; deliveryUrl?: string }
 /** Installation feed state; only the SHA-256 of the token is kept. */
 export interface RoutineFeedView { contract: "s16-routine-feed/v1"; enabled: boolean; names: boolean; revision: number; updatedAt: number | null }
 /** List row with derived display state; reading it starts nothing. */
@@ -114,4 +114,6 @@ export interface RoutineServiceOptions<Actor> {
   files?: { committed(actor: Actor): { artifact: FileArtifact; parents: string[] }[]; adopt(actor: Actor, input: FileArtifactInputCommand): FileUpload };
   /** Calendar summary used when the owner has not chosen to publish routine names. */
   feedLabel?: string;
+  /** Separate public HTTPS origin for delivery URLs only. */
+  webhookOrigin?: string;
 }

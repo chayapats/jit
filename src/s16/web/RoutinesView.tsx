@@ -71,7 +71,7 @@ export function RoutinesView({ client, t, locale, available, artifacts, initialR
     try {
       const receipt = await client.routineCommand({ ...body, requestId });
       setNotice({ state: "done", message: body.kind === "routine.confirm" ? "s16.routine.saved" : "s16.routine.updated" });
-      if (receipt.secret && receipt.source?.path) setMinted({ kind: "secret", secret: receipt.secret, url: client.origin + receipt.source.path, source: receipt.source });
+      if (receipt.secret && receipt.source?.path) setMinted({ kind: "secret", secret: receipt.secret, url: receipt.source.deliveryUrl ?? client.origin + receipt.source.path, source: receipt.source });
       else if (receipt.url) setMinted({ kind: "feed", url: receipt.url });
       setReload(value => value + 1); requestAnimationFrame(() => noticeRef.current?.focus());
       return receipt;
@@ -197,7 +197,7 @@ function Sources({ t, client, detail, artifacts, run, minted, date, onFailure }:
   return <section className="routine-sources" aria-labelledby="routine-sources-title"><h3 id="routine-sources-title">{t("s16.routine.source.title")}</h3><p className="limits">{t(detail.automaticReactions ? "s16.routine.source.autoLead" : "s16.routine.source.lead")}</p>
     {minted && <div className="notice routine-secret" role="status"><p>{t("s16.routine.source.copyOnce")}</p><dl><dt>{t("s16.routine.source.url")}</dt><dd><code>{minted.url}</code></dd><dt>{t("s16.routine.source.secret")}</dt><dd><code>{minted.secret}</code></dd></dl><p className="limits">{t(minted.source.kind === "github" ? "s16.routine.source.githubHelp" : "s16.routine.source.signedHelp")}</p></div>}
     {detail.sources.filter(source => source.state === "active").map(source => <div className="routine-source" key={source.id}><p><strong>{sourceLabel(source)}</strong></p>
-      {source.path && <p className="limits"><code>{client.origin + source.path}</code></p>}
+      {source.path && <p className="limits"><code>{source.deliveryUrl ?? client.origin + source.path}</code></p>}
       <p className="limits">{t("s16.routine.source.stats", { accepted: source.stats.accepted, coalesced: source.stats.coalesced, duplicates: source.stats.duplicates, ignored: source.stats.ignored, refused: source.stats.refused })}{source.stats.lastAt !== null && <> · {t("s16.routine.source.last", { date: date(source.stats.lastAt), outcome: source.stats.lastOutcome ?? "" })}</>}</p>
       {live && <div className="memory-actions">{source.kind !== "artifact" && <button type="button" onClick={() => void run({ kind: "routine.source.rotate", routineId: routine.id, expectedRevision: routine.revision, sourceId: source.id })}>{t("s16.routine.source.rotate")}</button>}<button type="button" className="memory-danger" onClick={() => void run({ kind: "routine.source.revoke", routineId: routine.id, expectedRevision: routine.revision, sourceId: source.id })}>{t("s16.routine.source.revoke")}</button></div>}
     </div>)}

@@ -1,0 +1,6 @@
+tunnel: TUNNEL_UUID
+ingress:
+  - hostname: HOOKS_HOST
+    path: ^/hooks/s16/routines/rs_[a-f0-9]{32}$
+    service: http://127.0.0.1:3017
+  - service: http_status:404
