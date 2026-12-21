@@ -66,10 +66,18 @@ export function visualPort(device: VmScreenDevice, options: {
 }
 
 /** Preserve the aspect ratio of both VM displays and browser viewports. */
-async function picture(png: Uint8Array, maximum: number) {
+async function picture(png: Uint8Array, maximum: number, reading: boolean) {
   const buf = Buffer.from(png.buffer, png.byteOffset, png.length);
   const w = buf.readUInt32BE(16), h = buf.readUInt32BE(20);
   if (!w || !h || w > 4096 || h > 4096 || w * h > 8388608) return refusal();
+  // Flat UIs often fit at native resolution with an indexed palette. Preserve
+  // small glyphs for observation only. Do not change the input coordinate path.
+  if (reading && w > 960 && w <= 1280 && h <= 960) {
+    for (const colors of [64, 16]) {
+      const indexed = await new Bun.Image(png).png({ palette: true, colors, dither: false, compressionLevel: 9 }).toBuffer();
+      if (indexed.length <= maximum) return { width: w, height: h, colors, url: "data:image/png;base64," + indexed.toString("base64") };
+    }
+  }
   for (const [size, quality] of [[1120, 72], [960, 62], [800, 48], [640, 36], [480, 25]] as const) {
     const width = Math.min(size, w), height = Math.max(1, Math.round(width * h / w));
     const jpeg = await new Bun.Image(png).resize(width, height).jpeg({ quality }).toBuffer();
@@ -196,7 +204,9 @@ export function visualTools(port: ConversationTools, plan: ComputerPlan, message
             const prior = view;
             view = plan.url ? Bun.CryptoHasher.hash("sha256", png, "hex") : desktopFrameKey(png);
             if (awaitingChange && awaitingChange !== view) awaitingChange = "";
-            const shot = await picture(png, Math.min(21000, Math.floor((bytes - 512) * 0.74)));
+            // Data URL including base64 and prefix must fit the 32 KiB stdio image limit.
+            const reading = plan.mode === "observe";
+            const shot = await picture(png, Math.min(reading ? 24300 : 21000, Math.floor((bytes - 512) * 0.74)), reading);
             guard();
             width = shot.width; height = shot.height; observed = true;
             images.push(shot.url);
@@ -210,8 +220,9 @@ export function visualTools(port: ConversationTools, plan: ComputerPlan, message
             }
             lastMs = now;
             const secondsLeft = Math.max(0, Math.floor((now - reportMs) / 1000));
-            const remaining = secondsLeft ? Math.min(calls, Math.max(0, Math.floor((bytes - 512) / 28672))) : 0;
+            const remaining = secondsLeft ? Math.min(calls, Math.max(0, Math.floor((bytes - 512) / (reading ? 32768 : 28672)))) : 0;
             const content = JSON.stringify({ action, status, changeUnconfirmed: !!awaitingChange, frame: ++frame, width, height, remaining, secondsLeft,
+              ...(shot.colors ? { paletteColors: shot.colors, exactColors: false } : {}),
               ...(stepMs ? { estimatedSteps: Math.min(remaining, Math.floor(secondsLeft * 1000 / stepMs)) } : {}),
               ...(prior === view ? { unchanged: true } : {}) });
             bytes -= Buffer.byteLength(content);

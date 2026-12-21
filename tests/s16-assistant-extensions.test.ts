@@ -530,3 +530,30 @@ test("a stop condition cannot turn a start condition into screen authority or pu
     expect([config.launches, searches, f.vmCalls.length]).toEqual([0, 0, 0]);
   } finally { await f.close(); }
 });
+
+test("read-only screen text retains native detail within the provider image ceiling", async () => {
+  const image = frame(0, pixels => {
+    for (let y = 0; y < 800; y++) for (let x = 0; x < 1280; x++) {
+      const i = y * (1280 * 3 + 1) + 1 + x * 3;
+      const ink = y % 16 < 9 && (x % 9 === 3 || x % 9 === 6);
+      pixels[i] = pixels[i + 1] = pixels[i + 2] = ink ? 0 : 255;
+    }
+  });
+  const port = visualTools({ tools: [], async close() {}, async cancel() {},
+    visual: { async frame() { return image; }, async send() { throw Error("unexpected input"); } },
+  }, { mode: "observe", url: null }, "Read the text on this screen");
+  port.bind(() => {});
+  port.screenBudget!(2, 40000, () => 40000);
+  try {
+    const reply = await port.tools[0]!.definition.execute({ action: "screenshot" }, {
+      workspace: { root: "/empty", launchCwd: "/empty", extraRoots: [] }, signal: new AbortController().signal,
+    });
+    expect(JSON.parse(reply.content as string)).toMatchObject({ width: 1280, height: 800, exactColors: false });
+    const [url] = port.images();
+    expect(url).toStartWith("data:image/png;base64,");
+    expect(url!.length).toBeLessThanOrEqual(32768);
+    expect(Buffer.from(url!.split(",")[1]!, "base64").readUInt32BE(16)).toBe(1280);
+    expect(port.images()).toEqual([]);
+    expect(reply.content).not.toContain("base64");
+  } finally { await port.close(); }
+});
