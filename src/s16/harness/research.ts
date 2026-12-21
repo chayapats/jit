@@ -1,7 +1,8 @@
 import { comparisonRows, derivedPercentage, supportedFigures } from "../assistant/figures";
 import { assignmentSubject, assistantHelp, compactReads, selectExtension, type Extension } from "../assistant/extensions";
 import { mixedTools, mixedTask } from "../assistant/mixed";
-import { withPythonTable } from "../assistant/python-table";
+import { analysisInput, seriesColumns } from "../assistant/series";
+import { csvBlock, withPythonTable } from "../assistant/python-table";
 import { workspaceTask, workspaceTools } from "../assistant/workspace";
 import { desktopTask, desktopTools } from "../assistant/desktop";
 import { lookupPlan } from "../assistant/lookup";
@@ -307,9 +308,12 @@ export function createResearchPort(options: Options): ResearchPort<Work> {
         for (const ref of options.sources(work.authority)) options.disclosure.read(work.actor, ref);
         if (request.research?.workspace) {
           const workspace = options.workspace;
+          const task = workspaceTask(assignmentSubject(request.command.text));
+          const analysis = analysisInput(request.command.text);
+          const isolated = !task && !!analysis && input.mode === "execute";
           if (!workspace || !owns(workspace.resource) || resources.length !== 1 || request.group || request.delegation ||
               request.routine || request.intent.hold || request.fileInputs || request.research.report || request.research.desktop ||
-              request.research.workspace !== input.mode || workspaceTask(assignmentSubject(request.command.text)) !== input.mode ||
+              request.research.workspace !== input.mode || (!isolated && task !== input.mode) ||
               work.authority.request.access !== (input.mode === "inspect" ? "read" : "reversible_write")) throw new AppError("outside_scope");
           const check = () => {
             input.guard();
@@ -324,7 +328,31 @@ export function createResearchPort(options: Options): ResearchPort<Work> {
           opened.push(computer);
           check();
           const workspacePort = workspaceTools(computer, input.mode, request.command.text);
-          if (input.mode === "execute") return withPythonTable(workspacePort, request.command.text, false);
+          if (input.mode === "execute") {
+            if (analysis && (isolated || analysis !== "inline" && options.reader?.series)) {
+              const inline = analysis === "inline" ? csvBlock(request.command.text) : undefined;
+              const port = withPythonTable(workspacePort, request.command.text, false, {
+                isolated, columns: analysis === "inline" ? inline!.columns : seriesColumns(analysis),
+                description: analysis === "inline" ? "the current supplied CSV" :
+                  "a fresh " + (analysis === "exchange" ? "ECB 90-day XML (currency units per EUR, descending days)" :
+                    "USGS global M4.5+ past-week CSV (UTC times, km depth)") +
+                  " automatically discovered and downloaded from its official HTTPS catalog on first call. Includes catalog and feed URLs, byte count, SHA256 and UTC epoch ms",
+                async load(signal, live) {
+                  check();
+                  if (analysis === "inline") return inline;
+                  const data = await options.reader?.series?.(analysis, signal, () => { live(); check(); })
+                    .catch(error => { if (error instanceof AppError) throw error; return undefined; });
+                  signal.throwIfAborted();
+                  check();
+                  return data;
+                },
+              });
+              if (isolated && (port.tools.length !== 1 || port.tools[0]!.definition.name !== "python_table"))
+                throw new AppError("tool_unavailable");
+              return port;
+            }
+            return withPythonTable(workspacePort, request.command.text, false);
+          }
           if (input.mode !== "inspect" || !options.assignments || !assistantHelp(request.command.text)) return workspacePort;
           const workers = await options.assignments.open(work, { ...input, guard: check });
           opened.push(workers);

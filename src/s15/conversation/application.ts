@@ -1,9 +1,10 @@
+import { analysisInput } from "../../s16/assistant/series";
 import { assignmentSubject, assistantDelegation, assistantHelp, joinTools } from "../../s16/assistant/extensions";
 import { previousTable, compactReference, methodObservation, taskReference } from "../../s16/assistant/continuity";
 import { cliOnly, requiresDisplay, workspaceTask } from "../../s16/assistant/workspace";
 import { mixedTask, vmDeliverable } from "../../s16/assistant/mixed";
 import { statusChoice, gameContinuation, computerPlan, type ComputerPlan } from "../../s16/assistant/computer-plan";
-import { referencesWorkingView } from "../../s16/assistant/lookup";
+import { lookupPlan, referencesWorkingView } from "../../s16/assistant/lookup";
 import { nativeTask } from "../../s16/assistant/native";
 import { desktopTask } from "../../s16/assistant/desktop";
 import { computerContinuationSection } from "../../s16/computers/continuation-source";
@@ -579,6 +580,7 @@ export class ConversationApplication<OwnerActor, WorkContext> {
     const request = this.store.request(requestId); this.owner(actor, request);
     request.actions = currentActions(this, request);
     const projected = structuredClone(request);
+    delete projected.publicTable;
     let slips: ActionSlip[] = [];
     try {
       if (request.actions.length) this.guardResearchActions(request);
@@ -1001,8 +1003,13 @@ export class ConversationApplication<OwnerActor, WorkContext> {
       const routing = eligible && harness?.computerRouting && harness.workspaceReady?.();
       const inTaskChoice = literalChoice || request.intent.hold === "conditional" && gameContinuation(request.command.text);
       const guest = eligible && !request.intent.hold ? workspaceTask(assignmentSubject(request.command.text)) : null;
-      const preferCli = !mixed && guest && cliOnly(request.command.text);
-      const chooseComputer = routing && !preferCli && (!request.intent.hold || inTaskChoice) && !nativeTask(request.command.text) &&
+      const analysis = eligible && harness?.workspaceReady?.() && !request.intent.hold && !guest && !mixed &&
+        analysisInput(request.command.text);
+      // A grounded data calculation has its own narrow port. A structured
+      // quote or public read needs no speculative screen classifier either.
+      const preferCli = !mixed && (analysis || guest && cliOnly(request.command.text));
+      const publicOnly = !guest && !mixed && cliOnly(request.command.text) && lookupPlan(request.command.text);
+      const chooseComputer = routing && !preferCli && !publicOnly && (!request.intent.hold || inTaskChoice) && !nativeTask(request.command.text) &&
         !/^(?:hi|hello|thanks|thank you|สวัสดี|ขอบคุณ)(?:ครับ|ค่ะ)?[!. ]*$/iu.test(request.command.text.trim());
       let computer: ComputerPlan | null = null;
       if (chooseComputer && ownerInstructionText(request.command.text)) {
@@ -1023,7 +1030,7 @@ export class ConversationApplication<OwnerActor, WorkContext> {
         throw new AppError("material_ambiguity");
       const desktop = chooseComputer ? !!computer : !preferCli && eligible && !request.intent.hold && !!desktopTask(request.command.text);
       if (routing && !desktop && guest && requiresDisplay(request.command.text)) throw new AppError("material_ambiguity");
-      const workspace = desktop ? null : guest;
+      const workspace = desktop ? null : analysis ? "execute" : guest;
       if ((workspace === "execute" || extension?.run) && assistantDelegation(request.command.text)) throw new AppError("outside_scope");
       const selectedWorkspace = workspaceRequest && harness?.workspaceReady?.() &&
         (request.fileInputs?.length || reportRequested || desktop || workspace) ? harness.workspaceScope?.(work!) : undefined;
@@ -1330,6 +1337,10 @@ export class ConversationApplication<OwnerActor, WorkContext> {
           const checks = [...answer?.checks ?? [], ...research?.checks?.() ?? []];
           if (current.artifacts?.length) checks.push("artifact_readback");
           if (checks.length) current.checks = checks;
+          if (current.memory && !findings?.partial && !answer?.partial) {
+            const table = research?.snapshot?.();
+            if (table) current.publicTable = table;
+          }
         }
         if (current.memory) {
           const lesson = harness?.assistant ? methodObservation(current, evidence, !!(findings?.partial || answer?.partial)) : undefined;

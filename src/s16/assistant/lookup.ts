@@ -1,6 +1,6 @@
 import { ownerInstructionText } from "../../s15/conversation/intent";
 
-const offline = /\b(?:no (?:web|internet|search)|(?:do not|don't|don’t|never) (?:use (?:the )?(?:web|internet)|search|look up|browse|go online)|offline|without (?:the web|search(?:ing)?|browsing))\b|(?:ไม่ต้อง|ห้าม|อย่า|ไม่)(?:ไป|ใช้|เปิด)?(?:ค้น|เสิร์ช|หา|เข้าเว็บ|เว็บ|อินเทอร์เน็ต|ออนไลน์)|ออฟไลน์/iu;
+export const offline = /\b(?:no (?:web|internet|search)|(?:do not|don't|don’t|never) (?:use (?:the )?(?:web|internet)|search|look up|browse|go online)|offline|without (?:the web|search(?:ing)?|browsing))\b|(?:ไม่ต้อง|ห้าม|อย่า|ไม่)(?:ไป|ใช้|เปิด)?(?:ค้น|เสิร์ช|หา|เข้าเว็บ|เว็บ|อินเทอร์เน็ต|ออนไลน์)|ออฟไลน์/iu;
 
 /** A reference to the owner's working view cannot become an implicit public topic.
  * This veto never selects a computer, grants input or overrides an explicit public query. */

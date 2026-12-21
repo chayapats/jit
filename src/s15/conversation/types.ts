@@ -198,6 +198,8 @@ export interface ConversationRequest {
   computerContinuation?: ConversationComputerContinuation;
   /** Finite diagnostic markers only. Never record a prompt, remote identifier or provider error. */
   harnessStage?: HarnessStage;
+  /** Public scalar rows only, under this published request's memory lineage. */
+  publicTable?: import("../../s16/assistant/series").PublicTable;
   launchRetries?: number;
   /** The specific observation verified by the host. Never a judgment of overall task correctness. */
   checks?: HarnessCheck[];
@@ -252,6 +254,7 @@ export interface ResearchTools extends ConversationTools {
   images(): readonly string[];
   /** Only queried after finish, before the guarded publication commit. */
   checks?(): HarnessCheck[];
+  snapshot?(): import("../../s16/assistant/series").PublicTable | undefined;
   /** Host-generated results cite actual observations and distinguish held and failed effects. */
   finish(raw: string): { text: string; partial: boolean; excerptStart?: number };
   effectsKnown(): boolean;

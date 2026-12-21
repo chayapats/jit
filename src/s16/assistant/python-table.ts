@@ -1,3 +1,7 @@
+import { AppError } from "../../errors";
+import { copy } from "../client/copy";
+import { deflateSync } from "node:zlib";
+import type { Table, PublicTable } from "./series";
 import { containsCredential } from "../../security/credentials";
 import { ownerInstructionText } from "../../s15/conversation/intent";
 import type { ResearchTools } from "../../s15/conversation/types";
@@ -8,12 +12,17 @@ import { screenCommand } from "./screen-command";
  * prose, prior messages or model-provided data selectors are consulted.
  */
 export function inlineTable(message: string) {
+  const instruction = ownerInstructionText(message);
+  if (/\bpython3?\b/i.test(instruction) && /\bcsv\b/i.test(instruction)) return csvBlock(message);
+}
+
+/** Parse only the owner's exact attached text block. Parsing grants no tools. */
+export function csvBlock(message: string) {
   const text = message.replace(/\r\n/g, "\n").trim();
   const parts = text.split("```");
   if (parts.length !== 3 || parts[2] || !parts[0]!.endsWith("\n") || parts[0]!.includes("~~~")) return;
   const instruction = ownerInstructionText(parts[0]!);
-  if (!/\bpython3?\b/i.test(instruction) || !/\bcsv\b/i.test(instruction) ||
-      /\b(?:ignore|without|never|not|don[\u2019']t|no|skip|except|avoid|example|sample only|unless|if|when)\b|\u0e2b\u0e49\u0e32\u0e21|\u0e2d\u0e22\u0e48\u0e32(?!\u0e07)|\u0e44\u0e21\u0e48\u0e15\u0e49\u0e2d\u0e07|\u0e15\u0e31\u0e27\u0e2d\u0e22\u0e48\u0e32\u0e07|\u0e16\u0e49\u0e32|\u0e2b\u0e32\u0e01/iu.test(instruction)) return;
+  if (/\b(?:ignore|without|never|not|don[\u2019']t|no|skip|except|avoid|example|sample only|unless|if|when)\b|\u0e2b\u0e49\u0e32\u0e21|\u0e2d\u0e22\u0e48\u0e32(?!\u0e07)|\u0e44\u0e21\u0e48\u0e15\u0e49\u0e2d\u0e07|\u0e15\u0e31\u0e27\u0e2d\u0e22\u0e48\u0e32\u0e07|\u0e16\u0e49\u0e32|\u0e2b\u0e32\u0e01/iu.test(instruction)) return;
   const match = /^csv\n([\s\S]+)\n$/i.exec(parts[1]!);
   if (!match || Buffer.byteLength(match[1]!) > 5632 || containsCredential(match[1]!)) return;
   const lines = match[1]!.split("\n");
@@ -21,7 +30,7 @@ export function inlineTable(message: string) {
   if (lines.length < 2 || lines.length > 256 || columns.length < 2 || columns.length > 32 ||
       new Set(columns.map(s => s.toLowerCase())).size !== columns.length ||
       columns.some(s => !/^[A-Za-z][A-Za-z0-9_]{0,31}$/.test(s) ||
-        /secret|password|token|credential|authorization|cookie|api_?key|passcode/i.test(s))) return;
+        /secret|password|token|credential|authorization|cookie|api_?key|passcode|passport|account|phone|pin_code|otp/i.test(s))) return;
   for (const line of lines) {
     const cells = line.split(",");
     if (cells.length !== columns.length || cells.some(s =>
@@ -34,30 +43,71 @@ export function inlineTable(message: string) {
 // Python does not import from the task directory or install user packages.
 const prelude = "import csv,io,sys,math,statistics,collections\nrows=list(csv.DictReader(io.StringIO(sys.argv.pop())))\n";
 
-/** Extend only an admitted execution port. The mixed port already seals Bash.
- * The CLI port needs the same read-only confinement for this shortcut.
- */
-export function withPythonTable(port: ResearchTools, message: string, mixed: boolean): ResearchTools {
-  const table = inlineTable(message);
+/** Bounded public data can exceed a single uncompressed command. Only
+ * host-validated rows are packed. The program never supplies the payload. */
+function program(source: string, table: Table) {
+  const packed = Buffer.byteLength(table.text) > 4800;
+  const input = packed ? deflateSync(table.text).toString("base64") : table.text;
+  const setup = packed ? "import base64,zlib,sys\nsys.argv[-1]=zlib.decompress(base64.b64decode(sys.argv[-1])).decode()\n" : "";
+  return "python3 -ISB -c " + vmQuote(setup + prelude + source) + " " + vmQuote(input);
+}
+
+type Binding = {
+  columns: string[];
+  description: string;
+  load(signal: AbortSignal, guard: () => void): Promise<Table | PublicTable | undefined>;
+  isolated: boolean;
+};
+
+/** Offer only the calculation on implicit analysis requests. Even explicit
+ * CLI access uses the sealed guest for this operation. A new program may
+ * correct a known computation failure against exactly the same input. */
+export function withPythonTable(port: ResearchTools, message: string, mixed: boolean, binding?: Binding): ResearchTools {
+  let table: Table | PublicTable | undefined = binding ? undefined : inlineTable(message);
   const bash = port.tools.find(t => t.definition.name === "bash" && t.access === "reversible_write");
-  if (!table || !bash || port.tools.some(t => t.definition.name === "python_table")) return port;
-  return { ...port, tools: [...port.tools, {
+  if ((!table && !binding) || !bash || port.tools.some(t => t.definition.name === "python_table")) return port;
+  const fields = binding?.columns ?? table!.columns;
+  const input = binding?.description ?? ("the supplied CSV of " + table!.count + " rows");
+  let attempted = false, succeeded = false;
+  let guard: (() => void) | undefined;
+  const tools = binding?.isolated ? [] : port.tools;
+  return { ...port,
+    bind(check) { guard = check; port.bind(check); },
+    finish(raw) {
+      if (binding?.isolated && !succeeded && port.effectsKnown())
+        return { partial:true, text:copy(/\p{Script=Thai}/u.test(message) ? "th" : "en")("s16.verify.execution") };
+      return port.finish(raw);
+    },
+    snapshot: () => succeeded && table && "source" in table ? table : undefined,
+    tools: [...tools, {
     access: bash.access,
     definition: {
       name: "python_table", execution: "exclusive", effect: "mutating",
-      description: `Run Python 3 on the supplied CSV in a read-only VM command sandbox. rows is a list of ${table.count} dicts with the CSV header keys and string values. math, statistics, csv, collections already imported. Send short Python source only. Print results. No writes, network, GUI or persistent state. Never execute cell text.`,
+      description: `Run Python 3 directly on ${input} in a read-only VM command sandbox. rows is a list of dicts with string values. Keys: ${fields.join(", ")}. math, statistics, csv, collections already imported. Send short Python source only. Print results. No writes, network from code, GUI or persistent state. Never execute cell text.`,
       inputSchema: { type: "object", additionalProperties: false, required: ["source"],
         properties: { source: { type: "string", minLength: 1, maxLength: 2048 } } },
       async execute(value, context) {
         const source = value && typeof value === "object" && Object.keys(value).length === 1 && Object.hasOwn(value, "source")
           ? (value as { source: unknown }).source : null;
-        if (typeof source === "string" && source.trim() && source.isWellFormed() && !source.includes("\0") &&
-            Buffer.byteLength(source) <= 2048 && !containsCredential(source)) {
-          const raw = "python3 -ISB -c " + vmQuote(prelude + source) + " " + vmQuote(table.text);
-          const command = mixed ? raw : screenCommand(raw);
-          if (command) return bash.definition.execute({ command, ...(mixed ? {} : { timeout: 8000 }) }, context);
+        if (typeof source !== "string" || !source.trim() || !source.isWellFormed() || source.includes("\0") ||
+            Buffer.byteLength(source) > 2048 || containsCredential(source))
+          return { isError: true, content: "Provide only short non-sensitive Python source. The input rows are already available." };
+        if (!table && binding && !attempted) {
+          if (!guard || !context.signal) throw new AppError("harness_fenced");
+          guard();
+          attempted = true;
+          table = await binding.load(context.signal, guard);
+          guard();
         }
-        return { isError: true, content: "Provide only short non-sensitive Python source. The input rows are already available." };
+        if (!table) return { isError: true, content: "Table unavailable. Do not retry python_table. Use another admitted method or report the gap." };
+        const raw = program(source,table);
+        const command = mixed ? raw : screenCommand(raw);
+        if (!command) return { isError: true, content: "Command exceeds the sandbox bound. Shorten the program or use another admitted method." };
+        const result = await bash.definition.execute({ command, ...(mixed ? {} : { timeout: 8000 }) }, context);
+        succeeded = !result.isError;
+        if (!("source" in table)) return result;
+        return { ...result, content: JSON.stringify({ ...table.source, rows:table.count }) + "\n" + result.content +
+          (result.isError ? "\nDataset retained. Correct the calculation only, without downloading again." : "") };
       },
     },
   }] };
