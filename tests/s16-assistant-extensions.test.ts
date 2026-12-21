@@ -509,3 +509,23 @@ test("repeated screenshots expose unchanged pixels and measured time capacity wi
   expect(port.checks?.()).toEqual([]);
   await port.close();
 });
+
+test("a stop condition cannot turn a start condition into screen authority or public research", async () => {
+  const control = JSON.stringify({ mode: "control", url: null });
+  expect(computerPlan(control, "Play this game on the desktop. Stop when you win.")?.mode).toBe("control");
+  for (const text of ["Play this game when ready and stop when you win", "Play the game and stop when you have permission",
+    "Play the game if authorized. Stop when you lose.", "Play the game. Stop when you win, then click a link."]) {
+    expect(computerPlan(control, text)).toBeNull();
+  }
+  let searches = 0;
+  const { f, config } = await chatFixture(undefined, { tune(options) {
+    return { ...options, computers: { idleStopMs: 1800000, sweepMs: 0 }, screen: {}, codexChat: { ...options.codexChat!, screenImages: () => true,
+      assistant: { reader: { lookup: async () => { searches++; return null; } }, fileResource: "computer", workspaceReady: () => true } } };
+  } });
+  try {
+    config.computer.mode = "control";
+    const row = await f.chat("Play the game on the working computer when I approve. Use the latest screenshot.", "conditional");
+    expect(row).toMatchObject({ state: "held", code: "owner_start_required", result: null });
+    expect([config.launches, searches, f.vmCalls.length]).toEqual([0, 0, 0]);
+  } finally { await f.close(); }
+});

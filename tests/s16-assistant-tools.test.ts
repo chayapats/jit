@@ -119,3 +119,17 @@ test("workspace tasks run shell and filesystem tools only on the admitted workin
     expect(f.vmCalls.filter(s => s === "spawn")).toHaveLength(1);
   } finally { await f.close(); }
 }, 20000);
+
+test("freshness of the working display is not a request to search or disclose it", () => {
+  for (const message of [
+    "Read the latest screenshot on the working computer and tell me the score",
+    "Check this tab for the latest technology update",
+    "Show the current window with today's headlines",
+    "Read the active tab",
+  ]) {
+    expect(lookupPlan(message)).toBeNull();
+    expect(publicTools(message)).toBeUndefined();
+  }
+  expect(lookupPlan("Latest computer news")).toMatchObject({ kind: "feed", topic: "technology" });
+  expect(publicTools("Search for screenshot software")).toBeDefined();
+});

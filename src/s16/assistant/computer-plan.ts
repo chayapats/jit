@@ -47,10 +47,12 @@ function destination(text: string, raw: string): string {
   } catch { return invalid(); }
 }
 
-/** A mid-game retry instruction is distinct from a condition on starting a task. */
+/** A terminal game outcome can stop or restart play. A condition on starting still blocks it. */
 export function gameContinuation(message: string) {
   const text = ownerInstructionText(message);
-  const start = text.replace(/(?:[,\s]+(?:and )?(?:try again|retry|restart) if (?:you lose|lost)|[,\s]*ถ้าแพ้(?:ให้)?(?:เริ่มใหม่|ลองใหม่|เล่นใหม่))[.! ]*$/iu, "");
+  // Match a closed outcome vocabulary at the end. Never discard free text after "when".
+  const stop = /(?:[,.\s]+(?:and )?stop when you (?:win|lose|win or lose)|[,.\s]*(?:แล้ว)?หยุดเมื่อ(?:ชนะ|แพ้|จบเกม))[.! ]*$/iu;
+  const start = stop.test(text) ? text.replace(stop, "") : text.replace(/(?:[,\s]+(?:and )?(?:try again|retry|restart) if (?:you lose|lost)|[,\s]*ถ้าแพ้(?:ให้)?(?:เริ่มใหม่|ลองใหม่|เล่นใหม่))[.! ]*$/iu, "");
   return start !== text && /^(?:(?:please|can you)\s+|ช่วย\s*)?(?:play\b.*\bgame\b|เล่นเกม)/iu.test(start) &&
     !/\b(?:if|unless|when|after|before|not|don't|never|or)\b|ถ้า|หาก|เมื่อ|อย่า(?!ง)|ห้าม|ไม่ต้อง|ก่อน|หลังจาก/iu.test(start);
 }

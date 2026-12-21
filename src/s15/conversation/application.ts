@@ -2,6 +2,7 @@ import { assignmentSubject, assistantDelegation, assistantHelp, joinTools } from
 import { compactReference, methodObservation, taskReference } from "../../s16/assistant/continuity";
 import { workspaceTask } from "../../s16/assistant/workspace";
 import { gameContinuation, computerPlan, type ComputerPlan } from "../../s16/assistant/computer-plan";
+import { referencesWorkingView } from "../../s16/assistant/lookup";
 import { nativeTask } from "../../s16/assistant/native";
 import { desktopTask } from "../../s16/assistant/desktop";
 import { computerContinuationSection } from "../../s16/computers/continuation-source";
@@ -1031,6 +1032,10 @@ export class ConversationApplication<OwnerActor, WorkContext> {
         previousPin = bound.pin;
       }
       const direct = !extension && personal && !desktop && !workspace && !request.fileInputs && ("web" in request.command || !reportRequested);
+      // A conditional personal screen request that did not qualify for control must
+      // not lose its hold when the general answer path replaces the interpreted intent.
+      if (direct && routing && request.intent.hold && referencesWorkingView(ownerInstructionText(request.command.text)))
+        throw new AppError("owner_start_required");
       let interpreted: { text: string };
       if (harness) {
         history = interpretationContext.messages;
