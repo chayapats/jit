@@ -164,3 +164,36 @@ test("stock news with only hosted summaries stays partial and never acquires a c
     expect(f.state.offers.flat()).not.toContain("computer_use");
   } finally { await f.close(); }
 }, 20000);
+
+test("stock feeds exclude unrelated, duplicate and stale titles before the source limit", async () => {
+  const { publicReader } = await import("../src/s16/assistant/web");
+  const now = Date.parse("2026-08-21T12:00:00Z");
+  const items = ["Meta rises - Wire", "Meta rises - Agency", ...Array(6).fill("Other stock - Meta"),
+    "META update - Local", "Meta old news"].map((title, index) =>
+      `<item><title>${title}</title><link>https://example.org/${index}</link><pubDate>${new Date(now - (index === 9 ? 40 : index) * 3600000).toUTCString()}</pubDate></item>`);
+  const reader = publicReader(async url => {
+    expect(new URL(url).searchParams.get("q")).toBe("Meta Platforms META stock news when:1d");
+    return new Response("<rss>" + items.join("") + "</rss>");
+  }, () => now);
+  const rows = await reader.lookup("Latest META stock news", new AbortController().signal);
+  expect(rows?.map(row => row.title)).toEqual(["Meta rises - Wire", "META update - Local"]);
+});
+
+test("an unsupported stock figure discards the draft and publishes only safe dated titles as partial", async () => {
+  const item = { title: "META announces a launch", excerpt: "A launch", url: "https://example.org/read", published: Date.parse("2026-08-21T12:00:00Z") };
+  const f = await trialFixture(undefined, { lookup: async () => [
+    { ...item, title: "META [8](https://wrong.example.org/)" }, item,
+    { ...item, title: "META unconfirmed", summary: true }, { ...item, title: "Unrelated stock" },
+  ] });
+  try {
+    const { revision } = await (await f.request("codex-account")).json();
+    await f.request("codex-account", { action: "enableWorkspace", revision });
+    f.state.answer = "Invented price 55555 [2].";
+    const row = await f.message("META stock news", "unverified", choice);
+    expect(row.state).toBe("partial");
+    expect(row.result?.text).toContain("META announces a launch [2]");
+    expect(row.result?.text).toContain("https://example.org/read");
+    expect(row.result?.text).not.toMatch(/55555|Invented|wrong|unconfirmed|Unrelated/);
+    expect(row.evidence).toEqual([]);
+  } finally { await f.close(); }
+}, 20000);

@@ -1,4 +1,4 @@
-import { lookupPlan, publicNews } from "./lookup";
+import { lookupPlan, newsCompany, publicNews } from "./lookup";
 import { exchange, thaiGold, weather } from "./live";
 import { AppError } from "../../errors";
 
@@ -131,6 +131,16 @@ export function publicReader(fetcher: (url: string, init: RequestInit) => Promis
       const ordered = custom && !dated ? relevant(custom, results.flat()) : results.flat();
       const unique = ordered.filter(x => !seen.has(x.url) && !!seen.add(x.url));
       if (dated) unique.sort((a, b) => b.published! - a.published!);
+      const company = dated && newsCompany(message);
+      if (company) {
+        const titles = new Set<string>();
+        return unique.filter(item => {
+          const title = item.title.toLowerCase().replace(/\s+-\s+[^-]+$/, "").trim();
+          if (!company[0].test(title) || titles.has(title)) return false;
+          titles.add(title);
+          return true;
+        }).slice(0, 6);
+      }
       const hosts = new Map<string, number>();
       const diverse = unique.filter(x => {
         const host = new URL(x.url).hostname;
@@ -141,6 +151,17 @@ export function publicReader(fetcher: (url: string, init: RequestInit) => Promis
       return [...diverse, ...unique.filter(x => !diverse.includes(x))].slice(0, 6);
     },
   };
+}
+
+/** When verification fails, discard the entire draft. Only quote dated, on-topic feed titles. */
+export function datedHeadlines(message: string, sources: readonly PublicSource[]) {
+  const company = newsCompany(message);
+  if (!company) return "";
+  return sources.flatMap(({ title, summary, published }, index) => {
+    if (summary || published == null || !Number.isFinite(published) || !company[0].test(title) ||
+        /[\[\]<>\x60*|\\\r\n]|https?:|www\./iu.test(title)) return [];
+    return ["- " + new Date(published).toISOString().slice(0, 10) + " UTC · " + title + " [" + (index + 1) + "]"];
+  }).slice(0, 3).join("\n");
 }
 
 /** Append verified source links locally so generated text cannot substitute a different destination. */

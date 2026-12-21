@@ -5879,6 +5879,7 @@ export const en: Record<MessageKey, string> = {
   "s16.assistant.specific": "Search the web",
   "s16.assistant.view": "View desktop",
   "s16.verify.news": "I could not verify every headline against a dated news feed or an article I could read.",
+  "s16.verify.headlines": "I could not confirm the details in the summary. These are the original headlines with their publication dates.",
   "s16.verify.helper": "I could not confirm all the requested independent checks.",
   "s16.verify.readback": "I could not verify the changed file. Read it back before relying on it.",
   "s16.verify.execution": "I could not confirm the requested command or test result. Check the last operation before continuing.",
