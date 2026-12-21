@@ -22,19 +22,7 @@ import { reportDefault } from "../../../src/s16/client/report";
 import type { Go } from "./Shell";
 import { Button, Icon, Item, Tool, UiText, type Ui } from "./ui";
 
-const statusKey = (state: string) =>
-  state === "done"
-    ? "s16.chat.done"
-    : ["working", "inspecting"].includes(state)
-      ? "s16.chat.working"
-      : state === "understanding"
-        ? "s16.chat.understanding"
-        : state === "received"
-          ? "s16.chat.received"
-          : state === "stopped"
-            ? "s16.chat.stopped"
-            : "s16.chat.hold";
-export { statusKey };
+import { mobileStatus, mobileWorkStatus } from "../../../src/s16/mobile/status";
 
 /** Complete immutable payload remains readable; only these current, explicit in-chat presses can decide. */
 function ExactCard({
@@ -479,154 +467,172 @@ export function Conversation({
             <Button ui={ui} label={t("s16.codex.manage")} onPress={() => go("account")} />
           </>
         )}
-        {snapshot.conversation.rows.map((row) => (
-          <View key={row.requestId} style={ui.styles.turn}>
-            {(!!row.ownerMessage || !!row.files?.inputs.length) && (
-              <View style={ui.styles.bubble}>
-                {!!row.ownerMessage && (
-                  <UiText ui={ui} selectable>
-                    {row.ownerMessage}
+        {rows
+          .filter(
+            (row) =>
+              !row.decision ||
+              !rows.some(
+                (original) =>
+                  original !== row &&
+                  original.slips.some(
+                    (slip) =>
+                      slip.action.id === row.decision!.action.id &&
+                      slip.action.revision === row.decision!.action.revision &&
+                      slip.action.actionHash === row.decision!.action.actionHash &&
+                      slip.state === "denied",
+                  ),
+              ),
+          )
+          .map((row) => (
+            <View key={row.requestId} style={ui.styles.turn}>
+              {!row.decision && (!!row.ownerMessage || !!row.files?.inputs.length) && (
+                <View style={ui.styles.bubble}>
+                  {!!row.ownerMessage && (
+                    <UiText ui={ui} selectable>
+                      {row.ownerMessage}
+                    </UiText>
+                  )}
+                  {row.files?.inputs.map((file) => (
+                    <UiText ui={ui} key={file.id} style={ui.styles.muted}>
+                      {file.name} · {file.bytes.toLocaleString(ui.locale)} bytes
+                    </UiText>
+                  ))}
+                </View>
+              )}
+              <View style={ui.styles.reply}>
+                <View style={ui.styles.status}>
+                  <Icon ui={ui} name="bloom" size={28} />
+                  <UiText ui={ui} style={ui.styles.message}>
+                    {name}
+                  </UiText>
+                  {!row.result && (
+                    <UiText ui={ui} style={[ui.styles.muted, { flexShrink: 1 }]}>
+                      {t(mobileStatus(row))}
+                    </UiText>
+                  )}
+                </View>
+                {row.result && (
+                  <Reply ui={ui} go={go} session={session} onFailure={onFailure} row={row} last={row === rows.at(-1)} />
+                )}
+                {capability.voice?.available && playback.available && row.result && (
+                  <>
+                    <Button
+                      ui={ui}
+                      secondary
+                      compact
+                      label={t(playback.active === row.requestId ? "s16.voice.interrupt" : "s16.voice.listen")}
+                      disabled={voiceState.busy || !!(playback.active && playback.active !== row.requestId)}
+                      onPress={() => void playback.play(row)}
+                    />
+                    {playback.failed === row.requestId && <UiText ui={ui}>{t("s16.voice.unavailable")}</UiText>}
+                  </>
+                )}
+                {row.steers.map((item) => (
+                  <View key={item.id} style={ui.styles.bubble}>
+                    <UiText ui={ui}>{item.text}</UiText>
+                    <UiText ui={ui} style={ui.styles.muted}>
+                      {t(`s16.steer.${item.state}`)}
+                    </UiText>
+                  </View>
+                ))}
+                {chat &&
+                  !row.decision &&
+                  !row.slips.length &&
+                  row.ownerMessage &&
+                  !row.result &&
+                  !row.progress.active &&
+                  !row.needsYou &&
+                  !locked &&
+                  !steer &&
+                  !draft.text &&
+                  !draft.files.length &&
+                  !web &&
+                  !retrySteer && (
+                    <Button
+                      ui={ui}
+                      secondary
+                      compact
+                      label={t("s16.harness.restore")}
+                      onPress={() => drafts.change(intent, (d) => ({ ...d, text: row.ownerMessage }))}
+                    />
+                  )}
+                {row.responderId && row.question && <UiText ui={ui}>{t("s16.groups.address")}</UiText>}
+                {row.serviceNotice && (
+                  <UiText ui={ui}>
+                    {t(
+                      row.serviceNotice === "desktop_incomplete"
+                        ? "s16.assistant.retry"
+                        : row.serviceNotice === "desktop_unavailable"
+                          ? "s16.assistant.unconnected"
+                          : "s16.harness.incomplete",
+                    )}
                   </UiText>
                 )}
-                {row.files?.inputs.map((file) => (
-                  <UiText ui={ui} key={file.id} style={ui.styles.muted}>
-                    {file.name} · {file.bytes.toLocaleString(ui.locale)} bytes
+                {row.needsYou && !row.needsYou.slip && (
+                  <UiText ui={ui}>
+                    {t(row.state === "unknown" ? "s16.assistant.unknown" : "s16.chat.hold")} · {row.needsYou.code}
                   </UiText>
+                )}
+                {row.children?.map((child) => (
+                  <Item
+                    key={child.requestId}
+                    ui={ui}
+                    name="bots"
+                    label={child.task + " · " + t(mobileWorkStatus(child.state))}
+                    onPress={() => go("chats", child.conversationId)}
+                  />
+                ))}
+                <WorkControl ui={ui} session={session} row={row} onFailure={onFailure} />
+                {capability.exactDecisions &&
+                  row.slips
+                    .filter((slip) => slip.state === "pending")
+                    .map((slip) => (
+                      <ExactCard
+                        key={`${slip.action.id}:${slip.action.revision}:${slip.action.actionHash}`}
+                        ui={ui}
+                        session={session}
+                        commands={commands}
+                        slip={slip}
+                        onFailure={onFailure}
+                      />
+                    ))}
+                {row.files?.artifacts.map((artifact) => (
+                  <View key={artifact.id} style={ui.styles.card}>
+                    <UiText ui={ui} style={ui.styles.message}>
+                      {artifact.name}
+                    </UiText>
+                    <UiText ui={ui} selectable style={ui.styles.muted}>
+                      {artifact.sha256}
+                    </UiText>
+                    <Button
+                      ui={ui}
+                      secondary
+                      label={ui.t("s16.artifact.preview", { name: artifact.name })}
+                      onPress={() => setPreview((current) => (current === artifact.id ? null : artifact.id))}
+                    />
+                    {preview === artifact.id && (
+                      <NativePreview
+                        ui={ui}
+                        session={session}
+                        artifact={artifact}
+                        html={capability.artifacts.available && capability.artifacts.html === "sandboxed_static"}
+                        onFailure={onFailure}
+                      />
+                    )}
+                    <Button
+                      ui={ui}
+                      secondary
+                      label={ui.t("s16.artifact.download", { name: artifact.name })}
+                      disabled={busy}
+                      onPress={() => {
+                        void run(() => files.export(artifact));
+                      }}
+                    />
+                  </View>
                 ))}
               </View>
-            )}
-            <View style={ui.styles.reply}>
-              <View style={ui.styles.status}>
-                <Icon ui={ui} name="bloom" size={28} />
-                <UiText ui={ui} style={ui.styles.message}>
-                  {name}
-                </UiText>
-                {!row.result && (
-                  <UiText ui={ui} style={[ui.styles.muted, { flexShrink: 1 }]}>
-                    {t(statusKey(row.state))}
-                  </UiText>
-                )}
-              </View>
-              {row.result && (
-                <Reply ui={ui} go={go} session={session} onFailure={onFailure} row={row} last={row === rows.at(-1)} />
-              )}
-              {capability.voice?.available && playback.available && row.result && (
-                <>
-                  <Button
-                    ui={ui}
-                    secondary
-                    compact
-                    label={t(playback.active === row.requestId ? "s16.voice.interrupt" : "s16.voice.listen")}
-                    disabled={voiceState.busy || !!(playback.active && playback.active !== row.requestId)}
-                    onPress={() => void playback.play(row)}
-                  />
-                  {playback.failed === row.requestId && <UiText ui={ui}>{t("s16.voice.unavailable")}</UiText>}
-                </>
-              )}
-              {row.steers.map((item) => (
-                <View key={item.id} style={ui.styles.bubble}>
-                  <UiText ui={ui}>{item.text}</UiText>
-                  <UiText ui={ui} style={ui.styles.muted}>
-                    {t(`s16.steer.${item.state}`)}
-                  </UiText>
-                </View>
-              ))}
-              {chat &&
-                row.ownerMessage &&
-                !row.result &&
-                !row.progress.active &&
-                !row.needsYou &&
-                !locked &&
-                !steer &&
-                !draft.text &&
-                !draft.files.length &&
-                !web &&
-                !retrySteer && (
-                  <Button
-                    ui={ui}
-                    secondary
-                    compact
-                    label={t("s16.harness.restore")}
-                    onPress={() => drafts.change(intent, (d) => ({ ...d, text: row.ownerMessage }))}
-                  />
-                )}
-              {row.responderId && row.question && <UiText ui={ui}>{t("s16.groups.address")}</UiText>}
-              {row.serviceNotice && (
-                <UiText ui={ui}>
-                  {t(
-                    row.serviceNotice === "desktop_incomplete"
-                      ? "s16.assistant.retry"
-                      : row.serviceNotice === "desktop_unavailable"
-                        ? "s16.assistant.unconnected"
-                        : "s16.harness.incomplete",
-                  )}
-                </UiText>
-              )}
-              {row.needsYou && !row.needsYou.slip && (
-                <UiText ui={ui}>
-                  {t(row.state === "unknown" ? "s16.assistant.unknown" : "s16.chat.hold")} · {row.needsYou.code}
-                </UiText>
-              )}
-              {row.children?.map((child) => (
-                <Item
-                  key={child.requestId}
-                  ui={ui}
-                  name="bots"
-                  label={child.task + " · " + t(statusKey(child.state))}
-                  onPress={() => go("chats", child.conversationId)}
-                />
-              ))}
-              <WorkControl ui={ui} session={session} row={row} onFailure={onFailure} />
-              {capability.exactDecisions &&
-                row.slips
-                  .filter((slip) => slip.state === "pending")
-                  .map((slip) => (
-                    <ExactCard
-                      key={`${slip.action.id}:${slip.action.revision}:${slip.action.actionHash}`}
-                      ui={ui}
-                      session={session}
-                      commands={commands}
-                      slip={slip}
-                      onFailure={onFailure}
-                    />
-                  ))}
-              {row.files?.artifacts.map((artifact) => (
-                <View key={artifact.id} style={ui.styles.card}>
-                  <UiText ui={ui} style={ui.styles.message}>
-                    {artifact.name}
-                  </UiText>
-                  <UiText ui={ui} selectable style={ui.styles.muted}>
-                    {artifact.sha256}
-                  </UiText>
-                  <Button
-                    ui={ui}
-                    secondary
-                    label={ui.t("s16.artifact.preview", { name: artifact.name })}
-                    onPress={() => setPreview((current) => (current === artifact.id ? null : artifact.id))}
-                  />
-                  {preview === artifact.id && (
-                    <NativePreview
-                      ui={ui}
-                      session={session}
-                      artifact={artifact}
-                      html={capability.artifacts.available && capability.artifacts.html === "sandboxed_static"}
-                      onFailure={onFailure}
-                    />
-                  )}
-                  <Button
-                    ui={ui}
-                    secondary
-                    label={ui.t("s16.artifact.download", { name: artifact.name })}
-                    disabled={busy}
-                    onPress={() => {
-                      void run(() => files.export(artifact));
-                    }}
-                  />
-                </View>
-              ))}
             </View>
-          </View>
-        ))}
+          ))}
         {snapshot.browserCards?.map((card) => (
           <BrowserCard key={card.id + ":" + card.facts.revision} ui={ui} session={session} card={card} onFailure={onFailure} />
         ))}

@@ -6,6 +6,7 @@ import type { ScreenCommand, ScreenView } from "../../../src/s16/computers/scree
 import type { VmScreenInput } from "../../../src/s15/vm/screen";
 import { desktopCandidates } from "../../../src/s16/client/desktop-candidates";
 import { computerTitle, canWatch } from "../../../src/s16/client/computer-labels";
+import { mobileStatus } from "../../../src/s16/mobile/status";
 import type { PanelProps } from "./Shell";
 import { Action, Read, uid, WorkControl } from "./Controls";
 import { Button, UiText } from "./ui";
@@ -309,7 +310,7 @@ export function Studio(props: PanelProps & { inventory: boolean; id: string | nu
       {active.map((row) => (
         <View key={row.requestId} style={ui.styles.card}>
           <UiText ui={ui} numberOfLines={3}>
-            {row.ownerMessage || t("s16.chat.receivedFiles")}
+            {row.decision ? t(mobileStatus(row)) : row.ownerMessage || t("s16.chat.receivedFiles")}
           </UiText>
           <WorkControl {...props} row={row} />
         </View>

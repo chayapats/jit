@@ -28,7 +28,8 @@ import { MobileWork, type MobileWorkItem } from "../../../src/s16/mobile/work";
 import { nativeNoticeTarget, type NativeNotice } from "../../../src/s16/mobile/notices";
 import type { MobileProjection, MobileSession } from "../../../src/s16/mobile/session";
 import { mobileServiceId } from "../../../src/s16/mobile/transport";
-import { Conversation, statusKey } from "./Conversation";
+import { mobileStatus } from "../../../src/s16/mobile/status";
+import { Conversation } from "./Conversation";
 import { NativeFiles, clearPickerStaging, nativeActive } from "./files";
 import { createNativeSession, installNativeCrypto, nativeStore } from "./native";
 import { Button, diagnostic, Icon, UiText, useUi, type Ui } from "./ui";
@@ -108,13 +109,13 @@ function Work({
             key={row.requestId}
             style={ui.styles.card}
             accessibilityRole="button"
-            accessibilityLabel={row.ownerMessage}
+            accessibilityLabel={row.decision ? ui.t(mobileStatus(row)) : row.ownerMessage + " · " + ui.t(mobileStatus(row))}
             onPress={() => open(conversationId)}
           >
             <UiText ui={ui} style={ui.styles.message}>
-              {row.ownerMessage}
+              {row.decision ? ui.t(mobileStatus(row)) : row.ownerMessage}
             </UiText>
-            <UiText ui={ui}>{ui.t(statusKey(row.state))}</UiText>
+            {!row.decision && <UiText ui={ui}>{ui.t(mobileStatus(row))}</UiText>}
           </Pressable>
         ))
       )}
