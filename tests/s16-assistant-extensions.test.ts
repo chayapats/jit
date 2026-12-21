@@ -688,3 +688,78 @@ test("an unsettled guest computation cannot be replayed or followed by screen in
   expect(() => port.finish("Done")).toThrow("reconciliation_required");
   await port.close();
 });
+
+test("a single admitted turn alternates a guest command, verified UI input and CSV readback", async () => {
+  const { f, script, offers, config, prompts, replies, inputs } = await screenFixture();
+  const bash = { tool:"bash", arguments:{command:"printf composed"} };
+  const shot = {tool:"computer_use",arguments:{action:"screenshot"}};
+  const click = {tool:"computer_use",arguments:{action:"click",frame:1,x:100,y:100}};
+  const write = {tool:"write",arguments:{path:"orders.csv",content:"orders\n12"}};
+  const read = {tool:"read",arguments:{path:"orders.csv"}};
+  const task = "Run Python in the VM CLI, use Computer Use to click the working screen, then run Python again and create file orders.csv. Read it back.";
+  try {
+    config.computer.mode = "control";
+    script.calls = [bash,shot,click,{tool:"bash",arguments:{command:"printf verified"}},write,read];
+    const row = await f.chat(task, "both");
+    expect([row.state,row.code]).toEqual(["completed",null]);
+    expect(new Set(row.checks)).toEqual(new Set(["command_exit","screen_change","file_readback"]));
+    expect(replies.map(r=>r.success)).toEqual([true,true,true,true,true,true]);
+    expect(offers[0]).toEqual([]);
+    expect(offers[1]).toContain("bash");
+    expect(offers[1]).not.toContain("computer_browser");
+    expect(offers[1]).not.toContain("file_create");
+    expect(f.vmCalls.filter(op=>op==="init"||op==="spawn")).toEqual(["init","spawn","spawn"]);
+    expect(inputs).toHaveLength(1);
+    expect(prompts.at(-1)?.history).toEqual([]);
+    expect(prompts).toHaveLength(2);
+    script.calls = [bash,shot,click,write];
+    expect((await f.chat(task, "missingread")).code).toBe("partial_result");
+    script.calls = [bash];
+    expect((await f.chat(task, "missingui")).code).toBe("partial_result");
+    script.calls = [shot,click];
+    expect((await f.chat(task, "missingcli")).code).toBe("partial_result");
+    config.computer.mode = "other";
+    expect((await f.chat(task, "missboth")).code).toBe("material_ambiguity");
+    expect(offers.at(-1)).toEqual([]);
+  } finally { await f.close(); }
+},30000);
+
+test("a conditional result label permits only the explicit literal and End, not arbitrary input", async () => {
+  const { f, script, offers, config, inputs, replies } = await screenFixture();
+  try {
+    config.computer.mode = "control";
+    const message = 'Use Computer Use on the working screen. Press End and append only "HOLD" after STATE= if any SKU falls below reserve, otherwise append only "READY".';
+    script.calls = [
+      {tool:"computer_use",arguments:{action:"screenshot"}},
+      {tool:"computer_use",arguments:{action:"click",frame:1,x:100,y:100}},
+      {tool:"computer_use",arguments:{action:"type",frame:1,text:"READY"}},
+    ];
+    const result = await f.chat(message,"label");
+    expect([result.state,result.code]).toEqual(["completed",null]);
+    expect(replies.map(r=>r.success)).toEqual([true,false,true]);
+    expect(offers.at(-1)).toEqual(["computer_use"]);
+    expect(inputs).toHaveLength(1);
+    for (const condition of ["If I approve, ", "When the owner is ready, "]) {
+      expect(computerPlan(JSON.stringify(config.computer),condition+message)).toBeNull();
+    }
+  } finally { await f.close(); }
+},20000);
+
+test("explicit owner data can be reused in the same VM scope without replaying a command", async () => {
+  const { f, script, prompts, offers } = await screenFixture();
+  try {
+    script.calls = [{tool:"bash",arguments:{command:"printf computed"}}];
+    const source = "Run Python in the VM CLI for R19. Read input (A,B,cost) in order: (1,2,5) (2,3,4). One-time fee per used group: 8 for rows 1-2. Source-only instruction.";
+    expect((await f.chat(source,"table")).code).toBeNull();
+    const follow = "Run Python in the VM CLI using the previous R19 rows and rates with a new limit.";
+    expect((await f.chat(follow,"recalc")).code).toBeNull();
+    const info = prompts.at(-1)!;
+    expect(info.history).toEqual([]);
+    expect(info.data).toMatchObject({priorTable:{authority:"none",rows:[[1,2,5],[2,3,4]],rates:[{amount:8,firstRow:1,lastRow:2}],perUsedGroup:true}});
+    expect(JSON.stringify(info)).not.toContain("Source-only");
+    await f.chat("Run Python in the working VM CLI and create file check.csv using write. Read it back.","vmcsv");
+    expect(offers.at(-1)).toContain("write");
+    expect(offers.at(-1)).not.toContain("file_create");
+    expect(prompts.at(-1)!.data).not.toHaveProperty("priorTable");
+  } finally { await f.close(); }
+},20000);
