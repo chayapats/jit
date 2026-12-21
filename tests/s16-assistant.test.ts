@@ -1,3 +1,4 @@
+import { unitSummary } from "../src/s16/assistant/figures";
 import { expect, test } from "bun:test";
 import { trialFixture } from "./fixtures/h16-owner-trial";
 import { launchPdf } from "./fixtures/s16-binary";
@@ -130,6 +131,36 @@ test("workspace delivers original private files and selected-file reports with t
     expect((await f.request(path)).status).toBe(409);
   } finally { await f.close(); }
 }, 30000);
+
+test("a private Markdown report recomputes unit totals and leaders from the complete cited ledger", async () => {
+  const f = await trialFixture(undefined, publicReader());
+  try {
+    const { revision } = await (await f.request("codex-account")).json();
+    expect((await f.request("codex-account", { action: "enableWorkspace", revision })).status).toBe(200);
+    const note = "Region ledger. East shipped 35 units. South shipped 47 units. West shipped 9 units.";
+    const pending = await (await f.request("conversations/conversation/uploads", { requestId: "ledger_upload", conversationId: "conversation",
+      name: "regions.txt", bytes: Buffer.byteLength(note), sha256: new Bun.CryptoHasher("sha256").update(note).digest("hex") })).json();
+    const { receipt: { id, sha256 } } = await f.upload(pending.id, note);
+    const text = "Read the attached notes and create a downloadable Markdown report with total units and the leading region. Cite the attachment.";
+    f.state.calls = [{ tool: "file_read", arguments: { id, offset: 0 } },
+      { tool: "file_create", arguments: { findings: [{source: 1, quote: "East shipped 35 units."}], assessment: "East leads at 998." } }];
+    expect((await f.request("conversations/conversation/messages", { contract: "s16-conversation/v2", choice, requestId: "ledger",
+      conversationId: "conversation", text, continuation: null, files: [{ id, sha256 }] })).status).toBe(202);
+    await f.service.conversation.drain();
+    const row = (await (await f.request("conversations/conversation")).json()).conversation.rows.at(-1);
+    expect(row.state).toBe("done");
+    const artifact = row.files.artifacts[0];
+    expect(artifact.name).toBe("report.md");
+    const body = await (await f.request("requests/ledger/artifacts/" + artifact.id)).text();
+    for (const word of ["regions.txt","91","Leader: South","35","47","9"]) expect(body).toContain(word);
+    expect(body).not.toContain("998");
+    for (const variant of ["Total", "East", "Other"]) expect(unitSummary(text, note.replace("West",variant))).toBeUndefined();
+    for (const variant of ["sold 9 units","shipped 9 boxes","shipped -9 units","shipped 9 units yesterday"])
+      expect(unitSummary(text, note.replace("shipped 9 units",variant))).toBeUndefined();
+    expect(unitSummary(text + " Exclude East.", note)).toBeUndefined();
+    expect(unitSummary(text, note.replace("35","47"))?.[0]).toContain("Joint leaders: East, South");
+  } finally { await f.close(); }
+}, 15000);
 
 test("a separate attachment instruction requires the cited download and keeps quoted markup inert", async () => {
   const f = await trialFixture(undefined, publicReader());

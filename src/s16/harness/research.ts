@@ -1,5 +1,5 @@
 import { recalculate } from "../assistant/analysis-context";
-import { comparisonRows, derivedPercentage, supportedFigures } from "../assistant/figures";
+import { comparisonRows, derivedPercentage, supportedFigures, unitSummary } from "../assistant/figures";
 import { assignmentSubject, assistantHelp, compactReads, selectExtension, type Extension } from "../assistant/extensions";
 import { mixedTools, mixedTask } from "../assistant/mixed";
 import { analysisInput, screenTable, seriesColumns } from "../assistant/series";
@@ -22,7 +22,7 @@ import type { createFileWorkflow } from "../files/workflow";
 type Work = ConversationPolicyWork;
 type Port = ConversationToolPort<Work>;
 type Source = { resource: Ref; label: string; fence: Ref; port: Port; native?: boolean };
-type Evidence = { label: string; text: string; truncated: boolean };
+type Evidence = { label: string; text: string; truncated: boolean; completeAttachment?: boolean };
 type Options = {
   disclosure: DisclosureService;
   sources(work: WorkAuthority): readonly Ref[];
@@ -173,6 +173,12 @@ export function createResearchPort(options: Options): ResearchPort<Work> {
         });
         quoted = value.findings.every(finding => !!finding.quote);
         if (typeof value.assessment !== "string") unavailable();
+        const single = evidence.length === 1 && evidence[0];
+        if (request.research?.report && !comparison && !request.group && !request.routine && request.fileInputs?.length === 1 &&
+            !connectors.length && !calendarRequested && !site && single && single.completeAttachment && !single.truncated) {
+          const summary = unitSummary(instruction, single.text);
+          if (summary) return [...summary, "[1] " + single.label].join("\n\n");
+        }
         const cited = value.findings.map(f => {
           const source = evidence[f.source - 1]!;
           return source.label.toLowerCase().endsWith(".csv") ? source.text.replaceAll(",", " ") : source.text;
@@ -291,7 +297,9 @@ export function createResearchPort(options: Options): ResearchPort<Work> {
               } else if (kind === "file") {
                 const chunk = JSON.parse(result.content);
                 const file = request.fileInputs!.find(f => f.id === chunk.id)!;
-                source = { text: chunk.text, label: file.name, truncated: false };
+                source = { text: chunk.text, label: file.name, truncated: false,
+                  completeAttachment: chunk.offset === 0 && chunk.nextOffset === chunk.totalBytes &&
+                    Buffer.byteLength(chunk.text) === chunk.totalBytes && file.sha256 === chunk.sha256 };
               } else {
                 source = { text: result.content, label: label!, truncated: result.content.endsWith("[truncated]") };
               }

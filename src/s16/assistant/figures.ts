@@ -14,6 +14,38 @@ export function supportedFigures(claim: string, observed: readonly string[]): bo
   return figures(claim).every(n => known.has(n));
 }
 
+/** Recompute a requested ledger summary from a complete attachment. A
+ * fragment, repeated group, subtotal or inconsistent measure is ambiguous.
+ * Emit only derived values and exact rows, never the proposed assessment.
+ */
+export function unitSummary(instruction: string, text: string): string[] | undefined {
+  if (!/\b(?:total|sum of)(?: the)? units\b/i.test(instruction) ||
+      !/\b(?:leading|top|highest|leader|largest)\b/i.test(instruction) ||
+      /\b(?:not|never|without|exclude|except|only|forecast|before|after|lowest|average|percent|difference|compare|median|estimate)\b/i.test(instruction)) return;
+  const rows: { label: string; units: number; quote: string }[] = [];
+  const groups = new Set<string>();
+  let measure = "";
+  const statements = text.trim().split(/(?<=\.)\s+|\n+/u);
+  if (/^(?:[A-Z]{1,5}\d{1,6} )?(?:region|branch|sales|shipping|inventory|warehouse|store) (?:ledger|report|totals|summary)\.$/i.test(statements[0]!)) statements.shift();
+  if (/^(?:These are |All figures are )?final and distinct\.$/i.test(statements.at(-1) ?? "")) statements.pop();
+  if (statements.length < 2 || statements.length > 24) return;
+  for (const quote of statements) {
+    const match = /^([A-Za-z][A-Za-z-]{0,30}) (shipped|sold|received|delivered|produced) (0|[1-9]\d{0,8}) units?\.?$/i.exec(quote);
+    if (!match) return;
+    const group = match[1]!.toLowerCase();
+    if (groups.has(group) || /^(?:sub-?total|total|all|overall|net|gross|combined|other|remaining|estimated|projected|they|we)$/i.test(group)) return;
+    groups.add(group);
+    measure ||= match[2]!.toLowerCase();
+    if (measure !== match[2]!.toLowerCase()) return;
+    rows.push({label: match[1]!, units: Number(match[3]), quote});
+  }
+  const total = rows.reduce((sum, row) => sum + row.units, 0);
+  const highest = Math.max(...rows.map(row => row.units));
+  const leaders = rows.filter(row => row.units === highest).map(row => row.label);
+  return ["Total units " + measure + ": " + total + ". " + (leaders.length === 1 ? "Leader: " : "Joint leaders: ") +
+    leaders.join(", ") + " (" + highest + "). [1]", ...rows.map(row => "“" + row.quote + "” [1]")];
+}
+
 /** A list of search links does not attest that the cited news was actually read. */
 export function hasNewsEvidence(answer: string, sources: PublicSource[], pages: ReadonlyMap<number, string[]>) {
   const ids = [...answer.matchAll(/\[(\d{1,3})\]/g)].map(match => Number(match[1]));
