@@ -40,17 +40,19 @@ env={'HOME':home,'DISPLAY':':0','PATH':'/usr/bin:/bin','LANG':'C.UTF-8'}
 exe={'calculator':'/usr/bin/galculator','files':'/usr/bin/pcmanfm','editor':'/usr/bin/mousepad','browser':'chrome'}[task['app']]
 def run(*args):
  return sp.run(args,timeout=2,env=env,stdout=sp.PIPE,stderr=sp.DEVNULL).stdout.decode('utf8','replace')
-def windows():
+def windows(document=None):
  for row in run('wmctrl','-lp').splitlines():
   try:
    wid,_,pid=row.split()[:3]
+   if document and document not in row.split(None,4)[4]:continue
    path=os.readlink('/proc/%d/exe'%int(pid))
    if path==exe or exe=='chrome' and re.fullmatch(r'/opt/jit-desktop/chrome-[0-9.]+/chrome',path):
     yield int(wid,16),int(pid)
-  except (OSError,ValueError):pass
+  except (OSError,ValueError,IndexError):pass
 def main():
  if not all(os.access('/usr/bin/'+name,os.X_OK) for name in ('wmctrl','xdotool','xprop')):return 'missing'
  app=task['app'];action=task['action'];draft=task.get('draft')
+ document=None
  current=list(windows())
  window=current[-1] if current and not draft else None
  if not window:
@@ -63,32 +65,42 @@ def main():
     with tempfile.NamedTemporaryFile(mode='w',encoding='utf-8',dir=home,prefix='Note-',suffix='.txt',delete=False) as f:
      f.write(draft)
      args.append(f.name)
+     document=os.path.basename(f.name)
   child=sp.Popen(args,env=env,start_new_session=True,stdin=sp.DEVNULL,stdout=sp.DEVNULL,stderr=sp.DEVNULL)
   for _ in range(60):
    time.sleep(.1)
    window=next((w for w in windows() if w[1]==child.pid),None)
    if window:break
   if not window:return 'unknown'
+ # Window registration can precede document load. Let the window manager
+ # finish placement before the single activation. Never open a second editor.
+ if document:
+  for _ in range(10):
+   time.sleep(.1)
+   if window in windows(document):break
  wid=hex(window[0])
  run('wmctrl','-ia',wid)
  if action!='open':
   run('wmctrl','-ir',wid,'-b',('add' if action=='maximize' else 'remove')+',maximized_vert,maximized_horz')
- for _ in range(15):
+ for _ in range(32):
   time.sleep(.1)
-  if run('xdotool','getactivewindow').strip()!=str(window[0]) or window not in windows():continue
+  if run('xdotool','getactivewindow').strip()!=str(window[0]) or window not in windows(document):continue
   if action=='open':return 'ready'
   state=run('xprop','-id',wid,'_NET_WM_STATE')
   # Fluxbox removes the property when its last state flag is cleared.
   if action=='restore' and re.fullmatch(r'_NET_WM_STATE:\s+not found\.\s*',state):return 'ready'
   if '_NET_WM_STATE(ATOM)' in state and all((k in state)==(action=='maximize') for k in ('MAXIMIZED_VERT','MAXIMIZED_HORZ')):return 'ready'
+ # Distinguish a confirmed document from a lost launch acknowledgement.
+ if document and window in windows(document):return 'draft_unfocused'
  return 'unknown'
 print(main())
 `;
 
 /** Dispatch one protected operation over the pinned guest transport. Never retry after a lost receipt. */
-export async function runNativeApp(endpoint: VmEndpoint, task: NativeTask, guard: () => void, signal: AbortSignal): Promise<void> {
+export async function runNativeApp(endpoint: VmEndpoint, task: NativeTask, guard: () => void, signal: AbortSignal): Promise<void | "draft_unfocused"> {
   const result = await new VmSshTransport(endpoint).control(["sudo", "-n", "-u", "jit-desktop", "/usr/bin/python3", "-I", "-c", program],
     { input: Buffer.from(JSON.stringify(task)), maxBytes: 128, timeoutMs: 14000, beforeStart: guard, signal });
+  if (task.app === "editor" && task.action === "open" && task.draft && result.trim() === "draft_unfocused") return "draft_unfocused";
   if (result.trim() === "missing") throw new AppError("desktop_unavailable");
   if (result.trim() !== "ready") throw new AppError("reconciliation_required");
 }
@@ -99,10 +111,10 @@ export function nativeTools(port: ConversationTools, task: NativeTask, message: 
   if (!dispatch) throw new AppError("desktop_unavailable");
   const t = copy(/\p{Script=Thai}/u.test(message) ? "th" : "en");
   let guard: (() => void) | undefined;
-  let started = false, ready = false;
+  let started = false, ready = false, unfocused = false;
   return {
     async localDesktop(call) { await call({}); },
-    bind(check) { guard = check; }, images: () => [], effectsKnown: () => !started || ready,
+    bind(check) { guard = check; }, images: () => [], effectsKnown: () => !started || ready || unfocused,
     cancel: () => port.cancel(), close: () => port.close(),
     tools: [{ access: "reversible_write", definition: {
       name: "computer_desktop", description: "Perform the owner-selected application operation.",
@@ -112,14 +124,16 @@ export function nativeTools(port: ConversationTools, task: NativeTask, message: 
           throw new AppError("outside_scope");
         guard();
         started = true;
-        await dispatch(task);
+        const outcome = await dispatch(task);
         guard();
-        ready = true;
-        return { content: JSON.stringify({ app: task.app, action: task.action, ready }) };
+        unfocused = outcome === "draft_unfocused" && !!task.draft;
+        ready = !unfocused;
+        return { content: JSON.stringify({ app: task.app, action: task.action, ready, ...(unfocused ? { draftOpened: true } : {}) }) };
       },
     } }],
     finish() {
       guard?.();
+      if (unfocused) return { text: t("s16.native.focus"), partial: true };
       if (!ready) throw new AppError("desktop_incomplete");
       return { text: t(task.draft ? "s16.native.draft" : `s16.native.${task.action}`, { app: t(`s16.native.${task.app}`) }), partial: false };
     },

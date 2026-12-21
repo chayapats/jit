@@ -665,10 +665,11 @@ export async function composeS15(options: S15CompositionOptions) {
             check();
             const ticket = screen.agentInput(vm);
             try {
-              await (options.screen?.native ?? runNativeApp)(initial.endpoint, task, () => {
+              const outcome = await (options.screen?.native ?? runNativeApp)(initial.endpoint, task, () => {
                 check(); ticket.current(); disclosure.vmInput(actor, vm);
               }, signal);
               check(); ticket.current(); disclosure.vmOutput(actor, vm);
+              return outcome;
             } finally { ticket.end(); }
           } : undefined;
         const generation = initial.generation;

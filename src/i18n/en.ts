@@ -5868,6 +5868,7 @@ export const en: Record<MessageKey, string> = {
   "s16.native.open": "{app} is open on the desktop.",
   "s16.native.restore": "Restored the {app} window.",
   "s16.native.maximize": "Maximized the {app} window.",
+  "s16.native.focus": "The note opened, but I could not confirm keyboard focus. Check the existing window before typing. There is no need to create another note.",
   "s16.native.draft": "Opened your new note in the text editor on the desktop.",
   "s16.assistant.desktop": "View desktop",
   "s16.assistant.manage": "Computer settings",

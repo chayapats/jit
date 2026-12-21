@@ -454,3 +454,29 @@ test("revisiting an earlier table order permits a distinct column but never a re
   expect(clicked).toEqual(["Sales", "Sales", "Company"]);
   expect(tools.finish("done").partial).toBe(true);
 });
+
+test("a verified draft with unconfirmed focus reports a partial result and is never opened twice", async () => {
+  let launches=0;
+  const {f,offers} = await chatFixture(undefined,{tune(options) {
+    const screen=()=>({async unavailable(){return null;},async capture(){return new Uint8Array(64);},async send(){}});
+    return {...options, computers:{idleStopMs:1800000,sweepMs:0},
+      screen:{stream:async()=>browserStream(),async native(_,task,check) {
+        check();
+        expect(task.draft).toBe("Focus probe");
+        launches++;
+        return "draft_unfocused" as const;
+      }},
+      vm:{...options.vm,managers:new Map([...options.vm.managers].map(([id,manager])=>[id,Object.assign(manager,{screen})]))},
+      codexChat:{...options.codexChat!,assistant:{reader:{lookup:async()=>null},fileResource:"computer",workspaceReady:()=>true}}};
+  }});
+  try {
+    const note=await f.chat('Open text editor and type "Focus probe"',"focuspartial");
+    expect(note).toMatchObject({state:"completed",code:"partial_result",toolCalls:1});
+    expect(note.result).toContain("keyboard focus");
+    const evidence=JSON.stringify(f.service.conversation.store.evidence(note.receipt.requestId));
+    expect(evidence).toContain("draftOpened");
+    expect(evidence).not.toContain("Focus probe");
+    expect(offers).toHaveLength(0);
+    expect(launches).toBe(1);
+  } finally {await f.close();}
+});

@@ -135,7 +135,7 @@ export interface ConversationTools {
   initialBrowserGeneration?: number;
   /** Optional host-only dispatcher bound to this exact enrolled guest. Never in the provider catalog. */
   visual?: import("../../s16/assistant/computer-use").VisualPort;
-  native?(task: import("../../s16/assistant/native").NativeTask): Promise<void>;
+  native?(task: import("../../s16/assistant/native").NativeTask): Promise<void | "draft_unfocused">;
   tools: readonly ConversationTool[];
   /** Host-observed routine handoff; model text and tool-result JSON cannot set this hold. */
   completionHold?(): string | null;
