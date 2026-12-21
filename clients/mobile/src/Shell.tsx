@@ -30,6 +30,7 @@ export const pages = {
   account: "s16.codex.manage",
   reports: "s16.report.library",
   export: "s16.export.title",
+  protected: "s16.protected.title",
   workspace: "s16.workspace.title",
 } as const;
 export type Page = keyof typeof pages;
@@ -53,6 +54,9 @@ export function Tools({ ui, bootstrap, go }: { ui: Ui; bootstrap: Boot; go: Go }
         />
       )}
       {c.computers?.available && <Item ui={ui} name="computer" label={ui.t(pages.computers)} onPress={() => go("computers")} />}
+      {Platform.OS === "ios" && c.protectedBrowser?.available && (
+        <Item ui={ui} name="globe" label={ui.t(pages.protected)} onPress={() => go("protected")} />
+      )}
       {c.connections?.available && <Item ui={ui} name="plug" label={ui.t(pages.connections)} onPress={() => go("connections")} />}
       {c.bots?.available && <Item ui={ui} name="bots" label={ui.t(pages.bots)} onPress={() => go("bots")} />}
       {c.skills?.available && <Item ui={ui} name="spark" label={ui.t(pages.skills)} onPress={() => go("skills")} />}

@@ -32,6 +32,8 @@ test('composed protected owner sign-in works without an active Bot lease and kee
   const controlled = await client.protectedBrowserCommand(takeover);
   expect(controlled.view.login).toBe('owner_control'); expect((await client.protectedBrowserCommand(takeover)).view.generation).toBe(controlled.view.generation);
   expect(await client.protectedBrowserControls(controlled.view.generation)).toEqual([{ id: 'o1_0', label: 'Password', kind: 'password' }]);
+  const png = await client.protectedBrowserBytes(controlled.view.generation);
+  expect(png.byteLength).toBeGreaterThanOrEqual(33);
   expect((await client.protectedBrowserFrame(controlled.view.generation)).type).toBe('image/png');
   const secret = 'synthetic-' + crypto.randomUUID(), input = { contract: 's16-protected-browser-command/v1' as const, requestId: 'input_once', generation: controlled.view.generation, kind: 'input' as const, input: { kind: 'type' as const, field: 'o1_0', value: secret } };
   await client.protectedBrowserCommand(input); await client.protectedBrowserCommand(input); expect(s.inputs).toBe(1);

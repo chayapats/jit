@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
-import { Platform, Pressable, TextInput, View, type ViewProps } from "react-native";
-import { requireNativeViewManager } from "expo-modules-core";
+import { Pressable, TextInput, View } from "react-native";
+import { Frame, encode } from "./Frame";
+import type { ComputerCommand, ComputersView } from "../../../src/s16/computers/service";
 import type { ScreenCommand, ScreenView } from "../../../src/s16/computers/screen";
 import type { VmScreenInput } from "../../../src/s15/vm/screen";
 import { desktopCandidates } from "../../../src/s16/client/desktop-candidates";
@@ -9,12 +10,6 @@ import type { PanelProps } from "./Shell";
 import { Action, Read, uid, WorkControl } from "./Controls";
 import { Button, UiText } from "./ui";
 
-const Frame = Platform.OS === "ios" ? requireNativeViewManager<ViewProps & { png: string }>("JitScreen") : null;
-function encode(bytes: Uint8Array) {
-  const chunks: string[] = [];
-  for (let i = 0; i < bytes.length; i += 12288) chunks.push(btoa(String.fromCharCode(...bytes.subarray(i, i + 12288))));
-  return chunks.join("");
-}
 /** A fresh screen read never acquires control. Renew only the lease acquired in this mounted view. */
 function Screen({ ui, session, vmId }: PanelProps & { vmId: string }) {
   const [view, setView] = useState<ScreenView>(),
@@ -230,6 +225,72 @@ function Screen({ ui, session, vmId }: PanelProps & { vmId: string }) {
     </>
   );
 }
+/** The proposed assignment is inert until confirmed, including when returning to a shared machine. */
+function Placement(props: PanelProps & { data: ComputersView }) {
+  const { ui, session, data } = props,
+    t = ui.t;
+  const [review, set] = useState<{ command: ComputerCommand; name: string }>();
+  return (
+    <>
+      <UiText ui={ui} style={ui.styles.message}>
+        {t("s16.computers.bots")}
+      </UiText>
+      {data.bots.map((bot) => {
+        const name =
+          session.projection.bootstrap?.bots?.find((b) => b.id === bot.id)?.name ||
+          (bot.main ? t("s16.computers.mainBot") : bot.id);
+        const vmId = bot.computer.kind === "private" ? bot.computer.vmId : null;
+        return (
+          <View key={bot.id} style={ui.styles.card}>
+            <UiText ui={ui}>
+              {name} · {t(vmId ? "s16.computers.usesPrivate" : "s16.computers.usesShared")}
+            </UiText>
+            {(vmId || data.privateCreation.available) && (
+              <Button
+                ui={ui}
+                secondary
+                disabled={!!review}
+                label={vmId ? t("s16.computers.retire") : t("s16.computers.givePrivate", { bot: name })}
+                onPress={() => {
+                  const base = { contract: "s16-computer-command/v1" as const, requestId: uid() };
+                  set({
+                    name,
+                    command: vmId
+                      ? { ...base, kind: "retire_private", vmId }
+                      : { ...base, kind: "create_private", botId: bot.id },
+                  });
+                }}
+              />
+            )}
+            {review &&
+              (review.command.kind === "create_private" ? review.command.botId === bot.id : review.command.vmId === vmId) && (
+                <>
+                  <UiText ui={ui}>
+                    {t(vmId ? "s16.computers.retireBody" : "s16.computers.givePrivateBody", { bot: review.name })}
+                  </UiText>
+                  <Action
+                    {...props}
+                    secondary={false}
+                    label={t(vmId ? "s16.computers.confirmRetire" : "s16.computers.create")}
+                    act={async () => {
+                      await session.perform((c, s) => c.computerCommand(review.command, s));
+                      await session.restore();
+                    }}
+                  />
+                  <Button ui={ui} secondary label={t("s16.computers.cancel")} onPress={() => set(undefined)} />
+                </>
+              )}
+          </View>
+        );
+      })}
+      {!data.privateCreation.available && data.privateCreation.code !== "computer_local_unavailable" && (
+        <UiText ui={ui} style={ui.styles.muted}>
+          {t("s16.computers.privateUnavailable", { reason: data.privateCreation.code })}
+        </UiText>
+      )}
+    </>
+  );
+}
 /** Load inventory only on request. A private placement cannot fall back to a shared computer. */
 export function Studio(props: PanelProps & { inventory: boolean; id: string | null }) {
   const { ui, session, inventory, id, go } = props,
@@ -255,13 +316,32 @@ export function Studio(props: PanelProps & { inventory: boolean; id: string | nu
       ))}
       <Read {...props} identity="computers" load={(c, s) => c.computers(s)}>
         {(data) => {
-          const items =
-            inventory || id ? data.computers.filter((item) => !item.retired) : bot ? desktopCandidates(data, bot) : [];
+          const items = inventory
+            ? data.computers
+            : id
+              ? data.computers.filter((item) => !item.retired)
+              : bot
+                ? desktopCandidates(data, bot)
+                : [];
           const choices = items.filter((item) =>
             id ? item.id === id : inventory || canWatch(item) || item.state === "sleeping",
           );
           return (
             <>
+              {inventory && (
+                <>
+                  <UiText ui={ui}>
+                    {data.idleStopMs
+                      ? t("s16.computers.lead", { minutes: Math.round(data.idleStopMs / 60000) })
+                      : t("s16.computers.leadNoIdle")}
+                  </UiText>
+                  {cap?.available && cap.files && (
+                    <UiText ui={ui} style={ui.styles.muted}>
+                      {t("s16.computers.files")}
+                    </UiText>
+                  )}
+                </>
+              )}
               {!inventory && !id && (
                 <UiText ui={ui} style={ui.styles.message}>
                   {t("s16.workspace.choose")}
@@ -281,6 +361,35 @@ export function Studio(props: PanelProps & { inventory: boolean; id: string | nu
                   <UiText ui={ui} style={ui.styles.muted}>
                     {t(`s16.computers.state.${item.state}`)}
                   </UiText>
+                  {inventory && (
+                    <>
+                      {item.retired && <UiText ui={ui}>{t("s16.computers.retired")}</UiText>}
+                      {item.capacity > 0 && (
+                        <UiText ui={ui}>{t("s16.computers.sessions", { n: item.activeSessions, max: item.capacity })}</UiText>
+                      )}
+                      {item.sleepsAt !== null && (
+                        <UiText ui={ui}>
+                          {t("s16.computers.sleepsAt", { time: new Date(item.sleepsAt).toLocaleTimeString(ui.locale) })}
+                        </UiText>
+                      )}
+                      {item.setup && <UiText ui={ui}>{t("s16.computers.setupStep", { step: item.setup.step })}</UiText>}
+                      {item.state === "setup_failed" && !item.retired && (
+                        <Action
+                          {...props}
+                          label={t("s16.computers.retry")}
+                          act={async () => {
+                            await session.perform((c, s) =>
+                              c.computerCommand(
+                                { contract: "s16-computer-command/v1", kind: "retry_private", vmId: item.id, requestId: uid() },
+                                s,
+                              ),
+                            );
+                            await session.restore();
+                          }}
+                        />
+                      )}
+                    </>
+                  )}
                   {cap?.available &&
                     cap.screen &&
                     Frame &&
@@ -290,7 +399,8 @@ export function Studio(props: PanelProps & { inventory: boolean; id: string | nu
                     ) : (
                       <Button ui={ui} label={t("s16.screen.watch")} onPress={() => go("workspace", item.id)} />
                     ))}
-                  {(item.state === "sleeping" || (inventory && item.state === "running")) && (
+                  {((item.state === "sleeping" && !item.retired && !item.drained) ||
+                    (inventory && item.state === "running" && item.activeSessions === 0 && data.idleStopMs !== null)) && (
                     <Action
                       {...props}
                       label={t(item.state === "sleeping" ? "s16.computers.wake" : "s16.computers.sleepNow")}
@@ -312,6 +422,7 @@ export function Studio(props: PanelProps & { inventory: boolean; id: string | nu
                   )}
                 </View>
               ))}
+              {inventory && <Placement {...props} data={data} />}
             </>
           );
         }}

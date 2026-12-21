@@ -1,7 +1,7 @@
 import ExpoModulesCore
 import UIKit
 
-/** A transient working-screen frame. No URL loader, shared image cache, file, or input API. */
+/** A transient owner-visible frame. No URL loader, shared image cache, file, or input API. */
 public final class JitScreenModule: Module {
   public func definition() -> ModuleDefinition {
     Name("JitScreen")

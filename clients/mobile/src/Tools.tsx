@@ -1,3 +1,4 @@
+import { Groups } from "./Groups";
 import { useState } from "react";
 import { View } from "react-native";
 import type {
@@ -216,6 +217,7 @@ export function Bots(props: LibraryProps) {
               onPress={() => go("bots", bot.id)}
             />
           ))}
+          {data.groupsAvailable && <Groups {...props} bots={data.bots} />}
         </>
       )}
     </Read>

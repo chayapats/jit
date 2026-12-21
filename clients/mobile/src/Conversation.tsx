@@ -12,6 +12,7 @@ import { checkMobileIntent, mobileIntent, MobileDrafts } from "../../../src/s16/
 import { recoverMobileCommand } from "../../../src/s16/mobile/recovery";
 import { NativeFiles } from "./files";
 import type { MobileVoice } from "../../../src/s16/mobile/voice";
+import { usePlayback } from "./Playback";
 import { VoiceControls } from "./Voice";
 import { BrowserCard } from "./BrowserCard";
 import { Reply } from "./Reply";
@@ -323,6 +324,7 @@ export function Conversation({
     chat = capability.harnessChat,
     rows = snapshot.conversation.rows,
     t = ui.t;
+  const playback = usePlayback(session, snapshot, !!capability.voice?.available && !voiceState.busy);
   const [picker, setPicker] = useState(false),
     [web, setWeb] = useState(false),
     [voiceOpen, showVoice] = useState(false),
@@ -436,6 +438,8 @@ export function Conversation({
       style={[ui.styles.fill, centered && { justifyContent: "center", paddingBottom: Math.min(width * 0.28, height * 0.13) }]}
     >
       <ScrollView
+        accessibilityElementsHidden={picker}
+        importantForAccessibility={picker ? "no-hide-descendants" : "auto"}
         ref={transcript}
         keyboardDismissMode="interactive"
         style={centered ? { flexGrow: 0 } : ui.styles.fill}
@@ -506,6 +510,19 @@ export function Conversation({
               {row.result && (
                 <Reply ui={ui} go={go} session={session} onFailure={onFailure} row={row} last={row === rows.at(-1)} />
               )}
+              {capability.voice?.available && playback.available && row.result && (
+                <>
+                  <Button
+                    ui={ui}
+                    secondary
+                    compact
+                    label={t(playback.active === row.requestId ? "s16.voice.interrupt" : "s16.voice.listen")}
+                    disabled={voiceState.busy || !!(playback.active && playback.active !== row.requestId)}
+                    onPress={() => void playback.play(row)}
+                  />
+                  {playback.failed === row.requestId && <UiText ui={ui}>{t("s16.voice.unavailable")}</UiText>}
+                </>
+              )}
               {row.steers.map((item) => (
                 <View key={item.id} style={ui.styles.bubble}>
                   <UiText ui={ui}>{item.text}</UiText>
@@ -533,6 +550,7 @@ export function Conversation({
                     onPress={() => drafts.change(intent, (d) => ({ ...d, text: row.ownerMessage }))}
                   />
                 )}
+              {row.responderId && row.question && <UiText ui={ui}>{t("s16.groups.address")}</UiText>}
               {row.serviceNotice && (
                 <UiText ui={ui}>
                   {t(
@@ -651,6 +669,8 @@ export function Conversation({
         ))}
       </ScrollView>
       <ScrollView
+        accessibilityElementsHidden={picker}
+        importantForAccessibility={picker ? "no-hide-descendants" : "auto"}
         style={[ui.styles.dock, centered && { paddingHorizontal: 16 }]}
         keyboardShouldPersistTaps="handled"
         alwaysBounceVertical={false}
@@ -841,7 +861,7 @@ export function Conversation({
                 secondary
                 ui={ui}
                 label={t("s16.voice.dictate")}
-                disabled={locked || !!retrySteer || web}
+                disabled={locked || !!retrySteer || web || !!playback.active}
                 onPress={() => showVoice(!voiceOpen)}
               />
             )}
@@ -870,7 +890,7 @@ export function Conversation({
               <VoiceControls
                 ui={ui}
                 control={voice}
-                disabled={busy || pending === null || !!pending.length || !!retrySteer || web}
+                disabled={busy || pending === null || !!pending.length || !!retrySteer || web || !!playback.active}
                 onFailure={onFailure}
               />
             )}

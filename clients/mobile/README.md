@@ -10,7 +10,7 @@ After sign-in, open a blank chat or a retained admission that needs receipt reco
 
 The chat picker stores only the model and effort in an origin-specific SecureStore preference. Each new send rechecks the protected account catalog. Web search needs a separate explicit selection on an empty composer. Tool-generated text and revision attachments stay drafts. Drafts and scroll positions live only in memory for the current signed-in session. Opening an unresolved message checks its original receipt without sending again.
 
-On iOS, Files and the owner JSON export use the system directory picker and a create-only writer. Studio decodes the current frame in memory. It never puts a frame URL or a session into an image loader. HTML previews use the existing isolated renderer. The app shell and chat use native controls.
+On iOS, Files and the owner JSON export use the system directory picker and a create-only writer. Studio decodes the current frame in memory. It never puts a frame URL or a session into an image loader. HTML previews use the existing isolated renderer. The app shell and chat use native controls. Where advertised, the roster includes reviewed group changes and selected sharing. Private computer assignment needs a separate confirmation. Protected sign-in uses its own owner controls. A Listen gesture can play a bounded local reply on iOS without enabling the microphone.
 
 ## Build a new local artifact
 

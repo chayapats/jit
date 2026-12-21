@@ -8,14 +8,36 @@ import type {
 } from "../../../src/s16/client";
 import type { LibraryProps } from "./Library";
 import { Action, Field, Read, uid } from "./Controls";
-import { Button, Item, UiText } from "./ui";
+import { Button, Item, UiText, type Ui } from "./ui";
 
+function dayName(day: number, ui: Ui) {
+  return new Intl.DateTimeFormat(ui.locale, { weekday: "short", timeZone: "UTC" }).format(Date.UTC(2026, 10, 8 + day));
+}
+function repeatLabel(rec: ClientRoutineDraft["schedule"], ui: Ui) {
+  const t = ui.t;
+  if (!rec) return t("s16.routine.repeat.noneLong");
+  switch (rec.kind) {
+    case "once":
+      return t("s16.routine.describe.once", { date: rec.date, time: rec.time });
+    case "daily":
+      return t("s16.routine.describe.daily", { time: rec.time });
+    case "weekly":
+      return rec.days.join() === "1,2,3,4,5"
+        ? t("s16.routine.describe.weekdays", { time: rec.time })
+        : t("s16.routine.describe.weekly", { days: rec.days.map((d) => dayName(d, ui)).join(", "), time: rec.time });
+    case "interval":
+      return rec.minutes % 60 === 0
+        ? t("s16.routine.describe.hours", { count: rec.minutes / 60 })
+        : t("s16.routine.describe.minutes", { count: rec.minutes });
+  }
+}
 function Editor(props: LibraryProps & { options: ClientRoutineOptions; seed: string }) {
   const { options, session, go, ui } = props,
     t = ui.t;
-  const [name, setName] = useState(""),
+  const [days, setDays] = useState<number[]>([1]);
+  const [name, setName] = useState(Array.from(props.seed.trim().replace(/\s+/g, " ")).slice(0, 40).join("")),
     [instruction, setInstruction] = useState(props.seed);
-  const [repeat, choose] = useState<"daily" | "weekdays" | "once" | "interval" | "none">("daily");
+  const [repeat, choose] = useState<"daily" | "weekdays" | "weekly" | "once" | "interval" | "none">("daily");
   const [time, setTime] = useState("09:00"),
     [zone, setZone] = useState(Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC"),
     [date, setDate] = useState(new Date(Date.now() + 86400000).toISOString().slice(0, 10));
@@ -33,11 +55,13 @@ function Editor(props: LibraryProps & { options: ClientRoutineOptions; seed: str
         ? null
         : repeat === "once"
           ? { kind: "once", time, date }
-          : repeat === "weekdays"
-            ? { kind: "weekly", time, days: [1, 2, 3, 4, 5] }
-            : repeat === "daily"
-              ? { kind: "daily", time }
-              : { kind: "interval", minutes: Number(minutes) };
+          : repeat === "weekly"
+            ? { kind: "weekly", time, days }
+            : repeat === "weekdays"
+              ? { kind: "weekly", time, days: [1, 2, 3, 4, 5] }
+              : repeat === "daily"
+                ? { kind: "daily", time }
+                : { kind: "interval", minutes: Number(minutes) };
     const draft: ClientRoutineDraft = {
       contract: "s16-routine-draft/v1",
       conversationId: session.projection.conversationId!,
@@ -63,7 +87,7 @@ function Editor(props: LibraryProps & { options: ClientRoutineOptions; seed: str
         </UiText>
         <UiText ui={ui}>{preview.draft.instruction}</UiText>
         <UiText ui={ui}>
-          {preview.draft.timezone} · {JSON.stringify(preview.draft.schedule)}
+          {preview.draft.timezone} · {repeatLabel(preview.draft.schedule, ui)}
         </UiText>
         <UiText ui={ui}>
           {t("s16.routine.scopeLine", {
@@ -104,9 +128,28 @@ function Editor(props: LibraryProps & { options: ClientRoutineOptions; seed: str
     <View style={ui.styles.card}>
       <Field ui={ui} label={t("s16.routine.field.name")} value={name} set={setName} />
       <Field ui={ui} multi label={t("s16.routine.field.instruction")} value={instruction} set={setInstruction} />
-      {(["daily", "weekdays", "once", "interval", "none"] as const).map((k) => (
+      {(["daily", "weekdays", "weekly", "once", "interval", "none"] as const).map((k) => (
         <Item key={k} ui={ui} label={t(`s16.routine.repeat.${k}`)} selected={repeat === k} onPress={() => choose(k)} />
       ))}
+      {repeat === "weekly" && (
+        <>
+          <UiText ui={ui}>{t("s16.routine.field.days")}</UiText>
+          <View style={ui.styles.actions}>
+            {[1, 2, 3, 4, 5, 6, 0].map((d) => (
+              <Button
+                key={d}
+                ui={ui}
+                compact
+                secondary={!days.includes(d)}
+                label={dayName(d, ui)}
+                onPress={() =>
+                  setDays((prev) => (prev.includes(d) ? prev.filter((n) => n !== d) : [...prev, d].sort((a, b) => a - b)))
+                }
+              />
+            ))}
+          </View>
+        </>
+      )}
       {repeat === "once" && <Field ui={ui} label={t("s16.routine.field.date")} value={date} set={setDate} />}
       {repeat === "interval" ? (
         <Field ui={ui} label={t("s16.routine.field.minutes")} value={minutes} set={interval} />
@@ -169,7 +212,7 @@ function Editor(props: LibraryProps & { options: ClientRoutineOptions; seed: str
         {...props}
         secondary={false}
         label={t("s16.routine.sheet.review")}
-        disabled={!name.trim() || !instruction.trim()}
+        disabled={!name.trim() || !instruction.trim() || (repeat === "weekly" && !days.length) || !scope.resourceIds.length}
         act={prepare}
       />
     </View>
@@ -199,7 +242,8 @@ function Detail(props: LibraryProps & { detail: ClientRoutineDetail }) {
         </UiText>
         <UiText ui={ui}>{r.draft.instruction}</UiText>
         <UiText ui={ui}>
-          {r.draft.timezone} · {t("s16.routine.runsLeft", { count: detail.summary.remainingRuns })}
+          {repeatLabel(r.draft.schedule, ui)} · {r.draft.timezone} ·{" "}
+          {t("s16.routine.runsLeft", { count: detail.summary.remainingRuns })}
         </UiText>
         {r.automaticSchedule && <UiText ui={ui}>{t("s16.routine.automatic")}</UiText>}
         <UiText ui={ui}>{detail.next.map((n) => n.local).join("\n")}</UiText>

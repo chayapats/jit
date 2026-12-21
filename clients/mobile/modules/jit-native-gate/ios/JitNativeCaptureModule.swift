@@ -25,6 +25,7 @@ final class JitNativeCaptureRuntime {
   private var timer: DispatchWorkItem?
   private var interruptions: [NSObjectProtocol] = []
   func prepare(_ epoch: Double, _ ms: Double) throws -> String {
+    JitReplyAudio.shared.stop()
     invalidate()
     guard JitNativeGateRuntime.shared.acceptsCapture(epoch), ms.isFinite, ms.rounded(.down) == ms, ms >= 100, ms <= 30_000 else { throw CaptureFailure() }
     let value = CaptureLease(epoch: epoch, ms: Int(ms)); lease = value; return value.id

@@ -18,6 +18,7 @@ import { Button, Item, UiText } from "./ui";
 import { Library, type LibraryProps } from "./Library";
 import type { PanelProps } from "./Shell";
 import { Bots, Connections, Skills } from "./Tools";
+import { Protected } from "./Protected";
 import { OwnerExport } from "./Export";
 import { Schedules } from "./Schedules";
 
@@ -258,6 +259,12 @@ export function Panels(props: LibraryProps) {
         <Read {...props} identity="account" load={(c, s) => c.codexAccount(undefined, s)}>
           {(initial) => <Account {...props} initial={initial} />}
         </Read>
+      );
+    case "protected":
+      return props.session.projection.bootstrap?.capabilities.protectedBrowser?.available ? (
+        <Protected {...props} />
+      ) : (
+        <UiText ui={props.ui}>{props.ui.t("s16.protected.unsupported")}</UiText>
       );
     case "export":
       return <OwnerExport {...props} />;
