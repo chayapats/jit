@@ -32,7 +32,8 @@ export function nativeTask(message: string, reportRefusal = false): NativeTask |
 
 // No terminal, clipboard, synthetic key strokes, supplied paths or window title selectors.
 // The guest returns a status only. Confirm the executable, foreground window and requested size.
-const program = String.raw`import json,os,re,subprocess as sp,sys,tempfile,time
+/** Fixed guest entry point for native application activation. Only the task travels over stdin. */
+export const nativeAppProgram = String.raw`import json,os,re,subprocess as sp,sys,tempfile,time
 task=json.load(sys.stdin)
 home='/var/lib/jit-desktop'
 os.chdir(home)
@@ -44,7 +45,7 @@ def windows(document=None):
  for row in run('wmctrl','-lp').splitlines():
   try:
    wid,_,pid=row.split()[:3]
-   if document and document not in row.split(None,4)[4]:continue
+   if document and not re.search(r'(?<![\w.-])'+re.escape(document)+r'(?![\w.-])',row.split(None,4)[4]):continue
    path=os.readlink('/proc/%d/exe'%int(pid))
    if path==exe or exe=='chrome' and re.fullmatch(r'/opt/jit-desktop/chrome-[0-9.]+/chrome',path):
     yield int(wid,16),int(pid)
@@ -67,38 +68,42 @@ def main():
      args.append(f.name)
      document=os.path.basename(f.name)
   child=sp.Popen(args,env=env,start_new_session=True,stdin=sp.DEVNULL,stdout=sp.DEVNULL,stderr=sp.DEVNULL)
+  # A startup window can disappear before the document window is mapped.
+  # Bind the child and document together before activating any window.
   for _ in range(60):
    time.sleep(.1)
-   window=next((w for w in windows() if w[1]==child.pid),None)
+   if child.poll() is not None:return 'unknown'
+   window=next((w for w in windows(document) if w[1]==child.pid),None)
    if window:break
   if not window:return 'unknown'
- # Window registration can precede document load. Let the window manager
- # finish placement before the single activation. Never open a second editor.
- if document:
-  for _ in range(10):
-   time.sleep(.1)
-   if window in windows(document):break
  wid=hex(window[0])
  run('wmctrl','-ia',wid)
  if action!='open':
   run('wmctrl','-ir',wid,'-b',('add' if action=='maximize' else 'remove')+',maximized_vert,maximized_horz')
  for _ in range(32):
   time.sleep(.1)
-  if run('xdotool','getactivewindow').strip()!=str(window[0]) or window not in windows(document):continue
+  active=run('xdotool','getactivewindow').strip()
+  if document:
+   if child.poll() is not None:return 'unknown'
+   # Placement can replace the XID. Observe the replacement without issuing
+   # another activation, launch or keystroke.
+   if any(pid==child.pid and str(xid)==active for xid,pid in windows(document)):return 'ready'
+   continue
+  if active!=str(window[0]) or window not in windows():continue
   if action=='open':return 'ready'
   state=run('xprop','-id',wid,'_NET_WM_STATE')
   # Fluxbox removes the property when its last state flag is cleared.
   if action=='restore' and re.fullmatch(r'_NET_WM_STATE:\s+not found\.\s*',state):return 'ready'
   if '_NET_WM_STATE(ATOM)' in state and all((k in state)==(action=='maximize') for k in ('MAXIMIZED_VERT','MAXIMIZED_HORZ')):return 'ready'
  # Distinguish a confirmed document from a lost launch acknowledgement.
- if document and window in windows(document):return 'draft_unfocused'
+ if document and child.poll() is None and any(pid==child.pid for _,pid in windows(document)):return 'draft_unfocused'
  return 'unknown'
 print(main())
 `;
 
 /** Dispatch one protected operation over the pinned guest transport. Never retry after a lost receipt. */
 export async function runNativeApp(endpoint: VmEndpoint, task: NativeTask, guard: () => void, signal: AbortSignal): Promise<void | "draft_unfocused"> {
-  const result = await new VmSshTransport(endpoint).control(["sudo", "-n", "-u", "jit-desktop", "/usr/bin/python3", "-I", "-c", program],
+  const result = await new VmSshTransport(endpoint).control(["sudo", "-n", "-u", "jit-desktop", "/usr/bin/python3", "-I", "-c", nativeAppProgram],
     { input: Buffer.from(JSON.stringify(task)), maxBytes: 128, timeoutMs: 14000, beforeStart: guard, signal });
   if (task.app === "editor" && task.action === "open" && task.draft && result.trim() === "draft_unfocused") return "draft_unfocused";
   if (result.trim() === "missing") throw new AppError("desktop_unavailable");

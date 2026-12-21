@@ -1,5 +1,7 @@
 import { autonomyReport } from "../ops/assistant/autonomy";
 import { expect, test } from "bun:test";
+import { spawnSync } from "node:child_process";
+import { nativeAppProgram } from "../src/s16/assistant/native";
 import type { BoxStream } from "../src/exec/box-runtime";
 import { chatFixture } from "./fixtures/h16-chat";
 import { trialFixture } from "./fixtures/h16-owner-trial";
@@ -453,6 +455,44 @@ test("revisiting an earlier table order permits a distinct column but never a re
   expect((await click(0)).isError).toBe(true);
   expect(clicked).toEqual(["Sales", "Sales", "Company"]);
   expect(tools.finish("done").partial).toBe(true);
+});
+
+test("editor activation follows the launched document through startup and placement without repeating input", () => {
+  const script = String.raw`
+import contextlib, io, json, sys, types
+from unittest.mock import patch
+program=sys.stdin.read()
+note='Note-ab12cd34.txt'
+for scenario,expected in [('remapped','ready'),('other','draft_unfocused'),('missing','unknown'),('exited','unknown')]:
+    child=types.SimpleNamespace(pid=21,poll=lambda:0 if scenario=='exited' else None)
+    activations=[]
+    snapshots=0
+    def run(args,**kw):
+        global snapshots
+        if args==('wmctrl','-lp'):
+            snapshots+=1
+            rows=['0x1 0 10 vm ~/'+note+' - Mousepad','0x2 0 21 vm ~/'+note+'.bak - Mousepad']
+            if snapshots==2:rows.append('0x3 0 21 vm Loading')
+            if snapshots>=3 and scenario!='missing':
+                rows.append(('0x4' if snapshots==3 else '0x5')+' 0 21 vm ~/'+note+' - Mousepad')
+            value='\n'.join(rows)
+        elif args[:2]==('wmctrl','-ia'):
+            activations.append(args[2])
+            value=''
+        elif args==('xdotool','getactivewindow'):value='1' if scenario=='other' else '5'
+        else:raise AssertionError(args)
+        return types.SimpleNamespace(stdout=value.encode())
+    stream=io.StringIO()
+    stream.name='/var/lib/jit-desktop/'+note
+    result=io.StringIO()
+    with patch('os.chdir'),patch('os.access',return_value=True),patch('os.readlink',return_value='/usr/bin/mousepad'),patch('time.sleep'),patch('tempfile.NamedTemporaryFile',return_value=stream),patch('subprocess.Popen',return_value=child) as launch,patch('subprocess.run',side_effect=run),patch('sys.stdin',io.StringIO(json.dumps(dict(app='editor',action='open',draft='Sample')))),contextlib.redirect_stdout(result):
+        exec(program,{})
+    assert result.getvalue().strip()==expected,(scenario,result.getvalue())
+    assert launch.call_count==1
+    assert activations==([] if expected=='unknown' else ['0x4']),(scenario,activations)
+`;
+  const result = spawnSync("python3", ["-I", "-c", script], { input: nativeAppProgram, encoding: "utf8" });
+  expect({ status: result.status, error: result.stderr }).toEqual({ status: 0, error: "" });
 });
 
 test("a verified draft with unconfirmed focus reports a partial result and is never opened twice", async () => {
