@@ -1,5 +1,6 @@
 import { assignmentSubject, assistantDelegation, assistantHelp, joinTools } from "../../s16/assistant/extensions";
 import { workspaceTask } from "../../s16/assistant/workspace";
+import { computerPlan, type ComputerPlan } from "../../s16/assistant/computer-plan";
 import { desktopTask } from "../../s16/assistant/desktop";
 import { computerContinuationSection } from "../../s16/computers/continuation-source";
 import type { HostClock, HostSteerInput, HostSteerResult, HostSteeringReport, ToolDefinition } from "schway/host";
@@ -8,7 +9,7 @@ import { AppError } from "../../errors";
 import { PolicyError, type ActionRef, type ActionSlip } from "../policy";
 import { applyOwnerDecision, currentActions, rememberActionPresentation, type OwnerDecisionInput } from "./decisions";
 import { ConversationStore } from "./store";
-import { groundConversationIntent } from "./intent";
+import { groundConversationIntent, ownerInstructionText } from "./intent";
 import { runConversation } from "./schway";
 import { freezeInterpretation } from "./interpretation";
 import { canonical, command, content, digest, exact, identity, integer } from "./validation";
@@ -133,7 +134,7 @@ export class ConversationApplication<OwnerActor, WorkContext> {
         computerContinuation: { contract: "s16-computer-continuation/v1", cardId, sourceRequestId: source.receipt.rootRequestId, originalRequestId: originalId, vmId: proof.vmId, generation: proof.generation, evidenceRequests: history } };
       if (this.options.harness) {
         if (!original.research?.desktop || !this.options.harness.assistant || !this.options.research) throw new AppError("computer_continuation_unavailable");
-        request.research = { report: false, desktop: true };
+        request.research = structuredClone(original.research);
       }
       if (original.delegation) request.delegation = structuredClone(original.delegation);
       if (command.contract === "s16-conversation/v2") {
@@ -970,13 +971,29 @@ export class ConversationApplication<OwnerActor, WorkContext> {
       const workspaceRequest = !extension && personal && !("web" in request.command) && !request.group;
       const attached = workspaceRequest && !!request.fileInputs?.length && !request.routine && !request.intent.hold && !request.clarifications;
       const reportRequested = !!this.options.research?.report(request.command.text, attached);
-      const desktop = workspaceRequest && !request.intent.hold && !request.fileInputs && !request.clarifications &&
-        !reportRequested && !!desktopTask(request.command.text);
+      const eligible = workspaceRequest && !request.fileInputs && !request.clarifications && !reportRequested;
+      const chooseComputer = eligible && harness?.computerRouting && harness.workspaceReady?.();
+      let computer: ComputerPlan | null = null;
+      if (chooseComputer && ownerInstructionText(request.command.text)) {
+        // Isolate the choice from history, memory, page content and tools. Only the controller
+        // can resolve a workspace, request policy admission and bind the actual computer below.
+        const selection = await harness.run({ work: work!, request, signal: abort.signal,
+          computerSelection: true, history: [], guard: payload => {
+            guard("model");
+            if (!this.options.guardInterpretation) throw new AppError("disclosure_changed");
+            this.options.guardInterpretation(work!, payload, [], []);
+          } });
+        guard("model");
+        previousPin = selection.pin;
+        computer = computerPlan(selection.text, request.command.text);
+      }
+      const desktop = chooseComputer ? !!computer : eligible && !request.intent.hold && !!desktopTask(request.command.text);
       const workspace = workspaceRequest && !request.intent.hold && !request.fileInputs && !request.clarifications &&
         !desktop && !reportRequested ? workspaceTask(assignmentSubject(request.command.text)) : null;
       if ((workspace === "execute" || extension?.run) && assistantDelegation(request.command.text)) throw new AppError("outside_scope");
       const selectedWorkspace = workspaceRequest && harness?.workspaceReady?.() &&
         (request.fileInputs?.length || reportRequested || desktop || workspace) ? harness.workspaceScope?.(work!) : undefined;
+      if (previousPin && selectedWorkspace && previousPin !== selectedWorkspace.pin) throw new AppError("selection_pinned");
       if ((desktop || workspace) && !selectedWorkspace) throw new AppError("desktop_unavailable");
       if (selectedWorkspace) {
         if (!request.interpretation!.resources.includes(selectedWorkspace.resource)) throw new AppError("outside_scope");
@@ -1051,7 +1068,8 @@ export class ConversationApplication<OwnerActor, WorkContext> {
           current.state = current.intent.kind === "accept" ? "accepted" : "held"; current.code = current.intent.kind === "accept" ? null : "material_ambiguity";
         } else {
           const imageInputs = current.fileInputs?.filter(file => file.contract === "s16-file-receipt/v2" && file.representation.mime !== "text/plain").length ?? 0;
-          const decision = this.options.policy.admit(actor, current.command, current.intent, { imageInputs, ownerMessage: !current.routine });
+          const decision = this.options.policy.admit(actor, current.command, current.intent, { imageInputs, ownerMessage: !current.routine,
+            ...(computer?.mode === "control" || computer?.mode === "observe" ? { workingScreen: true } : {}) });
           this.owner(actor, current);
           if (decision.state !== "admitted") { current.state = decision.state; current.code = safeCodes.has(decision.code) ? decision.code : "policy_match_required"; }
           else {
@@ -1067,7 +1085,7 @@ export class ConversationApplication<OwnerActor, WorkContext> {
                 current.fileInputs = []; current.artifacts = [];
               }
               this.store.requireResearchContract();
-              current.research = { report, ...(desktop ? { desktop: true as const } : {}), ...(workspace ? { workspace } : {}) };
+              current.research = { report, ...(desktop ? { desktop: true as const } : {}), ...(computer ? { computer } : {}), ...(workspace ? { workspace } : {}) };
             }
           }
         }

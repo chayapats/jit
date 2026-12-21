@@ -28,6 +28,8 @@ export function createConversationPolicy(host: S15PolicyService, input: {
   bot: Ref; selection: Selection;
   route: ConversationAuthority["route"]; limits: ConversationAuthority["limits"];
   modelCallUpperBound: ModelCallBound;
+  /** Optional controller limit for interactive screens only, still subject to the enrolled harness budget. */
+  screenToolCalls?: number;
   /** Protected repository catalog distinguishes the selected issue resource from an accompanying VM. */
   subjectResourceIds?: readonly string[];
   /** AUTH16-01: binds the recipients one live owner message names (S16 recipient directory). Never called for a routine. */
@@ -42,6 +44,8 @@ export function createConversationPolicy(host: S15PolicyService, input: {
   bots?: { /** Route of an approved selection, for a temporary worker's pinned parent selection. */ route?(selection: Selection): ConversationAuthority["route"] | null; resolve(conversationId: string, selections: readonly Selection[], address: string): { bot: Ref; selection: Selection; route: ConversationAuthority["route"]; pinned?: boolean; excluded: readonly string[] } };
 }): ConversationPolicy<OwnerActor, ConversationPolicyWork> {
   const config = structuredClone({ ownerId: input.ownerId, bot: input.bot, selection: input.selection, route: input.route, limits: input.limits, modelCallUpperBound: input.modelCallUpperBound });
+  const screenToolCalls = input.screenToolCalls ?? config.limits.toolCalls;
+  integer(screenToolCalls, 0, 64);
   const invoke = <T>(call: () => T): T => { try { return call(); } catch (error) { throw mapped(error); } };
   const current = (actor: OwnerActor) => invoke(() => { const policy = host.owner.current(actor); if (!policy) throw new AppError("policy_match_required"); return policy; });
   // DELEG16-01: a delegated child runs inside the slice its parent was charged for, never above the configured limits.
@@ -84,6 +88,8 @@ export function createConversationPolicy(host: S15PolicyService, input: {
         // Every model send can also read each selected image; this requests finite capacity only.
         // Current POLICY and the owner's read ceiling still authorize every physical read.
         const limits = limitsFor(reads?.delegation);
+        if (reads?.workingScreen && reads.ownerMessage && !reads.delegation && intent.kind === "execute" &&
+            scope.access === "reversible_write") limits.toolCalls = screenToolCalls;
         const readLimit = Math.min(limits.toolCalls + images * limits.modelCalls, policy.budget?.ceiling.reads ?? host.control.subscriptionLimits()?.tools?.reads ?? 0);
         // S16-D07 b: only the owner's own message names recipients, and only under a policy the owner accepted with that rule.
         // DELEG16-01: a temporary worker keeps the route its parent was admitted with.
@@ -92,7 +98,7 @@ export function createConversationPolicy(host: S15PolicyService, input: {
         const recipients = [...policy.recipients, ...named.filter(n => !policy.recipients.some(r => r.id === n.id))];
         const admitted = invoke(() => host.owner.admit(actor, { requestId: `cw_${digest(request.requestId)}`, intent: intent.kind === "execute" ? "execute" : "inspect", access: scope.access, purpose, bot: bot.bot, resources, recipients, ...(named.length ? { named } : {}), selection, selectionPin: selection, expiresAt: Math.min(policy.expiresAt, policy.budget?.expiresAt ?? policy.expiresAt), readLimit, subject: intent.subject ? { resource: subjects[0]!, issue: Number(intent.subject.slice(6)) } : null }));
         if (!admitted.work) throw new AppError("outside_scope");
-        return { state: "admitted", authority: snapshot(admitted.work, false, reads?.delegation, reads?.delegation?.selection ? input.bots?.route?.(reads.delegation.selection) ?? bot.route : bot.route) };
+        return { state: "admitted", authority: { ...snapshot(admitted.work, false, reads?.delegation, reads?.delegation?.selection ? input.bots?.route?.(reads.delegation.selection) ?? bot.route : bot.route), limits } };
       } catch (error) { const code = mapped(error).code; return { state: code === "outside_scope" ? "proposed" : "held", code }; }
     },
     open(reference) {

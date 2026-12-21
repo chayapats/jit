@@ -17,7 +17,7 @@ export interface CodexLoginHost {
     cwd: "/empty";
     env: { HOME: "/empty"; CODEX_HOME: string };
     isolation: "provider-only";
-  }): ChildProcessWithoutNullStreams;
+  }, screenTurn?: boolean): ChildProcessWithoutNullStreams;
 }
 
 function object(value: unknown): Frame {

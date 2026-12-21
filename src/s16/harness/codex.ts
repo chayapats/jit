@@ -54,6 +54,8 @@ const interpretationSchema = {
 export interface CodexAttempt extends HarnessScope {
   readonly child: ChildProcessWithoutNullStreams;
   readonly model: string;
+  /** Fixed output shape for the tool-free working-screen selector. */
+  readonly computerSelection?: true;
   /** A larger owner message requires a connected workspace with an independently reserved input budget. */
   readonly promptBytes?: 8192 | 24576;
   /** Only for the tool-free proposal before a routine can be admitted. */
@@ -245,6 +247,8 @@ export async function openCodexSession(input: CodexAttempt): Promise<HarnessSess
       if (frame.method === "item/tool/call") {
         const name = id(params.tool), callId = id(params.callId);
         if (params.namespace !== null || !tools.has(name) || calls.has(callId)) return fail();
+        // A move must follow its observation. Do not queue guessed future frame numbers.
+        if (name === "computer_use" && awaiting.length) return fail();
         seen.add(requestId);
         calls.add(callId);
         const call = Object.freeze({ name, arguments: object(params.arguments) });
@@ -342,6 +346,7 @@ export async function openCodexSession(input: CodexAttempt): Promise<HarnessSess
     send({ method: "initialized" });
     await call(2, "account/read", { refreshToken: false });
     if (tools.size > 32 || tools.size !== (input.tools?.length ?? 0) || tools.size && !input.connection) throw new Error("invalid_tools");
+    if (input.computerSelection && (tools.size || input.publicSearch || !input.connection)) throw new Error("invalid_computer_scope");
     if (input.publicSearch && (tools.size || !input.connection || !input.verifyUsage)) throw new Error("invalid_search_scope");
     const profile = codexIsolationProfile("interpret");
     if (input.publicSearch) profile.config.web_search = "live";
@@ -368,6 +373,9 @@ export async function openCodexSession(input: CodexAttempt): Promise<HarnessSess
       dispatched = true;
       await call(4, "turn/start", { threadId, environments: codexEnvironments("interpret"),
         ...(input.routineInterpretation ? { outputSchema: interpretationSchema } : {}),
+        ...(input.computerSelection ? { outputSchema: { type: "object", additionalProperties: false, required: ["mode", "url"],
+          properties: { mode: { type: "string", enum: ["other", "observe", "control", "browse", "operate", "app"] },
+            url: { type: ["string", "null"] } } } } : {}),
         input: [{ type: "text", text, text_elements: [] }] });
     },
     toolResult(call, text, success, images = []) {

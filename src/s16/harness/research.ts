@@ -311,7 +311,7 @@ export function createResearchPort(options: Options): ResearchPort<Work> {
           const desktop = options.desktop;
           if (!desktop || !owns(desktop.resource) || resources.length !== 1 || request.group || request.delegation ||
               request.routine || request.intent.hold || request.fileInputs || request.research.report || input.mode !== "execute" ||
-              work.authority.request.access !== "reversible_write" || !desktopTask(request.command.text)) throw new AppError("desktop_unavailable");
+              work.authority.request.access !== "reversible_write" || !request.research.computer && !desktopTask(request.command.text)) throw new AppError("desktop_unavailable");
           const check = () => {
             input.guard();
             options.resource(work, desktop.resource.id, "write");
@@ -321,7 +321,7 @@ export function createResearchPort(options: Options): ResearchPort<Work> {
           const computer = await desktop.port.open(work, { ...input, guard: check });
           opened.push(computer);
           check();
-          return desktopTools(computer, request.command.text, !!request.computerContinuation);
+          return desktopTools(computer, request.command.text, !!request.computerContinuation, request.research.computer);
         }
         const selected = !request.group && !request.routine && !request.delegation && !request.fileInputs &&
           !request.intent.hold && !request.research?.report && options.workspace ? extension(request.command.text) : null;

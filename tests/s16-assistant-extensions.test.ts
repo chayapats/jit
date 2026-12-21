@@ -3,7 +3,8 @@ import { connect } from "node:net";
 import { campaignSource } from "../examples/report-source";
 import { trialFixture } from "./fixtures/h16-owner-trial";
 import { chatFixture } from "./fixtures/h16-chat";
-import { visualPort, visualTask } from "../src/s16/assistant/computer-use";
+import { computerPlan } from "../src/s16/assistant/computer-plan";
+import { visualPort } from "../src/s16/assistant/computer-use";
 import { assistantDelegation, assistantHelp, selectExtension } from "../src/s16/assistant/extensions";
 import { deflateSync } from "node:zlib";
 
@@ -173,7 +174,7 @@ function frame() {
 }
 test("computer use sees transient images and accepts one in-bounds action per current frame", async () => {
   const inputs: object[] = [];
-  const { f, script, offers, replies } = await chatFixture(undefined, { tune(options) {
+  const { f, script, offers, replies, config } = await chatFixture(undefined, { tune(options) {
     const screen = () => ({ async unavailable() { return null; }, async capture() { return frame(); }, async send(v: object) { inputs.push(v); } });
     const parent = { turns: 1, activeMs: 30000, inputBytes: 100000, outputBytes: 16384, tools: 10 };
     return { ...options, computers: { idleStopMs: 1800000, sweepMs: 0 }, screen: {},
@@ -184,11 +185,12 @@ test("computer use sees transient images and accepts one in-bounds action per cu
   const shot = { tool: "computer_use", arguments: { action: "screenshot" } };
   const click = { tool: "computer_use", arguments: { action: "click", x: 480, y: 300, frame: 1 } };
   try {
+    config.computer.mode = "control";
     script.calls = [click, shot, { ...click, arguments: { ...click.arguments, x: 10000 } }, click, click, shot,
       { ...click, arguments: { ...click.arguments, frame: 2 } }];
     const row = await f.chat("Look at the working screen and click the button", "picture");
-    expect([row.state, row.code, offers[0]]).toEqual(["completed", null, ["computer_use"]]);
-    expect(inputs).toEqual([{kind:"click", x:640, y:400, button:"left", double:false}]);
+    expect([row.state, row.code, offers]).toEqual(["completed", null, [[], ["computer_use"]]]);
+    expect(inputs).toEqual([{kind:"click", x:548, y:342, button:"left", double:false}]);
     expect(replies.map(r=>r.success)).toEqual([false,true,false,true,false,true,false]);
     expect(replies[1]!.contentItems[1]!.imageUrl).toStartWith("data:image/jpeg;base64,");
     expect(JSON.stringify(row)).not.toContain("base64");
@@ -198,10 +200,11 @@ test("computer use sees transient images and accepts one in-bounds action per cu
 test("old messages, sensitive operations and ambiguous plugins cannot confer authority", () => {
   expect(assistantDelegation("Do not use subagents")).toBe(false);
   expect(assistantDelegation("What is a subagent?")).toBe(false);
-  expect(visualTask("Describe the desktop screen")?.actions).toEqual([]);
-  expect(visualTask('Use computer use to type "sample text"')).toEqual({ actions: ["type"], literal: "sample text" });
-  expect(() => visualTask('Use computer use to type "hello" and "bye"')).toThrow();
-  expect(() => visualTask("Use computer use to type my password")).toThrow();
+  const plan = (url: string) => computerPlan(JSON.stringify({ mode: "browse", url }), "Open https://example.org/");
+  expect(plan("https://example.org")?.url).toBe("https://example.org/");
+  expect(() => plan("https://other.org")).toThrow();
+  expect(() => plan("example.org")).toThrow();
+  expect(() => plan("https://example.org/reset")).toThrow();
   expect(() => selectExtension("Use plugin missing", () => [])).toThrow();
 });
 

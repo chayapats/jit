@@ -118,9 +118,8 @@ export interface QemuHostOptions {
    */
   desktopLease?: (sessionId: string, expiresAt: number) => VmProxyLease;
   /**
-   * DESK16-01 (ADR 0091 decisions 1, 6): bounded provisioning lease (no host filter, like the Docker install) the
-   * desktop beat uses to install the desktop session on a VM enrolled before `desktop` was on. Absent, only
-   * provisioning installs it.
+   * DESK16-01 (ADR 0091 decisions 1, 6): bounded provisioning lease for a session upgrade on boot or reattachment
+   * and for installing a missing desktop on the renewal beat. Absent, only provisioning installs it.
    */
   provisionLease?: (sessionId: string, expiresAt: number) => VmProxyLease;
   /** Repeating timer seam for the desktop beat (default: an unreferenced `setInterval`); returns its cancel. */
@@ -392,14 +391,18 @@ export class QemuVmManagement implements VmLocalManagement {
     if (epoch !== this.#desktopEpoch) return;
     const stop = signal ? AbortSignal.any([signal, abort]) : abort;
     const result = await this.deliverDesktopLease(epoch, stop);
-    if (result === "absent" && install && !this.#desktopInstallTried && epoch === this.#desktopEpoch) {
+    // Upgrade existing session programs before the first work request, without waiting for
+    // the ten-minute beat. A missing browser still follows the normal provisioning path.
+    if (result !== "absent" && result !== "upgrade") return;
+    const issue = install ?? (result === "upgrade" ? this.host.provisionLease : undefined);
+    if (issue && !this.#desktopInstallTried && epoch === this.#desktopEpoch) {
       // One install attempt per boot: a failed download is not retried every beat.
       this.#desktopInstallTried = true;
-      if (await this.installDesktop(install, stop) && epoch === this.#desktopEpoch) await this.deliverDesktopLease(epoch, stop);
+      if (await this.installDesktop(issue, stop) && epoch === this.#desktopEpoch) await this.deliverDesktopLease(epoch, stop);
     }
   }
   /** Issues one desktop lease and writes it into the guest; keeps it only if this epoch is still current. */
-  private async deliverDesktopLease(epoch: number, signal: AbortSignal): Promise<"held" | "absent" | "failed"> {
+  private async deliverDesktopLease(epoch: number, signal: AbortSignal): Promise<"held" | "absent" | "upgrade" | "failed"> {
     // Expiry is judged by the proxy's own wall clock, like work-session and provisioning leases.
     let lease: VmProxyLease;
     try { lease = this.host.desktopLease!(`desktop_${this.identity.name}_${randomBytes(12).toString("hex")}`, Date.now() + desktopLeaseMs); } catch { return "failed"; }
@@ -408,7 +411,11 @@ export class QemuVmManagement implements VmLocalManagement {
       out = (await new VmSshTransport(this.endpoint(), this.#run).control(["sudo", "-n", "python3", "-I", "-c", qemuDesktopLeaseWriter],
         { timeoutMs: 60_000, maxBytes: 4096, input: Buffer.from(JSON.stringify({ proxy: lease.environment.HTTPS_PROXY ?? "", version: qemuDesktopReadyKey })), signal })).trim();
     } catch { out = ""; }
-    if (out !== "jit-desktop-lease-v1" || epoch !== this.#desktopEpoch) { lease.close(); return out === "jit-desktop-absent-v1" ? "absent" : "failed"; }
+    if (out !== "jit-desktop-lease-v1" || epoch !== this.#desktopEpoch) {
+      lease.close();
+      if (out === "jit-desktop-upgrade-v1") return "upgrade";
+      return out === "jit-desktop-absent-v1" ? "absent" : "failed";
+    }
     this.#desktopLease = lease;
     return "held";
   }
@@ -717,16 +724,18 @@ const repeat = (beat: () => void, milliseconds: number) => { const timer = setIn
 /**
  * Fixed guest program (DESK16-01): writes the desktop lease read from stdin to `/etc/jit-desktop/proxy.env`, mode
  * 0640, owner root, group `jit-desktop` (the desktop session's unprivileged user), replacing it atomically. A guest
- * whose desktop session is not completely installed at the pinned version (no `/opt/jit-desktop/ready-v1` naming
- * it, which the installer writes last) or has no such group gets nothing written and reports it absent, so a
- * partial or outdated install is installed again. The file is an environment file for the desktop session's unit.
+ * without the pinned desktop completion marker or the group gets nothing written. Distinguish an existing browser
+ * with a different session revision from a missing install so the former can upgrade on reattachment.
  */
 export const qemuDesktopLeaseWriter = `import grp,json,os,stat,sys
 a=json.loads(sys.stdin.read(4096));p,v=a['proxy'],a['version']
 if not p.startswith('http://') or any(c in p for c in '\\n\\r\\0 "$\\'\\\\'):print('jit-desktop-lease-invalid-v1');sys.exit(0)
-try:r=open('/opt/jit-desktop/ready-v1').read().strip()==v
-except OSError:r=False
-if not r:print('jit-desktop-absent-v1');sys.exit(0)
+try:r=open('/opt/jit-desktop/ready-v1').read(128).strip()
+except OSError:r=''
+if r!=v:
+ pin=v.split('+session.')[0]
+ upgrade=r.startswith(pin+'+session.') and os.path.isfile('/opt/jit-desktop/chrome-'+pin+'/chrome')
+ print('jit-desktop-upgrade-v1' if upgrade else 'jit-desktop-absent-v1');sys.exit(0)
 try:g=grp.getgrnam('jit-desktop').gr_gid
 except KeyError:print('jit-desktop-absent-v1');sys.exit(0)
 d='/etc/jit-desktop'
@@ -829,8 +838,18 @@ while True:
 SESSION=r'''#!/bin/sh
 xset s off -dpms
 fluxbox &
+# QEMU exposes a display without 3D hardware. Chromium blocks WebGL on Mesa software
+# renderers by default. Keep the override local to this CPU-only desktop browser.
+# Mesa worker and disk cache threads would start before Chromium can install its
+# Linux GPU sandbox. Render synchronously and leave the shader disk cache off.
 while :; do
- /usr/local/lib/jit-desktop/cdp-relay @B@/chrome --user-data-dir=/var/lib/jit-desktop/profile --proxy-server=http://127.0.0.1:3129 --no-first-run --no-default-browser-check --password-store=basic --disable-background-networking --window-position=0,0 --window-size=1280,800 --start-maximized </dev/null
+ LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe LP_NUM_THREADS=0 MESA_SHADER_CACHE_DISABLE=true \
+  /usr/local/lib/jit-desktop/cdp-relay @B@/chrome \
+  --use-gl=angle --use-angle=gl --ignore-gpu-blocklist --disable-features=WebGPUService \
+  --disable-gpu-rasterization --disable-accelerated-video-decode --disable-accelerated-video-encode \
+  --user-data-dir=/var/lib/jit-desktop/profile --proxy-server=http://127.0.0.1:3129 \
+  --no-first-run --no-default-browser-check --password-store=basic --disable-background-networking \
+  --window-position=0,0 --window-size=1280,800 --start-maximized </dev/null
  sleep 2
 done
 '''
@@ -915,7 +934,7 @@ try:
   deps=[l.strip() for l in open(n+'/deb.deps') if l.strip()]
   subprocess.run(['apt-get','-q','update'],timeout=900,**q)
   subprocess.run(['apt-get','-q','-y','--no-install-recommends','satisfy',', '.join(deps)],timeout=1200,**q)
-  subprocess.run(['apt-get','-q','-y','--no-install-recommends','install','xserver-xorg-core','xserver-xorg-input-libinput','xinit','x11-xserver-utils','fluxbox','fonts-dejavu-core','fonts-thai-tlwg','apparmor'],timeout=1200,**q)
+  subprocess.run(['apt-get','-q','-y','--no-install-recommends','install','xserver-xorg-core','xserver-xorg-input-libinput','xinit','x11-xserver-utils','fluxbox','fonts-dejavu-core','fonts-thai-tlwg','apparmor','libgl1-mesa-dri','libegl-mesa0','libglx-mesa0'],timeout=1200,**q)
   os.rename(n,B);os.unlink(z)
   # Auxiliary apps are independent of the browser and screen readiness contract.
   try:

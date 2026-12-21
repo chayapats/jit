@@ -2,10 +2,11 @@ import { AppError } from "../../errors";
 import { ownerInstructionText } from "../../s15/conversation/intent";
 import type { ConversationTools, ResearchTools } from "../../s15/conversation/types";
 import { copy } from "../client/copy";
-import { visualTask, visualTools } from "./computer-use";
+import type { ComputerPlan } from "./computer-plan";
+import { visualTools } from "./computer-use";
 import { nativeTask, nativeTools, type NativeTask } from "./native";
 
-type Task = { url: string | null; inputs: string[]; native?: NativeTask; visual?: NonNullable<ReturnType<typeof visualTask>> };
+type Task = { url: string | null; inputs: string[]; native?: NativeTask };
 const condition = /\b(?:if|unless|when|don't|don’t|not|never|without|how to|how do|explain|pretend)\b|อย่า|ห้าม|ไม่ต้อง|ถ้า|หาก|เมื่อ|วิธี|สมมติ/iu;
 const start = /^(?:(?:please|can you|could you)\s+|ช่วย|กรุณา|ลอง|ไป)*(?:open|visit|navigate to|browse|go to|use|read|summari[zs]e|check|click|type|select|fill|submit|เปิด|เข้า|ใช้|อ่าน|ดู|สรุป|ตรวจ|คลิก|กด|พิมพ์|กรอก)(?:\s|(?<=\p{Script=Thai}))/iu;
 const desktop = /\b(?:(?:the|your|working|current) (?:working )?(?:desktop|browser)|(?:open|opened|active|current) tab|(?:in|on) (?:my |the )?(?:browser|desktop))\b|เดสก์ท็อป|เบราว์เซอร์|แท็บที่เปิด|แท็บปัจจุบัน|หน้าเว็บที่เปิด/iu;
@@ -16,12 +17,10 @@ const operations = [
   ["submit", /\bsubmit\b|ส่งแบบฟอร์ม/iu],
 ] as const;
 
-/** Only the latest affirmative owner instruction can select a desktop. Never infer this from context or a page. */
+/** Compatibility for browser-only compositions and hand-backs created before model selection. */
 export function desktopTask(message: string): Task | null {
   const native = nativeTask(message);
   if (native) return { url: null, inputs: [], native };
-  const visual = visualTask(message);
-  if (visual) return { url: null, inputs: [], visual };
   const instruction = ownerInstructionText(message);
   if (condition.test(instruction) || !start.test(instruction)) return null;
   const links: string[] = instruction.match(/https?:\/\/[^\s<>"`]+/giu) ?? [];
@@ -45,9 +44,15 @@ export function desktopTask(message: string): Task | null {
 }
 
 /** The desktop harness can operate only the placed desktop. Shell and file definitions never cross this boundary. */
-export function desktopTools(port: ConversationTools, message: string, resumed: boolean): ResearchTools {
-  const task = desktopTask(message);
-  if (task?.visual && !resumed) return visualTools(port, task.visual, message);
+export function desktopTools(port: ConversationTools, message: string, resumed: boolean, plan?: ComputerPlan): ResearchTools {
+  if (plan?.mode === "observe" || plan?.mode === "control") {
+    if (resumed) throw new AppError("desktop_unavailable");
+    return visualTools(port, plan, message);
+  }
+  const native = plan?.mode === "app" ? nativeTask(message) : null;
+  if (plan?.mode === "app" && !native) throw new AppError("desktop_unavailable");
+  const task: Task | null = plan ? { url: plan.url, inputs: plan.mode === "operate" ? ["click", "type", "select", "submit"] : [],
+    ...(native ? { native } : {}) } : desktopTask(message);
   if (task?.native) {
     if (resumed) throw new AppError("desktop_unavailable");
     return nativeTools(port, task.native, message);
@@ -56,7 +61,7 @@ export function desktopTools(port: ConversationTools, message: string, resumed: 
   if (!task || !browser || browser.access !== "reversible_write") throw new AppError("desktop_unavailable");
   const t = copy(/\p{Script=Thai}/u.test(message) ? "th" : "en");
   // A plain request to open a public home page needs no reasoning or disclosure of its contents.
-  const home = !resumed && task.url && new URL(task.url).pathname === "/" && !task.inputs.length &&
+  const home = !plan && !resumed && task.url && new URL(task.url).pathname === "/" && !task.inputs.length &&
     /^(?:(?:please|can you|could you)\s+|ช่วย|กรุณา)*(?:open |visit |go to |เปิด(?:เว็บไซต์|เว็บ)?\s*|เข้าเว็บ\s*)(?:https:\/\/)?(?:[a-z0-9-]+\.)+[a-z]{2,}\/?\s*(?:ให้หน่อย|หน่อย)?(?:ครับ|ค่ะ)?[.!]?$/iu.test(message.trim());
   const definition = browser.definition;
   let guard: (() => void) | undefined;
@@ -64,7 +69,7 @@ export function desktopTools(port: ConversationTools, message: string, resumed: 
   let opened = !task.url || resumed, uncertain = false, observed = false, lastOrigin = "";
   let lastPage = "";
   // Fresh input receipts must be followed by a new observation before a completion can be published.
-  const remaining = new Set(resumed ? [] : task.inputs);
+  const remaining = new Set(resumed || plan ? [] : task.inputs);
   const allowed = ["state", ...(task.url && !resumed ? ["navigate"] : []), "read", "find", "needs_you",
     ...task.inputs];
   const schema = definition.inputSchema as { properties?: Record<string, unknown> };

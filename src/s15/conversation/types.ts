@@ -104,7 +104,7 @@ export interface ConversationPolicy<OwnerActor, WorkContext> {
     | { state: "held"; code: string };
   /** Synchronous idempotent admission under current policy. Reads is a trusted accepted-image count
    * for capacity calculation, not model input, new permission or an override of the owner ceiling. */
-  admit(actor: OwnerActor, request: ConversationCommand, intent: ConversationIntent, reads?: { imageInputs: number; /** AUTH16-01: true only for a live owner message (not a routine occurrence). */ ownerMessage?: boolean;
+  admit(actor: OwnerActor, request: ConversationCommand, intent: ConversationIntent, reads?: { imageInputs: number; workingScreen?: boolean; /** AUTH16-01: true only for a live owner message (not a routine occurrence). */ ownerMessage?: boolean;
     /** DELEG16-01: the finite slice a delegated child was charged to its parent; it caps the child's own limits. */ delegation?: { modelCalls: number; toolCalls: number; /** A temporary worker's parent route. */ selection?: import("../policy").Selection } }):
     | { state: "admitted"; authority: ConversationAuthority }
     | { state: "held" | "proposed"; code: string };
@@ -195,7 +195,7 @@ export interface ConversationRequest {
   /** CONT16-01: fresh request/attempt under the original work authority, affinity and charged allowance. */
   computerContinuation?: ConversationComputerContinuation;
   /** The research profile also depends on current DATA15 observations when file memory is off. */
-  research?: { report: boolean; desktop?: true; workspace?: "inspect" | "execute" };
+  research?: { report: boolean; desktop?: true; computer?: import("../../s16/assistant/computer-plan").ComputerPlan; workspace?: "inspect" | "execute" };
   fileInputs?: FileReceipt[];
   /** Frozen ingress semantics; enabling memory later never promotes previously accepted file work. */
   fileMemory?: "s16-file-memory/v1";
@@ -237,6 +237,8 @@ export interface ResearchTools extends ConversationTools {
   /** Optional exact desktop operation. Call only via the admitted, receipt-recording tool. */
   localDesktop?(call: (args: Record<string, unknown>) => Promise<string>): Promise<void>;
   bind(guard: () => void): void;
+  /** Remaining per-turn allowance after registration and prompt, before any screen operations. */
+  screenBudget?(calls: number, bytes: number, remainingMs: () => number): void;
   /** Only validated, selected pixels may accompany a tool response. */
   images(): readonly string[];
   /** Host-generated results cite actual observations and distinguish held and failed effects. */
@@ -262,6 +264,8 @@ export interface ConversationHarness<WorkContext> {
   /** Direct replies cannot acquire work resources, even when a model proposes an action. */
   readonly assistant?: boolean;
   workspaceReady?(): boolean;
+  /** Isolated interpretation is available on the enrolled assistant with a working screen. */
+  readonly computerRouting?: boolean;
   /** Optional, read-only tools for an enrolled direct answer. No work resources or VM lease. */
   publicTools?(message: string): import("../../s16/assistant/public-tools").PublicTools | undefined;
   /** Borrow only the live parent's admitted reads. Child calls still pass through CHAT's own journal. */
@@ -273,6 +277,7 @@ export interface ConversationHarness<WorkContext> {
     history: readonly { role: "owner" | "assistant"; text: string }[];
     memory?: string | undefined;
     guard(payload: string): void;
+    computerSelection?: true;
     previousPin?: string | undefined;
     continuationSection?: string | undefined;
     screenOutcomes?: readonly import("../../s16/computers/needs-you-types").ComputerScreenOutcome[] | undefined;

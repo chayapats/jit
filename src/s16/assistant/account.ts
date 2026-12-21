@@ -272,7 +272,7 @@ export async function openAssistant(options: {
       const state = trialUsage(bound, snapshot, rolling);
       if (state !== "connected") { holdAt(state); throw new AppError("harness_billing_unproven"); }
     },
-    launch(spec) { connection(); return host.launch(spec); },
+    launch(spec, screenTurn) { connection(); return host.launch(spec, screenTurn); },
   };
   const managed: CodexAccount = {
     view, connection,

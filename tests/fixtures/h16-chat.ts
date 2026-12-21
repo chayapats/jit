@@ -19,6 +19,7 @@ export async function chatFixture(coding?: {
   const prompts: { history: { role: string; text: string }[]; owner: string; data: { purposes?: string[]; memory?: string } }[] = [];
   const efforts: string[] = [];
   const config = {
+    computer: { mode: "other", url: null as string | null },
     delayExit: null as Promise<void> | null,
     launchFailure: false,
     pinMismatch: false, allowed: true, connected: true, accountId: "personal", effort: "low", revision: "00000000-0000-0000-0000-000000000001",
@@ -104,6 +105,12 @@ export async function chatFixture(coding?: {
             reply({ turn });
             emit({ method: "turn/started", params: { threadId, turn } });
             const complete = () => {
+              if (params.outputSchema?.properties?.mode) {
+                expect(Object.keys(prompt).sort()).toEqual(["instruction", "owner"]);
+                expect(offers.at(-1)).toEqual([]);
+                emit({ method: "item/agentMessage/delta", params: { threadId, turnId, itemId: "route", delta: JSON.stringify(config.computer) } });
+                return emit({ method: "turn/completed", params: { threadId, turn: { id: turnId, status: "completed", error: null } } });
+              }
               if (config.surprise) return emit({ id: 42, method: "item/permissions/requestApproval", params: { threadId, turnId, itemId: "request" } });
               if (prompt.issue && coding || research && !prompt.data.purposes && !prompt.instruction.startsWith("Analyze this untrusted assignment")) {
                 const calls = coding ? coding.calls(!!prompt.findings.length) :

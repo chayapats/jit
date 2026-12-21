@@ -1,3 +1,6 @@
+import type { VisualPort } from "../assistant/computer-use";
+import { vmScreenInput, type VmScreenInput } from "../../s15/vm/screen";
+import { viewportFrame, viewportInput } from "./viewport";
 import { AppError } from "../../errors";
 import type { ToolDefinition } from "schway/host";
 import { CdpClient } from "../../exec/cdp-stream";
@@ -131,7 +134,44 @@ export class ComputerBrowserRun {
     const id = `tab_${crypto.randomUUID().replaceAll("-", "")}`; this.#tabs.set(id, target); return id;
   }
   async execute(value: unknown, callSignal?: AbortSignal): Promise<Record<string, unknown>> {
-    const op = parseOperation(value); this.#current();
+    return this.#operate(parseOperation(value), callSignal);
+  }
+  /** Controller-only, same VM, screen epoch and CDP lease. No viewport operation is parsed from provider JSON. */
+  visualPage(url: string, check: () => void): VisualPort {
+    const origin = new URL(url).origin;
+    let opened = false, previous: Buffer | undefined, targetId: string | undefined;
+    const observe = async (input?: VmScreenInput) => {
+      check();
+      const last = previous;
+      previous = undefined;
+      if (input && (!opened || !last)) fail("computer_browser_stale");
+      const generation = this.#generation;
+      const row = await this.#operate(opened ? { kind: "read", generation } : { kind: "navigate", url, generation },
+        this.signal, { origin, targetId, check, input, last });
+      check();
+      opened = true;
+      targetId = this.#selected ?? undefined;
+      return row;
+    };
+    return {
+      frame: async () => {
+        const row = await observe();
+        if (!Buffer.isBuffer(row.png)) fail("vm_screen_invalid");
+        previous = row.png;
+        return row.png;
+      },
+      send: async value => {
+        const row = await observe(vmScreenInput(value));
+        if (row.state === "pending") return "pending";
+        if (row.state === "stale") return false;
+        if (row.state !== "ok") fail("computer_browser_unavailable");
+      },
+    };
+  }
+  async #operate(op: Operation, callSignal?: AbortSignal, visual?: {
+    origin: string; targetId: string | undefined; check(): void; input: VmScreenInput | undefined; last: Buffer | undefined;
+  }): Promise<Record<string, unknown>> {
+    this.#current();
     if (this.#busy) fail("computer_browser_busy"); this.#busy = true;
     const deadline = new AbortController(); let timedOut = false;
     const cancel = () => { deadline.abort(); this.disconnect(); };
@@ -156,7 +196,7 @@ export class ComputerBrowserRun {
       if (this.#resume) { this.controller.options.assertAgent?.(this.vm); await bounded(this.#client(deadline.signal), deadline.signal); }
       // Ordinary work takes the ticket before any await; both paths retain it through guest settlement.
       ticket = this.controller.options.agentInput(this.vm);
-      const current = () => { this.#current(); if (deadline.signal.aborted) fail(timedOut ? "computer_browser_timeout" : "cancelled"); ticket!.current(); };
+      const current = () => { this.#current(); visual?.check(); if (deadline.signal.aborted) fail(timedOut ? "computer_browser_timeout" : "cancelled"); ticket!.current(); };
       current(); await Promise.all(this.#settling); current();
       const unavailable = await bounded(this.controller.options.unavailable(this.vm), deadline.signal); current(); if (unavailable) fail(unavailable);
       if (op.kind !== "state" && op.generation !== this.#generation) fail("computer_browser_stale");
@@ -196,20 +236,57 @@ export class ComputerBrowserRun {
         if (typeof created.targetId !== "string") fail("computer_browser_unavailable"); target = created.targetId;
       } else if (code) fail(code);
       if (!target) fail("computer_browser_unavailable");
+      if (visual && op.kind !== "navigate" && target !== visual.targetId) fail("computer_browser_stale");
       this.#selected = target;
       const attached = await send("Target.attachToTarget", { targetId: target, flatten: true });
       if (typeof attached.sessionId !== "string") fail("computer_browser_unavailable");
       const session = attached.sessionId;
       let observed: Record<string, unknown>;
       try {
-        if (isBrowserInput(op)) {
+        if (op.kind === "navigate") {
+          const t = await info(); const c = this.#code(t.url); if (c) fail(c);
+          await send("Page.bringToFront", {}, session);
+          await send("Page.enable", {}, session);
+          const destinationCode = this.#code(op.url); if (destinationCode) fail(destinationCode);
+          const loaded = client.waitFor(event => event.sessionId === session && event.method === "Page.loadEventFired");
+          void loaded.catch(() => {});
+          const navigation = await send("Page.navigate", { url: op.url }, session);
+          if (navigation.errorText) fail("computer_browser_unavailable");
+          if (navigation.loaderId) await bounded(loaded, deadline.signal);
+        }
+        let visualResult: Record<string, unknown> | undefined;
+        if (visual) {
+          const verify = async () => {
+            const t = await info(), code = this.#code(t.url);
+            if (code) fail(code);
+            if (new URL(t.url).origin !== visual.origin) fail("computer_browser_stale");
+          };
+          await verify();
+          const onPage = (method: string, args: Record<string, unknown>) => send(method, args, session);
+          const png = await viewportFrame(onPage);
+          await verify();
+          if (!visual.input) visualResult = { state: "observed", png };
+          else if (!visual.last?.equals(png)) visualResult = { state: "stale" };
+          else {
+            const ref = await viewportInput(onPage, visual.input);
+            await verify();
+            if (ref) {
+              const id = "el_" + crypto.randomUUID().replaceAll("-", "");
+              this.#elements.clear();
+              this.#elements.set(id, { ref, targetId: target });
+              op = { kind: "click", generation: this.#generation, target: id };
+            } else visualResult = { state: "ok" };
+          }
+        }
+        if (visualResult) observed = visualResult;
+        else if (isBrowserInput(op)) {
           const element = this.#elements.get(op.target);
           if (!element || element.targetId !== target) fail("computer_browser_stale");
           const t = await info(); const code = this.#code(t.url); if (code) fail(code);
           const inspected = await send("Runtime.evaluate", { expression: inspectBrowserTarget(element.ref), returnByValue: true }, session);
           const facts = actionFacts((inspected.result as { value?: unknown } | undefined)?.value);
           const factsCode = this.#code(facts.url); if (factsCode) fail(factsCode);
-          if (facts.url !== t.url) fail("computer_browser_stale");
+          if (facts.url !== t.url || visual && new URL(t.url).origin !== visual.origin) fail("computer_browser_stale");
           if (this.#resume && this.#resume.card.facts.revision !== facts.revision) fail("computer_browser_stale");
           const row = humanBrowserRow(op, facts);
           if (row && !this.#resume) {
@@ -230,18 +307,6 @@ export class ComputerBrowserRun {
             this.#elements.clear(); observed = { state: "ok", generation: ++this.#generation };
           }
         } else {
-          if (op.kind === "navigate") {
-            const t = await info(); const c = this.#code(t.url); if (c) fail(c);
-            await send("Page.bringToFront", {}, session);
-            await send("Page.enable", {}, session);
-            const destinationCode = this.#code(op.url); if (destinationCode) fail(destinationCode);
-            const loaded = client.waitFor(event => event.sessionId === session && event.method === "Page.loadEventFired");
-            // Attach a handler before navigate can reject; the original promise is still awaited below.
-            void loaded.catch(() => {});
-            const navigation = await send("Page.navigate", { url: op.url }, session);
-            if (navigation.errorText) fail("computer_browser_unavailable");
-            if (navigation.loaderId) await bounded(loaded, deadline.signal);
-          }
           const t = await info(); const c = this.#code(t.url); if (c) fail(c);
           const result = await send("Runtime.evaluate", { expression: computerBrowserObservation, returnByValue: true }, session);
           const observation = (result.result as { value?: Record<string, unknown> } | undefined)?.value;
@@ -249,7 +314,8 @@ export class ComputerBrowserRun {
           const observedCode = this.#code(observation.url); if (observedCode) fail(observedCode);
           const after = await info(); const afterCode = this.#code(after.url); if (afterCode) fail(afterCode);
           if (after.url !== observation.url) fail("computer_browser_stale");
-          const text = op.kind === "find" ? observation.text.split("\n").filter(line => line.toLocaleLowerCase().includes(op.text.toLocaleLowerCase())).join("\n") : observation.text;
+          const needle = op.kind === "find" ? op.text.toLocaleLowerCase() : null;
+          const text = needle !== null ? observation.text.split("\n").filter(line => line.toLocaleLowerCase().includes(needle)).join("\n") : observation.text;
           this.#elements.clear();
           const elements = (Array.isArray(observation.elements) ? observation.elements : []).slice(0,100).map(e => {
             const id = `el_${crypto.randomUUID().replaceAll("-", "")}`;
