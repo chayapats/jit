@@ -1,3 +1,4 @@
+import { phaseTimer } from "../../s16/assistant/timing";
 import { analysisParameters, freshTopic, previousAnalysis, recalculate, type AnalysisContext } from "../../s16/assistant/analysis-context";
 import { analysisInput } from "../../s16/assistant/series";
 import { assignmentSubject, assistantDelegation, assistantHelp, joinTools } from "../../s16/assistant/extensions";
@@ -583,6 +584,7 @@ export class ConversationApplication<OwnerActor, WorkContext> {
     const projected = structuredClone(request);
     delete projected.publicTable;
     delete projected.parameters;
+    delete projected.harnessTiming;
     let slips: ActionSlip[] = [];
     try {
       if (request.actions.length) this.guardResearchActions(request);
@@ -902,6 +904,7 @@ export class ConversationApplication<OwnerActor, WorkContext> {
     let research: import("./types").ResearchTools | undefined;
     let tools: ConversationTools | undefined, cancel: Promise<void> | undefined;
     let startedAt = this.clock.now();
+    const timing = this.options.harness?.assistant ? phaseTimer(() => Math.floor(this.clock.monotonicNow?.() ?? this.clock.now())) : undefined;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let work: WorkContext;
     const guard = (stage: "model" | "tool" | "publication" = "tool") => {
@@ -931,6 +934,7 @@ export class ConversationApplication<OwnerActor, WorkContext> {
       const harness = this.options.harness;
       const stage = (value: import("./types").HarnessStage, retry = false) => {
         if (!harness?.assistant) return;
+        timing?.mark(value);
         this.store.transaction(() => {
           const current = this.store.request(id);
           if (current.state !== "running" || current.harnessStage === value && !retry) return;
@@ -1155,6 +1159,7 @@ export class ConversationApplication<OwnerActor, WorkContext> {
       });
       }
       if (request.state !== "running") return;
+      timing?.mark("preparation");
       work = this.options.policy.open(request.authority!); guard("model");
       clearTimeout(timer); startedAt = this.clock.now(); timer = setTimeout(() => abort.abort(), request.authority!.limits.activeMs);
       if (harness && request.computerContinuation) {
@@ -1369,6 +1374,7 @@ export class ConversationApplication<OwnerActor, WorkContext> {
           if (retained?.length) current.memory.retained.push(...retained);
         }
         if (current.memory && current.artifacts?.length) this.options.memory?.artifacts?.(work!, id, current.artifacts);
+        if (timing) current.harnessTiming = timing.finish();
         current.state = "completed"; current.code = current.intent.hold ? "owner_start_required" : findings?.partial || answer?.partial ? "partial_result" : null; current.result = output.text; current.usage = output.usage; current.revision++;
         this.store.save(current); this.options.screenOutcomes?.delivered(current); this.store.event(current, "result", this.clock.now());
         if (current.code) this.store.event(current, "needs_me", this.clock.now(), current.code);
@@ -1382,6 +1388,7 @@ export class ConversationApplication<OwnerActor, WorkContext> {
         const current = this.store.request(id);
         if (current.state === "stopped" || current.state === "completed") return;
         current.state = "held";
+        if (timing) current.harnessTiming = timing.finish();
         current.code = this.options.harness?.assistant && research && !research.effectsKnown()
           ? "reconciliation_required" : current.code ?? safeCode(error);
         current.revision++;

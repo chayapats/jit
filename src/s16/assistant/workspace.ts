@@ -38,6 +38,9 @@ export function workspaceTools(port: ConversationTools, mode: "inspect" | "execu
   const tests = /\b(?:run|execute|rerun)\b.{0,50}\b(?:tests?|pytest|vitest|jest)\b|(?:รัน|เรียกใช้).{0,20}(?:เทสต์|เทส|ทดสอบ|tests?)/iu.test(task);
   const run = tests || /^(?:(?:please|can you|could you)\s+|ช่วย|กรุณา)*(?:run\b|execute\b|รัน|เรียกใช้)/iu.test(task);
   const writeRequested = /\b(?:write|edit|create|save|update)\b.{0,60}(?:\bfile\b|[\w-]+\.\w+)|(?:เขียน|แก้|สร้าง|บันทึก)ไฟล์/iu.test(task);
+  const outputs = new Set(Array.from(task.matchAll(
+    /(?:\b(?:create|save|write|edit|update|export)\b|สร้าง|บันทึก|เขียน|แก้ไข|ส่งออก)\s*(?:(?:a |the )?file\s+(?:named\s+)?|ไฟล์\s*)?(?:\.\/)?([\w-]+\.[a-z0-9]{1,10})\b/giu),
+    m => m[1]!));
   const changes = new Map<string, { text?: string; hunks?: string[] }>();
   const effects = new Set<string>();
   let acted = false, ran = false, passed = false, failed = false, verifiedFile = false;
@@ -107,6 +110,7 @@ export function workspaceTools(port: ConversationTools, mode: "inspect" | "execu
             if (name === "write" || name === "edit") {
               passed = false;
               if (!path) throw new AppError("result_unavailable");
+              if (typeof args.path === "string") outputs.delete(args.path.replace(/^\.\//, ""));
               changes.set(path, name === "write" ? { text: String(args.content) } :
                 { hunks: info?.hunks?.map(h => h.newText) ?? [] });
               return { content: result.content + "\nRead this file back with read before reporting completion." };
@@ -134,8 +138,9 @@ export function workspaceTools(port: ConversationTools, mode: "inspect" | "execu
       current?.();
       if (active || uncertain) throw new AppError("reconciliation_required");
       if (!observed && !failed) throw new AppError("result_unavailable");
-      if (failed || mode === "execute" && (!acted || run && !ran || tests && !passed || writeRequested && !verifiedFile) || changes.size)
-        return { text: t(changes.size ? "s16.verify.readback" : "s16.verify.execution"), partial: true };
+      if (failed || mode === "execute" && (!acted || run && !ran || tests && !passed || writeRequested && !verifiedFile || outputs.size) || changes.size)
+        return { text: t(changes.size || outputs.size ? "s16.verify.readback" : "s16.verify.execution"), partial: true };
+      if (/^\[PARTIAL\]/i.test(raw.trim())) return {text:raw.trim().slice(9).trim() || t("s16.verify.execution"), partial:true};
       return { text: raw, partial: false };
     },
   };

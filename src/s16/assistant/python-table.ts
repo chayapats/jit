@@ -70,7 +70,7 @@ export function withPythonTable(port: ResearchTools, message: string, mixed: boo
   const input = binding?.description ?? ("the supplied CSV of " + table!.count + " rows");
   let attempted = false, succeeded = false;
   let guard: (() => void) | undefined;
-  const tools = binding?.isolated ? [] : port.tools;
+  const tools = binding?.isolated ? port.tools.filter(t => mixed && t.definition.name === "computer_use") : port.tools;
   return { ...port,
     bind(check) { guard = check; port.bind(check); },
     finish(raw) {

@@ -1,3 +1,4 @@
+import { phaseTimer } from "../src/s16/assistant/timing";
 import { previousAnalysis, recalculate } from "../src/s16/assistant/analysis-context";
 import { expect, test } from "bun:test";
 import { analysisInput, loadSeries } from "../src/s16/assistant/series";
@@ -84,7 +85,7 @@ test("one private snapshot survives restart and a correction reuses only paramet
     expect((await f.chat(task,"nearest")).code).toBeNull();
     expect(f.service.conversation.store.request("nearest").publicTable?.count).toBe(1);
     await f.reopen();
-    const change = "ใช้ชุดเดิม เปลี่ยนเป็นเชียงใหม่ เพิ่มเป็นสิบอันดับ แล้วเทียบกับรอบก่อน";
+    const change = "\u0e43\u0e0a\u0e49\u0e0a\u0e38\u0e14\u0e40\u0e14\u0e34\u0e21 \u0e40\u0e1b\u0e25\u0e35\u0e48\u0e22\u0e19\u0e40\u0e1b\u0e47\u0e19\u0e40\u0e0a\u0e35\u0e22\u0e07\u0e43\u0e2b\u0e21\u0e48 \u0e40\u0e1e\u0e34\u0e48\u0e21\u0e40\u0e1b\u0e47\u0e19\u0e2a\u0e34\u0e1a\u0e2d\u0e31\u0e19\u0e14\u0e31\u0e1a \u0e41\u0e25\u0e49\u0e27\u0e40\u0e17\u0e35\u0e22\u0e1a\u0e01\u0e31\u0e1a\u0e23\u0e2d\u0e1a\u0e01\u0e48\u0e2d\u0e19";
     const result = await f.chat(change,"more");
     expect([result.state,result.code]).toEqual(["completed",null]);
     expect(offers.at(-1)).toEqual(["python_table"]);
@@ -142,3 +143,28 @@ test("a mid-run correction reaches a new bounded work turn after settlement only
     expect(urls.length).toBe(2);
   } finally {await f.close()}
 },15000);
+
+test("phase accounting separates reasoning, host callbacks and the final reply",()=>{
+  let now=100;
+  const timer=phaseTimer(()=>now);
+  now+=5; timer.mark("launch");
+  now+=15; timer.mark("response");
+  now+=30; timer.mark("tool");
+  now+=20; timer.mark("response");
+  now+=10; timer.mark("tool");
+  now+=10; timer.mark("response");
+  now+=20; timer.mark("settlement");
+  now+=1; timer.mark("verification");
+  now+=2;
+  expect(timer.finish()).toEqual({totalMs:113,toolWaits:2,
+    ms:{preparation:5,launch:15,response:40,tool:30,finalResponse:20,settlement:1,verification:2}});
+});
+
+test("an unavailable catalog can change the evidence path but never grant a URL",async()=>{
+  const urls:string[]=[];
+  const get=async(url:string)=>{urls.push(url); if(url!==feed) throw Error("index offline");return csv};
+  expect(await loadSeries("earthquakes",get,()=>time,()=>{})).toBeUndefined();
+  const result=await loadSeries("earthquakes",get,()=>time,()=>{},true);
+  expect(result?.source).toMatchObject({catalog:null,url:feed});
+  expect(urls.filter(x=>x===feed)).toHaveLength(1);
+});

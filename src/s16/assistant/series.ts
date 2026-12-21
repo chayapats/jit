@@ -21,7 +21,7 @@ const catalogs = {
 };
 export type Series = keyof typeof catalogs;
 export type Table = { text: string; columns: string[]; count: number };
-export type PublicTable = Table & { source: { kind: Series; catalog: string; url: string; bytes: number;
+export type PublicTable = Table & { source: { kind: Series; catalog: string | null; url: string; bytes: number;
   sha256: string; retrieved: number; catalogMs: number; downloadMs: number } };
 
 const number = /^-?\d{1,8}(?:\.\d{1,10})?$/;
@@ -74,33 +74,39 @@ function project(kind: Series, body: string, now: number): Table | undefined {
  * Hash the original bytes, retain only the projected date/number/ID columns.
  */
 export async function loadSeries(kind: Series, load: (url: string, accept: string) => Promise<string>,
-  now: () => number, guard: () => void): Promise<PublicTable | undefined> {
+  now: () => number, guard: () => void, allowDirect = false): Promise<PublicTable | undefined> {
   const {page,feed} = catalogs[kind];
   guard();
   const start = now();
-  const html = await load(page,"text/html");
+  const html = await load(page,"text/html").catch(() => "");
   guard();
   const found = now();
+  let discovered: string | undefined;
   for (const match of html.replace(/<!--[\s\S]*?-->|<script\b[^>]*>[\s\S]*?<\/script>/gi,"")
     .matchAll(/<a\s[^>]{0,512}?\bhref\s*=\s*["']([^"'<>\s]{1,512})["']/gi)) {
     let link: URL;
     try { link = new URL(match[1]!,page); } catch { continue; }
     if (link.href !== feed && !(kind === "exchange" && link.href === feed + link.search && /^\?[a-f0-9]{32}$/i.test(link.search))) continue;
-    guard();
-    const raw = await load(link.href, kind === "exchange" ? "application/xml" : "text/csv");
-    guard();
-    const retrieved = now();
-    if (!raw || raw.includes("\ufffd")) return;
-    const table = project(kind,raw,retrieved);
-    if (!table) return;
-    return {...table, source:{kind, catalog:page, url:link.href, bytes:Buffer.byteLength(raw),
-      sha256:createHash("sha256").update(raw).digest("hex"), retrieved,
-      catalogMs: Math.max(0,found-start), downloadMs: Math.max(0,retrieved-found)}};
+    discovered = link.href;
+    break;
   }
+  // On an unreadable index only, a separately registered fixed endpoint
+  // can satisfy a data request. Never claim that it was found on the page.
+  if (!discovered && !allowDirect) return;
+  guard();
+  const raw = await load(discovered ?? feed, kind === "exchange" ? "application/xml" : "text/csv");
+  guard();
+  const retrieved = now();
+  if (!raw || raw.includes("\ufffd")) return;
+  const table = project(kind,raw,retrieved);
+  if (!table) return;
+  return {...table, source:{kind, catalog:discovered ? page : null, url:discovered ?? feed, bytes:Buffer.byteLength(raw),
+    sha256:createHash("sha256").update(raw).digest("hex"), retrieved,
+    catalogMs: Math.max(0,found-start), downloadMs: Math.max(0,retrieved-found)}};
 }
 
-const restrict = /\b(?:not|no|never|avoid|skip|without|only after|if|unless|when|instead of|rather than|manual|manually|explain|example|pretend|suggest|translate|how to|draft|password|secret|token|payment|delete|publish|send|deploy|subagent|downloadable|attached|attachment|mcp|plugin)\b|don['’]t|ห้าม|อย่า(?!ง)|ไม่(?:ต้อง|ใช้|ให้|เอา)|ถ้า|หาก|เมื่อ|ตัวอย่าง|อธิบาย|สมมติ|วิธี|รหัส|ส่งให้|ไฟล์แนบ/iu;
-const analysis = /\b(?:nearest|closest|farthest|distance|top|bottom|rank|sum|count|average|mean|median|percentile|percentage|range|ratio|convert|compare|statistics|compute|calculate|audit|reconciliation|maximum|minimum|trend)\b|ใกล้|ไกล|ระยะทาง|อันดับ|สถิติ|คำนวณ|กี่ครั้ง|กี่รายการ|นับ|รวม|เทียบ|เฉลี่ย|สูงสุด|ต่ำสุด|มัธยฐาน|ร้อยละ|แนวโน้ม/iu;
+const restrict = /\b(?:ignore|hypothetical|not|no|never|avoid|skip|without|only after|if|unless|when|instead of|rather than|manual|manually|explain|example|pretend|suggest|translate|how to|draft|password|secret|token|payment|delete|publish|send|deploy|subagent|downloadable|attached|attachment|mcp|plugin)\b|don['’]t|\u0e2b\u0e49\u0e32\u0e21|\u0e2d\u0e22\u0e48\u0e32(?!\u0e07)|\u0e44\u0e21\u0e48(?:\u0e15\u0e49\u0e2d\u0e07|\u0e43\u0e0a\u0e49|\u0e43\u0e2b\u0e49|\u0e40\u0e2d\u0e32)|\u0e16\u0e49\u0e32|\u0e2b\u0e32\u0e01|\u0e40\u0e21\u0e37\u0e48\u0e2d|\u0e15\u0e31\u0e27\u0e2d\u0e22\u0e48\u0e32\u0e07|\u0e2d\u0e18\u0e34\u0e1a\u0e32\u0e22|\u0e2a\u0e21\u0e21\u0e15\u0e34|\u0e27\u0e34\u0e18\u0e35|\u0e23\u0e2b\u0e31\u0e2a|\u0e2a\u0e48\u0e07\u0e43\u0e2b\u0e49|\u0e44\u0e1f\u0e25\u0e4c\u0e41\u0e19\u0e1a/iu;
+const analysis = /\b(?:nearest|closest|farthest|distance|top|bottom|rank|sum|count|average|mean|median|percentile|percentage|range|ratio|convert|compare|statistics|compute|calculate|audit|reconciliation|maximum|minimum|trend)\b|\u0e43\u0e01\u0e25\u0e49|\u0e44\u0e01\u0e25|\u0e23\u0e30\u0e22\u0e30\u0e17\u0e32\u0e07|\u0e2d\u0e31\u0e19\u0e14\u0e31\u0e1a|\u0e2a\u0e16\u0e34\u0e15\u0e34|\u0e04\u0e33\u0e19\u0e27\u0e13|\u0e01\u0e35\u0e48\u0e04\u0e23\u0e31\u0e49\u0e07|\u0e01\u0e35\u0e48\u0e23\u0e32\u0e22\u0e01\u0e32\u0e23|\u0e19\u0e31\u0e1a|\u0e23\u0e27\u0e21|\u0e40\u0e17\u0e35\u0e22\u0e1a|\u0e40\u0e09\u0e25\u0e35\u0e48\u0e22|\u0e2a\u0e39\u0e07\u0e2a\u0e38\u0e14|\u0e15\u0e48\u0e33\u0e2a\u0e38\u0e14|\u0e21\u0e31\u0e18\u0e22\u0e10\u0e32\u0e19|\u0e23\u0e49\u0e2d\u0e22\u0e25\u0e30|\u0e41\u0e19\u0e27\u0e42\u0e19\u0e49\u0e21/iu;
 
 /** Select a data input and a calculation, never ordinary VM or screen tools.
  * Unsupported windows and ambiguous source choices stay on the general path. */
@@ -110,13 +116,23 @@ export function analysisInput(message: string): Series | "inline" | undefined {
       /\b(?:ruby|javascript|excel|sql|powershell|node|rust|bash only|shell only)\b/iu.test(text)) return;
   if (csvBlock(message)) return "inline";
   if (offline.test(message) || message.includes("\x60\x60\x60") || text.includes("@")) return;
-  const quake = /\busgs\b|แผ่นดินไหว|\bearthquakes?\b/iu.test(text);
-  const fx = /\becb\b|european central bank|ธนาคารกลางยุโรป/iu.test(text);
+  const quake = /\busgs\b|\u0e41\u0e1c\u0e48\u0e19\u0e14\u0e34\u0e19\u0e44\u0e2b\u0e27|\bearthquakes?\b/iu.test(text);
+  const fx = /\becb\b|european central bank|\u0e18\u0e19\u0e32\u0e04\u0e32\u0e23\u0e01\u0e25\u0e32\u0e07\u0e22\u0e38\u0e42\u0e23\u0e1b/iu.test(text);
   if (quake === fx) return;
-  if (quake && /4\.5(?!\d)/u.test(text) && /\b(?:(?:past|this|last|previous) week|(?:7|seven)[ -]days?|weekly)\b|(?:7|เจ็ด)\s*วัน|สัปดาห์/iu.test(text)) return "earthquakes";
-  if (fx && /\b90[ -]days?\b|90\s*วัน/iu.test(text) && /\b(?:USD|THB|JPY)\b|เงินบาท|ดอลลาร์|เงินเยน/iu.test(text))
+  if (quake && /4\.5(?!\d)/u.test(text) && /\b(?:(?:past|this|last|previous) week|(?:7|seven)[ -]days?|weekly)\b|(?:7|\u0e40\u0e08\u0e47\u0e14)\s*\u0e27\u0e31\u0e19|\u0e2a\u0e31\u0e1b\u0e14\u0e32\u0e2b\u0e4c/iu.test(text)) return "earthquakes";
+  if (fx && /\b90[ -]days?\b|90\s*\u0e27\u0e31\u0e19/iu.test(text) && /\b(?:USD|THB|JPY)\b|\u0e40\u0e07\u0e34\u0e19\u0e1a\u0e32\u0e17|\u0e14\u0e2d\u0e25\u0e25\u0e32\u0e23\u0e4c|\u0e40\u0e07\u0e34\u0e19\u0e40\u0e22\u0e19/iu.test(text))
     return "exchange";
 }
 
 /** The schema is host-owned and is available before the first tool call. */
 export function seriesColumns(kind: Series) { return catalogs[kind].fields; }
+
+/** The owner explicitly requests a live screen reading and a calculation
+ * against their CSV. The only added operation is isolated table arithmetic. */
+export function screenTable(message: string) {
+  const text = ownerInstructionText(message);
+  if (!analysis.test(text) || restrict.test(text) || !referencesWorkingView(text) ||
+      !/^(?:please |\u0e0a\u0e48\u0e27\u0e22)?(?:read\b|look at\b|\u0e2d\u0e48\u0e32\u0e19|\u0e14\u0e39)/iu.test(text) ||
+      /\b(?:click|press|type|move|scroll|open|write|save|create|terminal|cli|bash|shell|file|browser|only)\b|\u0e01\u0e14|\u0e04\u0e25\u0e34\u0e01|\u0e1e\u0e34\u0e21\u0e1e\u0e4c|\u0e40\u0e25\u0e37\u0e48\u0e2d\u0e19|\u0e40\u0e1b\u0e34\u0e14|\u0e44\u0e1f\u0e25\u0e4c|\u0e40\u0e17\u0e48\u0e32\u0e19\u0e31\u0e49\u0e19/iu.test(text)) return;
+  return csvBlock(message);
+}

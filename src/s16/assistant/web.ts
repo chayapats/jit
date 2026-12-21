@@ -8,7 +8,7 @@ export interface PublicSource { summary?: true; title: string; excerpt: string; 
   quote?: { buy: string; sell: string; jewelry: string; day: string; time: string; today: boolean };
 }
 export interface PublicReader {
-  series?(kind: Series, signal: AbortSignal, guard: () => void): Promise<PublicTable | undefined>;
+  series?(kind: Series, signal: AbortSignal, guard: () => void, allowDirect?: boolean): Promise<PublicTable | undefined>;
   lookup(message: string, signal: AbortSignal, publicQuery?: boolean): Promise<PublicSource[] | null>;
 }
 function clean(value: string, length: number) {
@@ -109,7 +109,7 @@ export function publicReader(fetcher: (url: string, init: RequestInit) => Promis
     return values;
   }
   return {
-    series: (kind, signal, guard) => loadSeries(kind, (url, accept) => load(url, accept, signal), now, guard),
+    series: (kind, signal, guard, allowDirect) => loadSeries(kind, (url, accept) => load(url, accept, signal), now, guard, allowDirect),
     async lookup(message, signal, publicQuery = false) {
       if (publicQuery && (!message.trim() || message.length > 280 || /[\u0000-\u001f@]|:\/\/|\b(?:bearer|password|token|secret|sk-[a-z\d-]+|gh[pousr]_\w+|github_pat_\w+)\b|\d{7,}/iu.test(message)))
         throw new AppError("public_query_private");

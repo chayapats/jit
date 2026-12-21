@@ -895,3 +895,16 @@ test("current CSV rows reach one CLI command or a combined turn without changing
     expect(offers.at(-1)).toContain("bash");
   } finally { await f.close(); }
 }, 20000);
+
+test("an actual screen read plus owner data needs no terminal vocabulary or ambient guest tools",async()=>{
+  const {f,script,offers,config,inputs}=await screenFixture();
+  try {
+    config.computer.mode="observe";
+    script.calls=[{tool:"python_table",arguments:{source:"print(len(rows))"}}];
+    const task="Read the working screen and compare the total with this CSV.\n\x60\x60\x60csv\nitem,n\nA,3\nB,9\n\x60\x60\x60";
+    const row=await f.chat(task,"readcompare");
+    expect(offers.at(-1)?.toSorted()).toEqual(["computer_use","python_table"]);
+    expect(row).toMatchObject({state:"completed",code:null,toolCalls:2});
+    expect(inputs.length).toBe(0);
+  } finally {await f.close()}
+},15000);

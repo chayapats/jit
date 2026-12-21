@@ -198,6 +198,7 @@ export interface ConversationRequest {
   computerContinuation?: ConversationComputerContinuation;
   /** Finite diagnostic markers only. Never record a prompt, remote identifier or provider error. */
   harnessStage?: HarnessStage;
+  harnessTiming?: import("../../s16/assistant/timing").HarnessTiming;
   /** Public scalar rows only, under this published request's memory lineage. */
   parameters?: import("../../s16/assistant/analysis-context").ParametersState;
   publicTable?: import("../../s16/assistant/series").PublicTable;

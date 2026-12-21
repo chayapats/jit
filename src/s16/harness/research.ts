@@ -2,7 +2,7 @@ import { recalculate } from "../assistant/analysis-context";
 import { comparisonRows, derivedPercentage, supportedFigures } from "../assistant/figures";
 import { assignmentSubject, assistantHelp, compactReads, selectExtension, type Extension } from "../assistant/extensions";
 import { mixedTools, mixedTask } from "../assistant/mixed";
-import { analysisInput, seriesColumns } from "../assistant/series";
+import { analysisInput, screenTable, seriesColumns } from "../assistant/series";
 import { csvBlock, withPythonTable } from "../assistant/python-table";
 import { workspaceTask, workspaceTools } from "../assistant/workspace";
 import { desktopTask, desktopTools } from "../assistant/desktop";
@@ -351,7 +351,8 @@ export function createResearchPort(options: Options): ResearchPort<Work> {
                 async load(signal, live) {
                   check();
                   if (analysis === "inline") return inline;
-                  const data = await options.reader?.series?.(analysis, signal, () => { live(); check(); })
+                  const direct = !/\b(?:catalog|discover|search|find (?:the |its )?link|linked|href)\b|ค้น|ลิงก์/iu.test(instruction);
+                  const data = await options.reader?.series?.(analysis, signal, () => { live(); check(); }, direct)
                     .catch(error => { if (error instanceof AppError) throw error; return undefined; });
                   signal.throwIfAborted();
                   check();
@@ -389,7 +390,17 @@ export function createResearchPort(options: Options): ResearchPort<Work> {
           const computer = await desktop.port.open(work, { ...input, guard: check });
           opened.push(computer);
           check();
-          if (mixed) return withPythonTable(mixedTools(computer, request.research.computer!, request.command.text), request.command.text, true);
+          if (mixed) {
+            const plan = request.research.computer!;
+            const table = screenTable(request.command.text);
+            if (table && plan.mode !== "observe") throw new AppError("material_ambiguity");
+            const port = mixedTools(computer, plan, request.command.text);
+            const selected = withPythonTable(port, request.command.text, true, table ? {
+              isolated:true, columns:table.columns, description:"the supplied CSV", async load() {check(); return table;},
+            } : undefined);
+            if (table && selected === port) throw new AppError("tool_unavailable");
+            return selected;
+          }
           return desktopTools(computer, request.command.text, !!request.computerContinuation, request.research.computer);
         }
         const selected = !request.group && !request.routine && !request.delegation && !request.fileInputs &&
