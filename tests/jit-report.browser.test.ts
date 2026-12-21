@@ -76,6 +76,11 @@ test.skipIf(process.env.JIT_S16_BROWSER_TESTS !== "1" || engine === webkit && !p
       await page.locator("main .method-toggle").first().click();
     };
     await options();
+    await sheet.locator(".prepare-method").waitFor();
+    expect(await sheet.locator(".prepare-method").evaluate(button => {
+      const area = button.closest(".transcript")!.getBoundingClientRect(), box = button.getBoundingClientRect();
+      return box.top >= area.top && box.bottom <= area.bottom;
+    })).toBe(true);
     expect(await page.locator(".answer-sources").innerText()).toContain("2,1500,128");
     const confirm = async (first = false) => {
       await sheet.locator(".prepare-method").click();

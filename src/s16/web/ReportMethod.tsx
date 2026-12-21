@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { JitClientError, type JitClient } from "../client";
 import { copy, type Copy } from "./copy";
 import type { SkillCommand, SkillRecord } from "../skills/types";
@@ -95,10 +95,19 @@ export function ReportMethod({ client, t, botId, onFailure, onUse, schedule, blo
   const busy = working || blocked;
   const [method, setMethod] = useState<Method>("brief");
   const [saved, setSaved] = useState<Saved | null>(null), [review, setReview] = useState<Review | null>(null);
+  const sheet = useRef<HTMLElement>(null);
+  const reveal = useRef(false);
+  // Only an explicit interaction can move the reading position. Background refreshes leave it alone.
+  useLayoutEffect(() => {
+    if (!open || busy || !reveal.current) return;
+    reveal.current = false;
+    sheet.current?.scrollIntoView({ block: "nearest" });
+  }, [open, busy]);
   const pending = useRef<AbortController | null>(null);
   useEffect(() => () => pending.current?.abort(), []);
   async function run(action: (signal: AbortSignal) => Promise<void>) {
     if (blocked || pending.current) return;
+    reveal.current = true;
     const job = pending.current = new AbortController();
     setWorking(true); setError(false);
     try { await action(job.signal); }
@@ -162,7 +171,7 @@ export function ReportMethod({ client, t, botId, onFailure, onUse, schedule, blo
   return <div className={library ? "report-method report-library" : "report-method"}>
     <button type="button" className="method-toggle" disabled={busy} aria-expanded={open} onClick={toggle}>
       <Icon name="spark" />{t(library ? "s16.report.library" : "s16.report.open")}</button>
-    {open && <section className="method-sheet" aria-busy={busy}>
+    {open && <section ref={sheet} className="method-sheet" aria-busy={busy}>
       {busy && <p role="status">{t("s16.common.loading")}</p>}
       {error ? <p role="alert">{t("s16.report.unavailable")}</p> : !busy && <>
         <div className="method-actions">{(["brief", "trend"] as const).map(key => <button key={key} type="button" disabled={!!review}
