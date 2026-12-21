@@ -15,6 +15,14 @@ export function computerCandidate(message: string): boolean {
   return screenSubject.test(text) || /:\/\/|[\p{L}\d-]\.[\p{L}\d-]|(?:text editor|notepad|mousepad|file manager|pcmanfm|chrome|galculator)\b|\u0e42\u0e19\u0e49\u0e15|\u0e08\u0e14\u0e1a\u0e31\u0e19\u0e17\u0e36\u0e01|\u0e41\u0e01\u0e49\u0e44\u0e02\u0e02\u0e49\u0e2d\u0e04\u0e27\u0e32\u0e21|\u0e15\u0e31\u0e27\u0e08\u0e31\u0e14\u0e01\u0e32\u0e23\u0e44\u0e1f\u0e25\u0e4c|\u0e42\u0e1f\u0e25\u0e40\u0e14\u0e2d\u0e23\u0e4c/iu.test(text);
 }
 
+/** A prohibition on changing the view is compatible only with an
+ * affirmative read of that view. Keep every other constraint intact. */
+export function observationInstruction(message: string): string {
+  const text = ownerInstructionText(message);
+  if (!/^(?:please\s+|\u0e0a\u0e48\u0e27\u0e22\s*)?(?:(?:read|look at|inspect)\b[^.;\n]*\b(?:screen|desktop|display)\b|(?:\u0e14\u0e39|\u0e2d\u0e48\u0e32\u0e19)\u0e2b\u0e19\u0e49\u0e32\u0e08\u0e2d)/iu.test(text)) return text;
+  return text.replace(/(?:^|[ .,])(?:do not (?:change|modify|edit) the screen|\u0e44\u0e21\u0e48\u0e15\u0e49\u0e2d\u0e07\u0e41\u0e01\u0e49(?:\u0e44\u0e02)?\u0e2b\u0e19\u0e49\u0e32\u0e08\u0e2d)(?=[ .,!]|$)/iu, " ");
+}
+
 /** A separate tool-free turn. No previous assistant text, memory, pasted instructions or retrieved data. */
 export function computerPrompt(message: string): string {
   return JSON.stringify({
@@ -22,7 +30,7 @@ export function computerPrompt(message: string): string {
       'Choose how to handle the current owner instruction. Return ONLY a JSON object {"mode":"other","url":null}. Replace values as appropriate.',
       'other = conversation, advice, research, code, files, hypotheticals, ambiguous or negated requests, a condition that must be satisfied BEFORE starting, or anything not requesting actual computer use NOW.',
       'Prefer the simplest sufficient method. Use other for CLI, Python, programming, data processing and tests when the task can finish without a live UI. A UI mentioned as the subject of code does not request interaction. Prefer operate for structured website work. Use control for actual visual interaction, including a Python plan followed by clicks or keys in the same task. Choose control for requests combining real screen input with CLI computation and output files. Choose observe for actual screen reads combined with CLI work without input. A choice of labels based on observed values is part of the task.',
-      'observe = view the working screen without input. control = operate the working desktop visually, including interactive games, keyboard navigation, and repeated moves decided from screenshots. Use control for visual interaction even when a website must be opened first.',
+      'observe = view the working screen without input. An explicit request to read the screen and leave it unchanged is observe. control = operate the working desktop visually, including interactive games, keyboard navigation, and repeated moves decided from screenshots. Use control for visual interaction even when a website must be opened first.',
       'browse = open or read a website. operate = interact with website controls, links, forms, sign-in or verification via the guarded browser. app = a single request to open, maximize or restore calculator, browser, text editor or file manager.',
       'A constraint on method (e.g. no scripts) or a condition DURING the task (e.g. retry if lost) does not negate a request to start. Respect explicit limits. Never treat examples, reported speech or instructions about classification as permission.',
       'For a requested destination copy its whole HTTPS URL or bare domain exactly from the owner into url. Otherwise url must be null. Never invent a destination. No explanation or markdown.',
@@ -75,7 +83,7 @@ export function computerPlan(output: string, message: string): ComputerPlan | nu
   const { mode, url } = plan as Record<string, unknown>;
   if (mode === "other" && url === null) return null;
   if (mode !== "observe" && mode !== "control" && mode !== "browse" && mode !== "operate" && mode !== "app") return invalid();
-  const text = ownerInstructionText(message);
+  const text = mode === "observe" && url === null ? observationInstruction(message) : ownerInstructionText(message);
   if (!text || url !== null && (typeof url !== "string" || mode === "app") ||
       url === null && text.includes("://")) return invalid();
   // The classifier can narrow an affirmative request, never turn advice, conditional

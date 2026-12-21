@@ -5,7 +5,7 @@ export const offline = /\b(?:no (?:web|internet|search)|(?:do not|don't|don’t|
 /** A reference to the owner's working view cannot become an implicit public topic.
  * This veto never selects a computer, grants input or overrides an explicit public query. */
 export function referencesWorkingView(instruction: string): boolean {
-  return /\b(?:(?:latest|current|last|visible|active|this|my|working) (?:screenshot|screen|tab|window|desktop)|working computer(?: screen)?|on (?:the|my) (?:screen|desktop))\b|หน้าจอ(?:ปัจจุบัน|ล่าสุด|นี้|เครื่องทำงาน)|(?:ภาพหน้าจอ|แท็บ|หน้าต่าง)(?:ที่เปิดอยู่|ปัจจุบัน|ล่าสุด|นี้)|บนหน้าจอ/iu.test(instruction.replace(/\s+/gu, " "));
+  return /\b(?:(?:latest|current|last|visible|active|this|my|working|vm) (?:screenshot|screen|tab|window|desktop)|working computer(?: screen)?|on (?:the|my) (?:screen|desktop))\b|\u0e2b\u0e19\u0e49\u0e32\u0e08\u0e2d\s*VM\b|หน้าจอ(?:ปัจจุบัน|ล่าสุด|นี้|เครื่องทำงาน)|(?:ภาพหน้าจอ|แท็บ|หน้าต่าง)(?:ที่เปิดอยู่|ปัจจุบัน|ล่าสุด|นี้)|บนหน้าจอ/iu.test(instruction.replace(/\s+/gu, " "));
 }
 
 const writing = /^(?:(?:please|can you|could you)\s+|ช่วย|กรุณา)*(?:translate|rewrite|proofread|paraphrase|draft|write a (?:poem|story)|แปล|เขียนใหม่|ตรวจคำ|ร่าง|แต่ง)/iu;

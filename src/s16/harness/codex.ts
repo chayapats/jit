@@ -70,7 +70,8 @@ const interpretationSchema = {
 };
 
 /** Closed diagnostics, independent of the remote exception and any private text. */
-export type TransportEvent = "reconnecting" | "provider_error" | "protocol" | "stream_lost" | "deadline" | "aborted";
+export type TransportEvent = "reconnecting" | "provider_error" | "protocol" | "protocol_identity" | "protocol_callback" |
+  "protocol_item" | "protocol_terminal" | "protocol_method" | "protocol_reply" | "stream_lost" | "deadline" | "aborted";
 
 /** Trusted host inputs only. The launcher owns qualification of the binary, account and isolated environment. */
 export interface CodexAttempt extends HarnessScope {
@@ -130,8 +131,13 @@ export async function openCodexSession(input: CodexAttempt): Promise<HarnessSess
     start(controller) { stream = controller; },
     cancel() { return stop(false); },
   }, { highWaterMark: 64 });
+  let rejection: TransportEvent = "protocol";
   const channel = childLines(input.child, raw => {
+    // Only closed host categories may reach the phase timer. Never log
+    // provider methods, arguments, exception strings or identifiers.
+    rejection = "protocol";
     try { receive(raw); } catch { fail(); }
+    finally { rejection = "protocol"; }
   }, () => fail("stream_lost"));
   let startup = input.startupMs ? setTimeout(() => fail("deadline"), input.startupMs) : undefined;
   const timer = setTimeout(() => fail("deadline"), timeoutMs > 0 && timeoutMs <= 3_600_000 ? timeoutMs : 1);
@@ -164,7 +170,7 @@ export async function openCodexSession(input: CodexAttempt): Promise<HarnessSess
       void exit.then(() => { clearTimeout(wait); resolve(); });
     });
   }
-  function fail(reason: TransportEvent = "protocol") {
+  function fail(reason: TransportEvent = rejection) {
     if (!closed) input.transportEvent?.(reason);
     void stop(false);
   }
@@ -267,7 +273,7 @@ export async function openCodexSession(input: CodexAttempt): Promise<HarnessSess
   function receive(raw: unknown) {
     if (closed) return;
     const frame = object(raw);
-    if (!("method" in frame)) return reply(frame);
+    if (!("method" in frame)) { rejection = "protocol_reply"; return reply(frame); }
     if (typeof frame.method !== "string" || "result" in frame || "error" in frame) return fail();
     const params = object(frame.params);
     if (input.verifyUsage && frame.method === "account/rateLimits/updated") {
@@ -282,9 +288,10 @@ export async function openCodexSession(input: CodexAttempt): Promise<HarnessSess
       routingReady = true;
       return; // The account reply must still prove the exact user, workspace, plan and origin.
     }
-    if (!threadId || params.threadId !== threadId) return fail();
+    if (!threadId || params.threadId !== threadId) return fail("protocol_identity");
 
     if ("id" in frame) {
+      rejection = "protocol_callback";
       const kind = frame.method === "item/commandExecution/requestApproval" ? "command" :
         frame.method === "item/fileChange/requestApproval" ? "file" :
         frame.method === "item/permissions/requestApproval" ? "permissions" : null;
@@ -347,6 +354,7 @@ export async function openCodexSession(input: CodexAttempt): Promise<HarnessSess
       }
       case "item/started":
       case "item/completed":
+        rejection = "protocol_item";
         if (object(params.item).type === "webSearch") {
           if (!input.publicSearch || !started || interrupted || params.turnId !== turnId) return fail();
           const key = id(object(params.item).id);
@@ -376,6 +384,7 @@ export async function openCodexSession(input: CodexAttempt): Promise<HarnessSess
         if (!started || params.turnId !== turnId || Object.keys(params).length !== 3 || !("metadata" in params)) return fail();
         return;
       case "turn/completed": {
+        rejection = "protocol_terminal";
         const turn = object(params.turn);
         if (!started || !acknowledged || turn.id !== turnId || callbacks.size || awaiting.length) return fail();
         const status = turn.status;
@@ -390,7 +399,7 @@ export async function openCodexSession(input: CodexAttempt): Promise<HarnessSess
         void stop(true);
         return;
       }
-      default: fail();
+      default: fail("protocol_method");
     }
   }
 

@@ -114,6 +114,16 @@ test("a lost response is never replayed or reported as successful", async () => 
   await session.close();
 });
 
+test("opaque protocol rejection categories preserve the unknown-outcome fence", async () => {
+  for (const [mode, failure] of [
+    ["wrong-thread", "protocol_identity"], ["wrong-turn", "protocol_terminal"], ["unsupported", "protocol_callback"],
+  ] as const) {
+    const codes: string[] = [];
+    await expect(lose(await open(mode,5000,undefined,undefined,codes))).rejects.toThrow("harness_outcome_unknown");
+    expect(codes).toEqual([failure]);
+  }
+});
+
 test("invalid or lost frames after write are uncertain, including an unconsumed event backlog", async () => {
   for (const mode of ["duplicate", "lost-start", "eof", "wrong-thread", "wrong-turn", "unsupported", "reroute"]) {
     await expect(lose(await open(mode))).rejects.toThrow("harness_outcome_unknown");

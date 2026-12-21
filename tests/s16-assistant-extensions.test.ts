@@ -920,8 +920,29 @@ test("current CSV rows reach one CLI command or a combined turn without changing
   } finally { await f.close(); }
 }, 20000);
 
+test("an affirmative read can forbid changes without admitting any input", async () => {
+  const {f, config, script, initialImages, inputs, offers} = await screenFixture();
+  try {
+    config.computer.mode = "observe";
+    script.calls = [];
+    for (const [key, text] of [
+      ["observeonly", "\u0e14\u0e39\u0e2b\u0e19\u0e49\u0e32\u0e08\u0e2d VM \u0e43\u0e2b\u0e49\u0e2b\u0e19\u0e48\u0e2d\u0e22 \u0e23\u0e27\u0e21\u0e01\u0e35\u0e48\u0e0a\u0e34\u0e49\u0e19 \u0e44\u0e21\u0e48\u0e15\u0e49\u0e2d\u0e07\u0e41\u0e01\u0e49\u0e2b\u0e19\u0e49\u0e32\u0e08\u0e2d"],
+      ["readstill", "Read the VM screen. Do not change the screen."],
+    ] as const) {
+      const row = await f.chat(text, key);
+      expect(row).toMatchObject({ state: "completed", code: null, toolCalls: 1 });
+      expect(initialImages.slice(-2)).toEqual([0,1]);
+    }
+    for (const text of ["Do not read the VM screen", "Read the screen only after approval. Do not change the screen.", "\u0e44\u0e21\u0e48\u0e15\u0e49\u0e2d\u0e07\u0e14\u0e39\u0e2b\u0e19\u0e49\u0e32\u0e08\u0e2d VM"]) {
+      await f.chat(text, "negative" + initialImages.length);
+      expect(offers.at(-1)).not.toContain("computer_use");
+    }
+    expect(inputs).toEqual([]);
+  } finally { await f.close(); }
+}, 15000);
+
 test("an actual screen read plus owner data needs no terminal vocabulary or ambient guest tools",async()=>{
-  const {f,script,offers,config,inputs}=await screenFixture();
+  const {f,script,offers,config,inputs,initialImages}=await screenFixture();
   try {
     config.computer.mode="observe";
     script.calls=[{tool:"python_table",arguments:{source:"print(len(rows))"}}];
@@ -929,6 +950,9 @@ test("an actual screen read plus owner data needs no terminal vocabulary or ambi
     const row=await f.chat(task,"readcompare");
     expect(offers.at(-1)?.toSorted()).toEqual(["computer_use","python_table"]);
     expect(row).toMatchObject({state:"completed",code:null,toolCalls:2});
+    const inventory = task.replace("working screen and compare the total with this CSV", "VM screen and calculate stock after these shipments. Use this CSV");
+    expect(await f.chat(inventory,"stock")).toMatchObject({state:"completed",code:null,toolCalls:2});
+    expect(initialImages.slice(-2)).toEqual([0,1]);
     expect(inputs.length).toBe(0);
   } finally {await f.close()}
 },15000);
