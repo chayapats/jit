@@ -249,7 +249,12 @@ export function openHarnessBudget(options: Options) {
       },
       output(text: string) { change("running", a => bytes(a, "outputBytes", text)); },
       /** Charge a mediated result before returning it to the provider. */
-      toolInput(text: string) { change("running", a => bytes(a, "inputBytes", text)); },
+      toolInput(text: string, ...attachments: string[]) {
+        change("running", a => {
+          bytes(a, "inputBytes", text);
+          for (const item of attachments) bytes(a, "inputBytes", item);
+        });
+      },
       async tool<T>(invoke: () => Promise<T>): Promise<T> {
         change("running", a => { if (++a.tools > a.limit.tools) fail("harness_budget_exhausted"); });
         try {

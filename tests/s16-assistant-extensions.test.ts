@@ -442,8 +442,11 @@ test("an unchanged view, stale input or a lost acknowledgement cannot certify a 
       expect(() => port.finish("Done")).toThrow("reconciliation_required");
       expect((await call(input)).isError).toBe(true);
     } else {
-      await call(input);
-      if (mode === "unchanged") expect((await call({...input, frame:2})).isError).toBe(true);
+      const result = JSON.parse((await call(input)).content);
+      if (mode === "unchanged") {
+        expect(result).toMatchObject({ status: "sent", changeUnconfirmed: true, guidance: expect.stringContaining("Never repeat") });
+        expect((await call({...input, frame:2})).isError).toBe(true);
+      } else expect(result.guidance).toBeUndefined();
       expect(port.finish("Done")).toEqual({text:expect.not.stringContaining("Done"),partial:true});
     }
     expect(sends).toBe(1);
@@ -495,7 +498,9 @@ test("a ticking toolbar permits application input only, never evidence of progre
   const port = visualPort({ unavailable: async () => null, capture: async () => display(++ticks), send: async () => { sent++; } }, {
     ticket: () => ({ current() {}, end() {} }), signal: new AbortController().signal, check() {}, input() {}, output() {},
   });
-  await port.frame();
+  const first = await port.frame();
+  expect(port.frameKey!(first)).toBe(desktopFrameKey(first));
+  expect(port.frameKey!(display(3, 1))).not.toBe(desktopFrameKey(first));
   await port.send({kind:"move",x:100,y:425});
   await port.frame();
   expect(await port.send({kind:"move",x:324,y:788})).toBe(false);

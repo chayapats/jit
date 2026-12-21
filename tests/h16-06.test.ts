@@ -288,3 +288,14 @@ test("cold drain proves only exit for one fenced chat of this generation", async
     await expect(p.publish(key)).rejects.toThrow("publication_withheld");
   }
 });
+
+test("a single tool result charges both its text and its image bytes before disclosure", async () => {
+  const p = setup();
+  p.ledger.admit(p.actor);
+  const run = p.reserve("image");
+  await run.start(p.port("image"), "ok");
+  run.toolInput("meta", "image");
+  expect(p.turn("image").inputBytes).toBe(11);
+  expect(() => run.toolInput("ok", "more")).toThrow("harness_budget_exhausted");
+  expect(p.turn("image").fenced).toBe(true);
+});

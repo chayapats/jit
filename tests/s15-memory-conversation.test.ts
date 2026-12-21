@@ -290,8 +290,9 @@ test("personal native and CLI shortcuts enforce the computer projection even wit
     const input = command("Check screen and VM file verification.");
     const packet = memory.prepare(work, {
       command: input, interpretationRequest: input,
-      receipt: { rootRequestId: id, conversationId: input.conversationId, receivedAt: f.f.now },
-      intent: { instruction: input.text }, research: desktop ? { desktop: true } : { workspace: "execute" },
+      receipt: { contract: "s15-conversation-receipt/v1", requestId: id, rootRequestId: id, conversationId: input.conversationId, receivedAt: f.f.now },
+      intent: { kind: "execute", subject: null, instruction: input.text },
+      research: { report: false, ...(desktop ? { desktop: true } : { workspace: "execute" }) },
     } as Parameters<typeof memory.prepare>[1], { receivedAt: f.f.now, ...(personal ? { personalAssistant: true } : {}) });
     return JSON.parse(packet.section).claims.map((claim: { text: string }) => claim.text);
   }

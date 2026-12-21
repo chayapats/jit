@@ -11,6 +11,8 @@ import type { ScreenAgentTicket } from "../computers/screen";
 export type VisualPort = {
   /** Recheck the original screen generation before and after a guest computation. */
   current?(): void;
+  /** Reuse the already decoded view only while its exact PNG fingerprint matches. */
+  frameKey?(frame: Uint8Array): string;
   frame(): Promise<Uint8Array>;
   send(input: VmScreenInput): Promise<void | false | "pending" | { sent: boolean; frame: Uint8Array }>;
   page?(url: string): VisualPort;
@@ -38,6 +40,7 @@ export function visualPort(device: VmScreenDevice, options: {
   }
   return {
     current: options.check,
+    frameKey: frame => lastFrame && fingerprint(frame) === lastFrame.strict ? lastFrame.desktop : desktopFrameKey(frame),
     frame: () => operate(async check => {
       const frame = vmScreenFrame(await device.capture(options.signal));
       check(); options.output();
@@ -50,8 +53,8 @@ export function visualPort(device: VmScreenDevice, options: {
       lastFrame = undefined;
       if (!previous) return false as const;
       const panel = "y" in validated && validated.y >= 778;
+      // operate checked the ticket immediately before this synchronous entry.
       const matches = async () => {
-        check();
         const current = vmScreenFrame(await device.capture(options.signal));
         check();
         return fingerprint(current) === previous.strict || !panel && desktopFrameKey(current) === previous.desktop;
@@ -60,6 +63,7 @@ export function visualPort(device: VmScreenDevice, options: {
       // exact match, still under the same ticket. Never retry a dispatched input.
       if (!await matches()) {
         await Bun.sleep(520);
+        check();
         if (!await matches()) return false as const;
       }
       check();
@@ -70,7 +74,7 @@ export function visualPort(device: VmScreenDevice, options: {
 }
 
 /** Preserve the aspect ratio of both VM displays and browser viewports. */
-async function picture(png: Uint8Array, maximum: number, reading: boolean) {
+async function picture(png: Uint8Array, maximum: number, reading: boolean, previousWidth?: number) {
   const buf = Buffer.from(png.buffer, png.byteOffset, png.length);
   const w = buf.readUInt32BE(16), h = buf.readUInt32BE(20);
   if (!w || !h || w > 4096 || h > 4096 || w * h > 8388608) return refusal();
@@ -83,6 +87,9 @@ async function picture(png: Uint8Array, maximum: number, reading: boolean) {
     }
   }
   for (const [size, quality] of [[1120, 72], [960, 62], [800, 48], [640, 36], [480, 25]] as const) {
+    // Reuse the last successful scale between periodic full-detail probes.
+    // Re-encode the new pixels every time and fall back if their size grows.
+    if (previousWidth && size > previousWidth) continue;
     const width = Math.min(size, w), height = Math.max(1, Math.round(width * h / w));
     const jpeg = await new Bun.Image(png).resize(width, height).jpeg({ quality }).toBuffer();
     if (jpeg.byteLength <= maximum) return { width, height, url: "data:image/jpeg;base64," + jpeg.toString("base64") };
@@ -245,7 +252,11 @@ export function visualTools(port: ConversationTools, plan: ComputerPlan, message
               }
               status = stale ? "stale, input NOT sent" : "sent";
             }
-            if (!next && (input || action === "wait")) await Bun.sleep(action === "wait" ? 850 : 320);
+            // CDP already returns a guarded post-action frame. QEMU captures
+            // on demand. Yield for painting, then check the actual pixels. A
+            // rejected input needs no paint delay. Keep explicit wait for slow UIs.
+            if (!next && action === "wait") await Bun.sleep(600);
+            else if (!next && input && !stale) await Bun.sleep(80);
             context.signal?.throwIfAborted(); guard();
             uncertain = !opened;
             const png = next ?? await device.frame();
@@ -253,14 +264,15 @@ export function visualTools(port: ConversationTools, plan: ComputerPlan, message
             opened = true;
             uncertain = false;
             const prior = view;
-            view = plan.url ? Bun.CryptoHasher.hash("sha256", png, "hex") : desktopFrameKey(png);
+            view = plan.url ? Bun.CryptoHasher.hash("sha256", png, "hex") : device.frameKey?.(png) ?? desktopFrameKey(png);
             // A successful move advances the planned sequence. A rejected input or an
             // independent screen change invalidates it, even if the model guessed a frame.
             if (input ? stale : prior !== view) planned = false;
             if (awaitingChange && awaitingChange !== view) awaitingChange = "";
             // Data URL including base64 and prefix must fit the 32 KiB stdio image limit.
             const reading = plan.mode === "observe";
-            const shot = await picture(png, Math.min(reading ? 24300 : 21000, Math.floor((bytes - 512) * 0.74)), reading);
+            const shot = await picture(png, Math.min(reading ? 24300 : 21000, Math.floor((bytes - 512) * 0.74)), reading,
+              !reading && input && !stale && frame % 5 !== 0 && width >= 640 ? width : undefined);
             guard();
             width = shot.width; height = shot.height; observed = true;
             images.push(shot.url);
@@ -279,7 +291,9 @@ export function visualTools(port: ConversationTools, plan: ComputerPlan, message
               ...(needsPlan() ? { next: "python_plan" } : {}),
               ...(shot.colors ? { paletteColors: shot.colors, exactColors: false } : {}),
               ...(stepMs ? { estimatedSteps: Math.min(remaining, Math.floor(secondsLeft * 1000 / stepMs)) } : {}),
-              ...(prior === view ? { unchanged: true } : {}) });
+              ...(prior === view ? { unchanged: true, ...(status === "sent" ? {
+                guidance: "Sent once. Some controls update internal state without visible feedback. Never repeat this input. Check the next expected visible change or wait for delayed updates.",
+              } : {}) } : {}) });
             bytes -= Buffer.byteLength(content);
             return { content };
           } finally { busy = false; }
