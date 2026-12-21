@@ -14,6 +14,15 @@ export function supportedFigures(claim: string, observed: readonly string[]): bo
   return figures(claim).every(n => known.has(n));
 }
 
+/** A list of search links does not attest that the cited news was actually read. */
+export function hasNewsEvidence(answer: string, sources: PublicSource[], pages: ReadonlyMap<number, string[]>) {
+  const ids = [...answer.matchAll(/\[(\d{1,3})\]/g)].map(match => Number(match[1]));
+  return ids.length > 0 && ids.every(id => {
+    const source = sources[id - 1];
+    return source && ((!source.summary && Number.isFinite(source.published)) || pages.get(id)?.some(text => text.trim()));
+  });
+}
+
 /** Check indexed claims before adding links. A hosted search summary is not a page observation. */
 export function verifyCitations(answer: string, sources: PublicSource[], pages: ReadonlyMap<number, string[]>) {
   let checked = false;

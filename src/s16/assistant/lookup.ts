@@ -32,6 +32,23 @@ const subjects: [RegExp, string][] = [
   [/\btypescript\b/iu, "TypeScript"], [/\bpython\b/iu, "Python"],
   [/\b(?:pm2\.?5|aqi)\b|ฝุ่น/iu, "PM2.5 AQI"],
 ];
+// Keep the anonymous news query independent of any portfolio or other private details.
+const equities: [RegExp, string][] = [
+  [/\bmeta(?: platforms)?\b|เมตา/iu, "Meta Platforms META"],
+  [/\b(?:nvda|nvidia)\b/iu, "NVIDIA NVDA"],
+  [/\b(?:msft|microsoft)\b/iu, "Microsoft MSFT"],
+  [/\b(?:aapl|apple)\b/iu, "Apple AAPL"],
+  [/\b(?:amzn|amazon)\b/iu, "Amazon AMZN"],
+  [/\b(?:googl?|alphabet)\b/iu, "Alphabet GOOGL"],
+  [/\b(?:tsla|tesla)\b/iu, "Tesla TSLA"],
+];
+
+/** Current public stock news merits a dated source or a successful page observation. */
+export function stockNews(message: string) {
+  const text = ownerInstructionText(message);
+  return publicNews.test(text) && /\b(?:stocks?|shares?|equities)\b|หุ้น/iu.test(text);
+}
+
 const cities: [RegExp, string, number, number][] = [
   [/bangkok|กรุงเทพ|กทม/iu, "Bangkok", 13.75, 100.5],
   [/chiang mai|เชียงใหม่/iu, "Chiang Mai", 18.79, 98.98],
@@ -79,6 +96,10 @@ export function lookupPlan(message: string): Lookup | null {
   const terms = /^(?:(?:please|can you|could you)\s+|ช่วย|กรุณา)*(?:search (?:the )?(?:web|internet)(?: for)?\s+|search (?:for )?|look up\s+|(?:ค้นเว็บ|ค้นหาในเว็บ|เสิร์ชเว็บ|ค้นหาข้อมูล|ค้นหา|ค้นคว้า|หาข้อมูล)(?:เรื่อง|คำว่า)?\s*)(.+)$/iu.exec(text)?.[1]?.trim();
   if (terms && text === message.trim() && terms.length <= 100 && !sensitive.test(terms) && !/\b(?:then|and|using|project|client|account|key)\b|แล้ว|จากไฟล์|ลูกค้า|บัญชี|เบอร์|ที่อยู่|เลขบัตร|ส่งให้|โครงการ|[a-z0-9]{24}/iu.test(terms) && /^[\p{L}\p{M}\p{N} .+?-]+$/u.test(terms))
     return { kind: "search", query: terms, dated: news };
+  if (stockNews(message)) {
+    const companies = equities.filter(([pattern]) => pattern.test(text));
+    if (companies.length === 1) return { kind: "search", query: companies[0]![1] + " stock news", dated: true };
+  }
   const subject = subjects.find(([match]) => match.test(text));
   if (subject && (news || fresh.test(text) || /กี่บาท|เท่าไหร่|เท่าไร/iu.test(text))) {
     const detail = news ? "news" : /\b(?:version|release)\b|เวอร์ชัน|รุ่น/iu.test(text) ? "latest release" :
