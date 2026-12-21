@@ -48,8 +48,9 @@ object JitNativeGateRuntime {
     val root = value.window.decorView as? ViewGroup ?: return
     val existing = root.findViewWithTag<View>(coverTag)
     if (existing != null) { cover = existing; existing.bringToFront(); return }
-    val layer = FrameLayout(value).apply { tag = coverTag; setBackgroundColor(Color.rgb(16, 17, 22)); isClickable = true; isFocusable = true; importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES }
-    layer.addView(TextView(value).apply { text = "Jit"; textSize = 28f; setTextColor(Color.WHITE); gravity = Gravity.CENTER }, FrameLayout.LayoutParams(-1, -1))
+    // The privacy cover appears before React can paint. Match the dark Paper background and foreground.
+    val layer = FrameLayout(value).apply { tag = coverTag; setBackgroundColor(Color.rgb(25, 24, 22)); isClickable = true; isFocusable = true; importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES }
+    layer.addView(TextView(value).apply { text = "Jit"; textSize = 28f; setTextColor(Color.rgb(247, 244, 239)); gravity = Gravity.CENTER }, FrameLayout.LayoutParams(-1, -1))
     root.addView(layer, ViewGroup.LayoutParams(-1, -1)); layer.requestFocus(); cover = layer
   }
   fun status(): Map<String, Any> { main(); return mapOf("epoch" to epoch.toDouble(), "active" to active) }
