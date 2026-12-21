@@ -1,6 +1,6 @@
 import { assignmentSubject, assistantDelegation, assistantHelp, joinTools } from "../../s16/assistant/extensions";
 import { compactReference, methodObservation, taskReference } from "../../s16/assistant/continuity";
-import { workspaceTask } from "../../s16/assistant/workspace";
+import { cliOnly, requiresDisplay, workspaceTask } from "../../s16/assistant/workspace";
 import { gameContinuation, computerPlan, type ComputerPlan } from "../../s16/assistant/computer-plan";
 import { referencesWorkingView } from "../../s16/assistant/lookup";
 import { nativeTask } from "../../s16/assistant/native";
@@ -994,7 +994,9 @@ export class ConversationApplication<OwnerActor, WorkContext> {
       // They need no model decision. Any other control still requires a separate tool-free selection.
       const routing = eligible && harness?.computerRouting && harness.workspaceReady?.();
       const game = request.intent.hold === "conditional" && gameContinuation(request.command.text);
-      const chooseComputer = routing && (!request.intent.hold || game) && !nativeTask(request.command.text) &&
+      const guest = eligible && !request.intent.hold ? workspaceTask(assignmentSubject(request.command.text)) : null;
+      const preferCli = guest && cliOnly(request.command.text);
+      const chooseComputer = routing && !preferCli && (!request.intent.hold || game) && !nativeTask(request.command.text) &&
         !/^(?:hi|hello|thanks|thank you|สวัสดี|ขอบคุณ)(?:ครับ|ค่ะ)?[!. ]*$/iu.test(request.command.text.trim());
       let computer: ComputerPlan | null = null;
       if (chooseComputer && ownerInstructionText(request.command.text)) {
@@ -1011,9 +1013,9 @@ export class ConversationApplication<OwnerActor, WorkContext> {
         computer = computerPlan(selection.text, request.command.text);
         if (game && computer?.mode !== "control") computer = null;
       }
-      const desktop = chooseComputer ? !!computer : eligible && !request.intent.hold && !!desktopTask(request.command.text);
-      const workspace = workspaceRequest && !request.intent.hold && !request.fileInputs && !request.clarifications &&
-        !desktop && !reportRequested ? workspaceTask(assignmentSubject(request.command.text)) : null;
+      const desktop = chooseComputer ? !!computer : !preferCli && eligible && !request.intent.hold && !!desktopTask(request.command.text);
+      if (routing && !desktop && guest && requiresDisplay(request.command.text)) throw new AppError("material_ambiguity");
+      const workspace = desktop ? null : guest;
       if ((workspace === "execute" || extension?.run) && assistantDelegation(request.command.text)) throw new AppError("outside_scope");
       const selectedWorkspace = workspaceRequest && harness?.workspaceReady?.() &&
         (request.fileInputs?.length || reportRequested || desktop || workspace) ? harness.workspaceScope?.(work!) : undefined;

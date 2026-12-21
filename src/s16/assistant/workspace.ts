@@ -10,12 +10,25 @@ import type { ConversationTools, ResearchTools } from "../../s15/conversation/ty
 export function workspaceTask(message: string): "inspect" | "execute" | null {
   const text = ownerInstructionText(message).replace(/^(?:(?:please|can you|could you|help me)\s+|(?:ช่วย|กรุณา)\s*)+/iu, "");
   if (!text || /\b(?:unless|if|when|don't|do not|don’t|never|without|explain|suggest|recommend|draft|translate|example|how to)\b|อย่า|ห้าม|ไม่ต้อง|ยังไม่|ไม่ให้|ถ้า|หาก|อธิบาย|ตัวอย่าง|แนะนำ|แปล|วิธี/iu.test(text)) return null;
-  const guest = /\b(?:vm|terminal|workspace|shell|sandbox|working computer)\b|เครื่องทำงาน|เทอร์มินัล/iu.test(text);
+  const guest = /\b(?:vm|cli|command line|terminal|workspace|shell|sandbox|working computer)\b|เครื่องทำงาน|เทอร์มินัล/iu.test(text);
   if (guest && /^(?:inspect|check|read|list|search|find|show|review)\b|^(?:ตรวจ|ดู|อ่าน|แสดง|หา|ค้น)/iu.test(text)) return "inspect";
   if (!guest && /\b(?:script for|screenplay|sales script|video script|dress code|coupon code|access code|promo code)\b|บทพูด|วิดีโอ|บทละคร/iu.test(text)) return null;
   const computing = /\b(?:python3?|javascript|typescript|node(?:\.js)?|bash|bun|code|script|program|tests?|command|pytest|npm|rust|golang)\b|โค้ด|โปรแกรม|สคริปต์|คำสั่ง|ทดสอบ/iu.test(text);
-  if ((guest || computing) && /^(?:run|execute|build|implement|create|edit|write|fix|debug|test|compile|install|use|calculate|compute)\b|^(?:รัน|เรียกใช้|เขียน|สร้าง|แก้|ทดสอบ|คอมไพล์|ติดตั้ง|ใช้|คำนวณ)/iu.test(text)) return "execute";
+  if ((guest || computing) && /^(?:run|execute|build|implement|create|edit|write|fix|debug|test|compile|install|use|calculate|compute|process|benchmark)\b|^(?:รัน|เรียกใช้|เขียน|สร้าง|แก้|ทดสอบ|คอมไพล์|ติดตั้ง|ใช้|คำนวณ|ประมวลผล)/iu.test(text)) return "execute";
   return null;
+}
+
+/** Short-circuit only an independently admitted CLI task with no possible display target. */
+export function cliOnly(message: string): boolean {
+  const text = ownerInstructionText(message);
+  return !/https?:\/\/|\b(?:desktop|screen|screenshot|display|computer use|browser|window|website|webpage|tab|game|keyboard|mouse|calculator|visual(?:ly)?|gui|click|press|scroll|drag|play|sign in|login)\b|หน้าจอ|เดสก์ท็อป|เบราว์เซอร์|เว็บไซต์|เว็บเพจ|แท็บ|เกม|แป้นพิมพ์|เมาส์|หน้าต่าง|เครื่องคิดเลข|คลิก|กดปุ่ม|ลาก|เข้าสู่ระบบ/iu.test(text);
+}
+
+/** A UI instruction cannot fall through to general guest shell access on a routing miss. */
+export function requiresDisplay(message: string): boolean {
+  const text = ownerInstructionText(message);
+  return /\b(?:computer use|(?:working|current) (?:screen|desktop|browser)|on (?:the |my )?(?:desktop|screen)|visually|game|puzzle)\b|บนหน้าจอ|หน้าจอปัจจุบัน|เกม/iu.test(text) &&
+    /\b(?:click|press|play|navigate|scroll|drag|operate|control|move|select|interact|solve|type|open)\b|คลิก|กด|เล่น|เลื่อน|ลาก|ควบคุม|ขยับ|เลือก|พิมพ์|เปิด/iu.test(text);
 }
 
 /** Expose only core tools from the currently leased guest. No host shell, browser or controller filesystem. */

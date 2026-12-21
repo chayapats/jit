@@ -183,9 +183,9 @@ function frame(color = 0, edit?: (pixels: Buffer) => void) {
     chunk("IHDR", Buffer.concat([n(1280), n(800), Buffer.from([8,2,0,0,0])])),
     chunk("IDAT", deflateSync(pixels)), chunk("IEND", Buffer.alloc(0))]);
 }
-test("computer use sees transient images and accepts one in-bounds action per current frame", async () => {
+async function screenFixture() {
   const inputs: object[] = [];
-  const { f, script, offers, replies, config, prompts } = await chatFixture(undefined, { tune(options) {
+  const fixture = await chatFixture(undefined, { tune(options) {
     const screen = () => ({ async unavailable() { return null; }, async capture() { return frame(inputs.length * 100); }, async send(v: object) { inputs.push(v); } });
     const parent = { turns: 1, activeMs: 30000, inputBytes: 100000, outputBytes: 16384, tools: 10 };
     return { ...options, computers: { idleStopMs: 1800000, sweepMs: 0 }, screen: {},
@@ -193,6 +193,36 @@ test("computer use sees transient images and accepts one in-bounds action per cu
       codexChat: { ...options.codexChat!, assistant: { reader: { lookup: async () => null }, fileResource: "computer", workspaceReady: () => true },
         delegation: { parent, child: parent }, screenImages: () => true } };
   } });
+  return { ...fixture, inputs };
+}
+
+test("explicit command-line work skips screen selection and a missed mixed instruction never grants a shell", async () => {
+  const { f, script, offers, config, inputs } = await screenFixture();
+  try {
+    config.computer.mode = "control";
+    script.calls = [{ tool: "bash", arguments: { command: "printf composed" } }];
+    for (const [key, text] of [
+      ["batch", "Process a million numbers using Python in the CLI and verify the sum"],
+      ["guest", "Run the tests in the working VM terminal"],
+    ] as const) {
+      const before = config.launches;
+      const row = await f.chat(text, key);
+      expect(row.state).toBe("completed");
+      expect(config.launches - before).toBe(1);
+      expect(offers.at(-1)).toContain("bash");
+      expect(offers.at(-1)).not.toContain("computer_use");
+    }
+    config.computer.mode = "other";
+    const missed = await f.chat("Use Python to plan then click the tiles on the working screen", "miss");
+    expect(missed.code).toBe("material_ambiguity");
+    expect(offers.at(-1)).toEqual([]);
+    expect(f.vmCalls.filter(op => op === "spawn")).toHaveLength(2);
+    expect(inputs).toEqual([]);
+  } finally { await f.close(); }
+}, 20000);
+
+test("computer use sees transient images and accepts one in-bounds action per current frame", async () => {
+  const { f, script, offers, replies, config, prompts, inputs } = await screenFixture();
   const shot = { tool: "computer_use", arguments: { action: "screenshot" } };
   const click = { tool: "computer_use", arguments: { action: "click", x: 480, y: 300, frame: 1 } };
   try {
