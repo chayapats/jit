@@ -60,11 +60,18 @@ export function Reply({ ui, session, go, row, onFailure, last }: PanelProps & { 
               {sources}
             </UiText>
           )}
-          {row.evidence.map((note, i) => (
-            <UiText ui={ui} selectable key={i}>
-              {note.content}
-            </UiText>
-          ))}
+          {row.evidence
+            .filter(
+              (note) =>
+                !cap.harnessChat?.assistant ||
+                note.isError ||
+                (note.tool !== "propose_bot" && !(note.tool === "delegate" && row.children?.length)),
+            )
+            .map((note, i) => (
+              <UiText ui={ui} selectable key={i}>
+                {note.tool} · {t(note.isError ? "s16.chat.hold" : "s16.chat.done")}
+              </UiText>
+            ))}
           {cap.skills?.available && !!row.files?.inputs.length && (
             <Button ui={ui} secondary label={t("s16.report.open")} onPress={() => go("reports")} />
           )}

@@ -175,6 +175,8 @@ export function Icon({ ui, name, size = 19, color }: { ui: Ui; name: Glyph; size
   return (
     <Image
       accessible={false}
+      accessibilityElementsHidden
+      importantForAccessibility="no-hide-descendants"
       source={art[character && ui.dark ? "night" : name]}
       style={{ width: size, height: size, ...(character ? {} : { tintColor: color ?? ui.colors.muted }) }}
     />

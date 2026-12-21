@@ -22,7 +22,8 @@ function Screen({ ui, session, vmId }: PanelProps & { vmId: string }) {
     [error, fail] = useState(false),
     [busy, block] = useState(false);
   const [frame, publish] = useState<{ generation: number; png: string }>(),
-    [text, edit] = useState("");
+    [text, edit] = useState(""),
+    [mode, setMode] = useState<"click" | "double" | "right" | "up" | "down">("click");
   const current = useRef<ScreenView | undefined>(undefined),
     lock = useRef(false),
     epoch = useRef(0),
@@ -32,6 +33,7 @@ function Screen({ ui, session, vmId }: PanelProps & { vmId: string }) {
     if (next.generation !== current.current?.generation || next.takeoverId !== current.current?.takeoverId) {
       publish(undefined);
       edit("");
+      setMode("click");
     }
     current.current = next;
     setView(next);
@@ -144,6 +146,21 @@ function Screen({ ui, session, vmId }: PanelProps & { vmId: string }) {
           {t("s16.screen.driving")}
         </UiText>
       )}
+      {driving && visible && (
+        <View style={ui.styles.actions}>
+          {(["click", "double", "right", "up", "down"] as const).map((item) => (
+            <Button
+              ui={ui}
+              key={item}
+              label={t(`s16.mobile.pointer.${item}`)}
+              compact
+              secondary={mode !== item}
+              disabled={busy}
+              onPress={() => setMode(item)}
+            />
+          ))}
+        </View>
+      )}
       {visible && Frame && view.width > 0 && view.height > 0 ? (
         <Pressable
           key={view.generation}
@@ -157,7 +174,12 @@ function Screen({ ui, session, vmId }: PanelProps & { vmId: string }) {
             const x = Math.floor((event.nativeEvent.locationX * view.width) / rect.width),
               y = Math.floor((event.nativeEvent.locationY * view.height) / rect.height);
             if (x >= 0 && x < view.width && y >= 0 && y < view.height)
-              void send("input", { kind: "click", x, y, button: "left", double: false });
+              void send(
+                "input",
+                mode === "up" || mode === "down"
+                  ? { kind: "scroll", x, y, delta: mode === "up" ? -3 : 3 }
+                  : { kind: "click", x, y, button: mode === "right" ? "right" : "left", double: mode === "double" },
+              );
           }}
         >
           <Frame pointerEvents="none" style={ui.styles.fill} png={frame.png} />
@@ -233,7 +255,8 @@ export function Studio(props: PanelProps & { inventory: boolean; id: string | nu
       ))}
       <Read {...props} identity="computers" load={(c, s) => c.computers(s)}>
         {(data) => {
-          const items = inventory || !bot ? data.computers.filter((item) => !item.retired) : desktopCandidates(data, bot);
+          const items =
+            inventory || id ? data.computers.filter((item) => !item.retired) : bot ? desktopCandidates(data, bot) : [];
           const choices = items.filter((item) =>
             id ? item.id === id : inventory || canWatch(item) || item.state === "sleeping",
           );

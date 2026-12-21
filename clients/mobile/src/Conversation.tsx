@@ -1,6 +1,6 @@
 import type React from "react";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { ActivityIndicator, Keyboard, Pressable, ScrollView, TextInput, View } from "react-native";
+import { useWindowDimensions, ActivityIndicator, Keyboard, Pressable, ScrollView, TextInput, View } from "react-native";
 import WebView from "react-native-webview";
 import { cardFacts } from "../../../src/s16/client/action-card";
 import { JitClientError, type ClientSnapshot } from "../../../src/s16/client";
@@ -13,6 +13,7 @@ import { recoverMobileCommand } from "../../../src/s16/mobile/recovery";
 import { NativeFiles } from "./files";
 import type { MobileVoice } from "../../../src/s16/mobile/voice";
 import { VoiceControls } from "./Voice";
+import { BrowserCard } from "./BrowserCard";
 import { Reply } from "./Reply";
 import { Action, uid, WorkControl } from "./Controls";
 import { chatEfforts, modelName, effortName, type ChatChoice } from "../../../src/s16/client/chat-models";
@@ -290,7 +291,11 @@ export function Conversation({
   useEffect(() => {
     let live = true;
     void commands.pending().then((value) => {
-      if (live) setPending(value.filter((entry) => entry.conversationId === conversation));
+      if (!live) return;
+      const entries = value.filter((entry) => entry.conversationId === conversation);
+      setPending(entries);
+      // Foreground and process recovery may only read the original receipt.
+      if (entries[0]) void run(() => recover(entries[0]!));
     }, onFailure);
     return () => {
       live = false;
@@ -304,6 +309,10 @@ export function Conversation({
       await operation();
     } catch (error) {
       onFailure(error);
+      if (session.projection.phase === "ready")
+        void commands
+          .pending()
+          .then((entries) => setPending(entries.filter((item) => item.conversationId === conversation)), onFailure);
     } finally {
       lock.current = false;
       setBusy(false);
@@ -316,6 +325,7 @@ export function Conversation({
     t = ui.t;
   const [picker, setPicker] = useState(false),
     [web, setWeb] = useState(false),
+    [voiceOpen, showVoice] = useState(false),
     [focused, setFocused] = useState(false);
   const position = positions.get(conversation),
     follow = useRef(position === undefined);
@@ -341,6 +351,7 @@ export function Conversation({
     rows.findLast((row) => row.progress.active && (!row.control || row.control.state === "available") && row.state !== "stopped");
   const disabled =
     locked ||
+    (web && (!selectable || !chat?.assistant || !!steer || draft.text.length > 280 || !!draft.files.length)) ||
     (!draft.text.trim() && !draft.files.length) ||
     draft.files.some((file) => file.phase !== "ready") ||
     !!(selectable && models.length && !valid && !steer);
@@ -409,9 +420,21 @@ export function Conversation({
     }
   }
   const retrySteer = commands.steering(conversation);
-  const centered = empty && !focused && !draft.files.length && !pending?.length && !voiceState.busy && !needsAccount;
+  const { height, width, fontScale } = useWindowDimensions();
+  const centered =
+    height >= 610 &&
+    fontScale < 1.55 &&
+    empty &&
+    !web &&
+    !focused &&
+    !draft.files.length &&
+    !pending?.length &&
+    !voiceState.busy &&
+    !needsAccount;
   return (
-    <View style={[ui.styles.fill, centered && { justifyContent: "center", paddingBottom: "28%" }]}>
+    <View
+      style={[ui.styles.fill, centered && { justifyContent: "center", paddingBottom: Math.min(width * 0.28, height * 0.13) }]}
+    >
       <ScrollView
         ref={transcript}
         keyboardDismissMode="interactive"
@@ -491,6 +514,25 @@ export function Conversation({
                   </UiText>
                 </View>
               ))}
+              {chat &&
+                row.ownerMessage &&
+                !row.result &&
+                !row.progress.active &&
+                !row.needsYou &&
+                !locked &&
+                !steer &&
+                !draft.text &&
+                !draft.files.length &&
+                !web &&
+                !retrySteer && (
+                  <Button
+                    ui={ui}
+                    secondary
+                    compact
+                    label={t("s16.harness.restore")}
+                    onPress={() => drafts.change(intent, (d) => ({ ...d, text: row.ownerMessage }))}
+                  />
+                )}
               {row.serviceNotice && (
                 <UiText ui={ui}>
                   {t(
@@ -566,6 +608,9 @@ export function Conversation({
               ))}
             </View>
           </View>
+        ))}
+        {snapshot.browserCards?.map((card) => (
+          <BrowserCard key={card.id + ":" + card.facts.revision} ui={ui} session={session} card={card} onFailure={onFailure} />
         ))}
         {snapshot.needsYouCards?.map((card) => (
           <View key={card.id} style={ui.styles.card}>
@@ -725,7 +770,14 @@ export function Conversation({
               />
             </View>
           ))}
-          {web && <UiText ui={ui}>{t("s16.assistant.disclosure")}</UiText>}
+          {web && (
+            <>
+              <UiText ui={ui} style={ui.styles.muted}>
+                {t("s16.assistant.disclosure")}
+              </UiText>
+              <Button ui={ui} compact secondary label={t("s16.common.close")} onPress={() => setWeb(false)} />
+            </>
+          )}
           {!!steer && (
             <UiText ui={ui} style={ui.styles.muted}>
               {t(chat ? "s16.harness.followUp" : "s16.steer.hint")}
@@ -735,7 +787,7 @@ export function Conversation({
           <TextInput
             onFocus={() => setFocused(true)}
             onBlur={() => setFocused(false)}
-            accessibilityLabel={ui.t("s16.chat.prompt")}
+            accessibilityLabel={ui.t(web ? "s16.assistant.query" : "s16.chat.prompt")}
             placeholder={t(web ? "s16.assistant.query" : chat?.assistant ? "s16.assistant.automatic" : "s16.chat.prompt")}
             placeholderTextColor={ui.colors.muted}
             value={draft.text}
@@ -783,6 +835,16 @@ export function Conversation({
               </Pressable>
             )}
             <View style={{ flex: 1 }} />
+            {capability.voice?.available && (
+              <Button
+                compact
+                secondary
+                ui={ui}
+                label={t("s16.voice.dictate")}
+                disabled={locked || !!retrySteer || web}
+                onPress={() => showVoice(!voiceOpen)}
+              />
+            )}
             <Tool
               ui={ui}
               name="send"
@@ -803,14 +865,15 @@ export function Conversation({
               onPress={() => void send()}
             />
           </View>
-          {capability.voice?.available && (
-            <VoiceControls
-              ui={ui}
-              control={voice}
-              disabled={busy || pending === null || !!pending.length || !!retrySteer || web}
-              onFailure={onFailure}
-            />
-          )}
+          {capability.voice?.available &&
+            (voiceOpen || voiceState.busy || voiceState.phase === "uncertain" || voiceState.phase === "interrupted") && (
+              <VoiceControls
+                ui={ui}
+                control={voice}
+                disabled={busy || pending === null || !!pending.length || !!retrySteer || web}
+                onFailure={onFailure}
+              />
+            )}
         </View>
       </ScrollView>
       {picker && (
@@ -828,6 +891,9 @@ export function Conversation({
               <Tool ui={ui} name="close" label={t("s16.common.close")} onPress={() => setPicker(false)} />
             </View>
             <ScrollView>
+              {chat?.assistant && !draft.files.length && (web || !draft.text) && (
+                <Item ui={ui} name="globe" label={t("s16.assistant.specific")} selected={web} onPress={() => setWeb(!web)} />
+              )}
               {selected?.efforts.map((e) => (
                 <Item
                   ui={ui}
@@ -854,9 +920,7 @@ export function Conversation({
                   }
                 />
               ))}
-              {chat?.assistant && !draft.files.length && (
-                <Item ui={ui} name="globe" label={t("s16.assistant.specific")} selected={web} onPress={() => setWeb(!web)} />
-              )}
+
               {capability.uploads.available && (
                 <UiText ui={ui} style={ui.styles.muted}>
                   {t("s16.files.limits", {

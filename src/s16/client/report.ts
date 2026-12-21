@@ -81,4 +81,3 @@ export async function submit(client: JitClient, command: SkillCommand, signal: A
     return status.receipt;
   }
 }
-

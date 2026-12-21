@@ -1,6 +1,16 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { AccessibilityInfo, BackHandler, Keyboard, Pressable, ScrollView, View, type GestureResponderEvent } from "react-native";
+import {
+  Platform,
+  AccessibilityInfo,
+  BackHandler,
+  Keyboard,
+  Pressable,
+  ScrollView,
+  View,
+  type GestureResponderEvent,
+} from "react-native";
 import type { ClientBootstrap } from "../../../src/s16/client";
+import type { MobileDrafts } from "../../../src/s16/mobile/drafts";
 import type { MobileSession } from "../../../src/s16/mobile/session";
 import { Icon, Item, Tool, UiText, type Ui } from "./ui";
 
@@ -19,12 +29,13 @@ export const pages = {
   computers: "s16.nav.computers",
   account: "s16.codex.manage",
   reports: "s16.report.library",
+  export: "s16.export.title",
   workspace: "s16.workspace.title",
 } as const;
 export type Page = keyof typeof pages;
 export type Go = (page: Page, id?: string) => void;
 export type PanelProps = { ui: Ui; session: MobileSession; go: Go; onFailure(error: unknown): void };
-type Props = PanelProps & { page: Page; back(): void; children: ReactNode; canGoBack: boolean };
+type Props = PanelProps & { drafts: MobileDrafts; page: Page; back(): void; children: ReactNode; canGoBack: boolean };
 type Boot = Omit<ClientBootstrap, "csrf">;
 /** Show only destinations advertised by the authenticated service. */
 export function Tools({ ui, bootstrap, go }: { ui: Ui; bootstrap: Boot; go: Go }) {
@@ -48,12 +59,15 @@ export function Tools({ ui, bootstrap, go }: { ui: Ui; bootstrap: Boot; go: Go }
       {c.skills?.available && c.harnessChat?.assistant && (
         <Item ui={ui} name="file" label={ui.t(pages.reports)} onPress={() => go("reports")} />
       )}
+      {Platform.OS === "ios" && c.dataExport?.available && (
+        <Item ui={ui} name="file" label={ui.t(pages.export)} onPress={() => go("export")} />
+      )}
       {c.memory?.available && <Item ui={ui} name="memory" label={ui.t(pages.memory)} onPress={() => go("memory")} />}
     </View>
   );
 }
 /** Single native navigation surface. The drawer never remounts a draft or exposes obscured controls. */
-export function Shell({ ui, session, go, back, page, canGoBack, children }: Props) {
+export function Shell({ ui, session, drafts, go, back, page, canGoBack, children }: Props) {
   const [drawer, setDrawer] = useState(false);
   const { bootstrap, snapshot, conversationId } = session.projection;
   const boot = bootstrap!,
@@ -197,6 +211,19 @@ export function Shell({ ui, session, go, back, page, canGoBack, children }: Prop
               {cap.harnessChat?.assistant && !cap.harnessChat.workspace && (
                 <Item ui={ui} name="spark" label={ui.t("s16.assistant.enable")} onPress={() => go("account")} />
               )}
+              {drafts
+                .unsent(boot.sessionScope ?? "")
+                .filter((d) => !boot.conversations.some((c) => c.conversationId === d.conversationId))
+                .map((d) => (
+                  <Item
+                    key={d.conversationId}
+                    ui={ui}
+                    name="compose"
+                    label={ui.t("s16.mobile.unsent") + " · " + d.firstMessage}
+                    selected={d.conversationId === conversationId}
+                    onPress={() => go("chats", d.conversationId)}
+                  />
+                ))}
               {!!boot.conversations.length && (
                 <UiText ui={ui} style={[ui.styles.muted, { marginLeft: 12, marginTop: 26, fontWeight: "600" }]}>
                   {ui.t("s16.nav.recent")}

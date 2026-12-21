@@ -18,6 +18,7 @@ import { Button, Item, UiText } from "./ui";
 import { Library, type LibraryProps } from "./Library";
 import type { PanelProps } from "./Shell";
 import { Bots, Connections, Skills } from "./Tools";
+import { OwnerExport } from "./Export";
 import { Schedules } from "./Schedules";
 
 function Account(props: PanelProps & { initial: CodexAccountView }) {
@@ -192,6 +193,7 @@ function Reports(props: LibraryProps) {
                 reviewing(changed);
                 return;
               }
+              await props.commands.requireFreeDraft(intent.conversationId);
               drafts.change(intent, (d) => ({ ...d, text: [d.text, instruction(method, t)].filter(Boolean).join("\n") }));
               go("chats");
             }}
@@ -257,6 +259,8 @@ export function Panels(props: LibraryProps) {
           {(initial) => <Account {...props} initial={initial} />}
         </Read>
       );
+    case "export":
+      return <OwnerExport {...props} />;
     case "reports":
       return <Reports {...props} />;
     case "bots":

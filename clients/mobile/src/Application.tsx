@@ -12,7 +12,7 @@ import {
 } from "react-native";
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 import type { Locale } from "../../../src/i18n";
-import type { ClientBootstrap, ClientSnapshot, ClientRoutineDetail } from "../../../src/s16/client";
+import type { ClientBootstrap, ClientSnapshot } from "../../../src/s16/client";
 import { MobileCommands } from "../../../src/s16/mobile/commands";
 import {
   emptyMobileConfiguration,
@@ -50,53 +50,9 @@ const empty: MobileProjection = Object.freeze({
 import { Shell, Tools, pages, type Page, type Go } from "./Shell";
 import { Panels } from "./Panels";
 import { Studio } from "./Studio";
-import type { ChatChoice } from "../../../src/s16/client/chat-models";
+import { chatModels, type ChatChoice } from "../../../src/s16/client/chat-models";
 
 installNativeCrypto();
-/** A routine notification opens current protected facts only; no tick, run-now or configuration command. */
-function Routine({
-  ui,
-  session,
-  id,
-  open,
-  onFailure,
-}: {
-  ui: Ui;
-  session: MobileSession;
-  id: string;
-  open(id: string): void;
-  onFailure(error: unknown): void;
-}) {
-  const [detail, setDetail] = useState<ClientRoutineDetail | null>(null);
-  useEffect(() => {
-    let live = true;
-    void session
-      .perform((client, signal) => client.routine(id, signal))
-      .then(
-        (value) => {
-          if (live) setDetail(value);
-        },
-        (error) => {
-          if (live) onFailure(error);
-        },
-      );
-    return () => {
-      live = false;
-    };
-  }, [session, id]);
-  if (!detail) return <ActivityIndicator color={ui.colors.accent} accessibilityLabel={ui.t("s16.common.loading")} />;
-  return (
-    <View style={ui.styles.card}>
-      <UiText ui={ui} accessibilityRole="header" style={ui.styles.title}>
-        {detail.summary.routine.draft.name}
-      </UiText>
-      <UiText ui={ui}>{ui.t(`s16.routine.state.${detail.summary.display}`)}</UiText>
-      <UiText ui={ui}>{detail.summary.routine.draft.instruction}</UiText>
-      <Button ui={ui} label={ui.t("s16.nav.chats")} onPress={() => open(detail.summary.routine.draft.conversationId)} />
-    </View>
-  );
-}
-
 /** Read-only recent work from protected snapshots. Navigation never resumes or resubmits work. */
 function Work({
   ui,
@@ -189,12 +145,46 @@ export default function Application() {
   const positions = useRef(new Map<string, number>());
   const pendingLink = useRef<ReturnType<typeof mobileLink>>(null),
     pendingNotice = useRef<Readonly<NativeNotice> | null>(null),
-    [routineId, setRoutineId] = useState<string | null>(null),
+    [detailId, setDetailId] = useState<string | null>(null),
     ui = useUi(locale, page === "workspace");
   const lifecycle = useLifecycle(active),
     subscribe = useCallback((listener: () => void) => (session ? session.subscribe(listener) : () => {}), [session]);
   const snapshot = useCallback(() => session?.projection ?? empty, [session]),
     frame = useSyncExternalStore(subscribe, snapshot, snapshot);
+  const preferenceWrites = useRef(Promise.resolve());
+  const scope = frame.bootstrap?.sessionScope;
+  useEffect(() => {
+    if (!session || !scope || choice) return;
+    let live = true;
+    void (async () => {
+      const key = "jit.mobile.choice.v1." + (await mobileServiceId(session.transport.origin));
+      const value = await nativeStore.get(key);
+      if (
+        !live ||
+        active.current !== session ||
+        session.projection.bootstrap?.sessionScope !== scope ||
+        !value ||
+        value.length > 128
+      )
+        return;
+      const { model, effort } = JSON.parse(value);
+      if (chatModels([{ model, efforts: [effort] }])) setChoice((current) => current ?? { model, effort });
+    })().catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [session, scope, choice]);
+  function remember(value: ChatChoice) {
+    if (!session || !isCurrent()) return;
+    setChoice(value);
+    preferenceWrites.current = preferenceWrites.current
+      .catch(() => {})
+      .then(async () => {
+        const key = "jit.mobile.choice.v1." + (await mobileServiceId(session.transport.origin));
+        await nativeStore.set(key, JSON.stringify(value));
+      })
+      .catch(() => {});
+  }
   const controls = useMemo(() => {
     if (!session) return null;
     const drafts = new MobileDrafts();
@@ -214,7 +204,7 @@ export default function Application() {
     history.current = [];
     positions.current.clear();
     setChoice(undefined);
-    setRoutineId(null);
+    setDetailId(null);
     setPage("chats");
     setError(null);
   }, []);
@@ -265,7 +255,7 @@ export default function Application() {
         positions.current.clear();
         setChoice(undefined);
         setPage("chats");
-        setRoutineId(null);
+        setDetailId(null);
       }
       if (nextScope) scope = nextScope;
     });
@@ -278,7 +268,7 @@ export default function Application() {
       positions.current.clear();
       setChoice(undefined);
       setPage("chats");
-      setRoutineId(null);
+      setDetailId(null);
     };
   }, [session, controls]);
   useEffect(() => {
@@ -300,6 +290,12 @@ export default function Application() {
       (failure) => setError(diagnostic(failure)),
     );
   }, [session, frame.generation, frame.phase, page, controls]);
+  function clearForeignLink(origin: string) {
+    if (config.current.services.find((entry) => entry.id === pendingLink.current?.service)?.origin !== origin)
+      pendingLink.current = null;
+    if (config.current.services.find((entry) => entry.id === pendingNotice.current?.service)?.origin !== origin)
+      pendingNotice.current = null;
+  }
   async function followLink(value: string) {
     const parsed = mobileLink(value),
       service = parsed && config.current.services.find((entry) => entry.id === parsed.service);
@@ -318,20 +314,28 @@ export default function Application() {
         adopt(next);
       }
       await next.restore();
-      if (active.current !== next || next.projection.phase !== "ready") return;
+      if (active.current !== next || next.projection.phase !== "ready" || pendingLink.current !== parsed) return;
       await next.selectConversation(parsed.conversationId);
       if (parsed.requestId) {
         const request = await next.perform((client, signal) => client.request(parsed.requestId!, signal));
         if (request.conversationId !== parsed.conversationId) throw Error("mobile_link_scope_invalid");
       }
-      if (active.current === next) {
-        setRoutineId(null);
+      if (active.current === next && pendingLink.current === parsed) {
+        history.current = [];
+        setDetailId(null);
         setPage("chats");
         pendingLink.current = null;
         await save({ ...config.current, selected: parsed.service });
       }
     } catch (failure) {
-      if (diagnostic(failure) !== "mobile_response_stale") setError(diagnostic(failure));
+      if (diagnostic(failure) !== "mobile_response_stale") {
+        setError(diagnostic(failure));
+        if (active.current?.projection.phase === "ready" && !active.current.projection.snapshot) {
+          pendingLink.current = null;
+          pendingNotice.current = null;
+          void active.current.selectConversation(crypto.randomUUID().replaceAll("-", "")).catch(() => {});
+        }
+      }
     }
   }
   async function followNotice(notice: Readonly<NativeNotice>) {
@@ -352,17 +356,31 @@ export default function Application() {
         adopt(next);
       }
       await next.restore();
-      if (active.current !== next || next.projection.phase !== "ready") return;
-      await next.selectConversation(target.kind === "conversation" ? target.id : null);
-      if (target.kind === "routine") await next.perform((client, signal) => client.routine(target.id, signal));
-      if (active.current === next) {
-        setRoutineId(target.kind === "routine" ? target.id : null);
-        setPage(target.kind === "routine" ? "work" : "chats");
+      if (active.current !== next || next.projection.phase !== "ready" || pendingNotice.current !== notice) return;
+      const conversation =
+        target.kind === "conversation"
+          ? target.id
+          : target.kind === "home"
+            ? crypto.randomUUID().replaceAll("-", "")
+            : (await next.perform((client, signal) => client.routine(target.id, signal))).summary.routine.draft.conversationId;
+      if (pendingNotice.current !== notice) return;
+      await next.selectConversation(conversation);
+      if (active.current === next && pendingNotice.current === notice) {
+        history.current = [];
+        setDetailId(target.kind === "routine" ? target.id : null);
+        setPage(target.kind === "routine" ? "routines" : "chats");
         pendingNotice.current = null;
         await save({ ...config.current, selected: notice.service });
       }
     } catch (failure) {
-      if (diagnostic(failure) !== "mobile_response_stale") setError(diagnostic(failure));
+      if (diagnostic(failure) !== "mobile_response_stale") {
+        setError(diagnostic(failure));
+        if (active.current?.projection.phase === "ready" && !active.current.projection.snapshot) {
+          pendingLink.current = null;
+          pendingNotice.current = null;
+          void active.current.selectConversation(crypto.randomUUID().replaceAll("-", "")).catch(() => {});
+        }
+      }
     }
   }
   useEffect(
@@ -410,6 +428,7 @@ export default function Application() {
     setPassword("");
     let next: MobileSession | null = null;
     try {
+      clearForeignLink(address);
       next = createNativeSession(address);
       adopt(next);
       await next.signIn(entered);
@@ -438,6 +457,7 @@ export default function Application() {
     const selected = config.current.services.find((service) => service.id === id);
     if (!selected) return;
     setPassword("");
+    clearForeignLink(selected.origin);
     setOrigin(selected.origin);
     const next = createNativeSession(selected.origin);
     adopt(next);
@@ -448,10 +468,18 @@ export default function Application() {
       if (active.current === next) setError(diagnostic(failure));
     }
   }
+  function isCurrent() {
+    return (
+      active.current === session && session?.projection.phase === "ready" && session.projection.generation === frame.generation
+    );
+  }
   const go: Go = (next, id) => {
+    if (!isCurrent()) return;
+    pendingLink.current = null;
+    pendingNotice.current = null;
     const conversation = frame.conversationId;
-    if (conversation) {
-      history.current.push({ page, conversation, id: routineId });
+    if (conversation && !(page === "workspace" && next === "workspace")) {
+      history.current.push({ page, conversation, id: detailId });
       if (history.current.length > 40) history.current.shift();
     }
     void navigate(
@@ -461,13 +489,14 @@ export default function Application() {
     );
   };
   function back() {
+    if (!isCurrent()) return;
     const previous = history.current.pop();
     void navigate(previous?.conversation ?? frame.conversationId, previous?.page ?? "chats", previous?.id ?? null);
   }
   async function navigate(id: string | null, nextPage = page, detail: string | null = null) {
-    if (!session) return;
+    if (!session || !isCurrent()) return;
     setError(null);
-    setRoutineId(detail);
+    setDetailId(detail);
     setPage(nextPage);
     const generation = session.projection.generation + 1;
     try {
@@ -668,6 +697,7 @@ export default function Application() {
               </ScrollView>
             ) : (
               <Shell
+                drafts={controls!.drafts}
                 ui={ui}
                 page={page}
                 go={go}
@@ -690,7 +720,7 @@ export default function Application() {
                       go={go}
                       positions={positions.current}
                       choice={choice}
-                      setChoice={setChoice}
+                      setChoice={remember}
                     />
                   ) : (
                     <ActivityIndicator color={ui.colors.accent} />
@@ -752,17 +782,13 @@ export default function Application() {
                         />
                       </>
                     ) : page === "work" ? (
-                      routineId ? (
-                        <Routine ui={ui} session={session!} id={routineId} onFailure={onFailure} open={(id) => go("chats", id)} />
-                      ) : (
-                        <Work
-                          ui={ui}
-                          session={session!}
-                          bootstrap={frame.bootstrap!}
-                          onFailure={onFailure}
-                          open={(id) => go("chats", id)}
-                        />
-                      )
+                      <Work
+                        ui={ui}
+                        session={session!}
+                        bootstrap={frame.bootstrap!}
+                        onFailure={onFailure}
+                        open={(id) => go("chats", id)}
+                      />
                     ) : page === "needs" ? (
                       <>
                         {frame.bootstrap!.needsYou.length === 0 && <UiText ui={ui}>{ui.t("s16.mobile.needsEmpty")}</UiText>}
@@ -783,16 +809,17 @@ export default function Application() {
                         session={session!}
                         onFailure={onFailure}
                         inventory={page === "computers"}
-                        id={routineId}
+                        id={detailId}
                       />
                     ) : (
                       <Panels
+                        commands={controls!.commands}
                         ui={ui}
                         go={go}
                         session={session!}
                         onFailure={onFailure}
                         page={page}
-                        id={routineId}
+                        id={detailId}
                         drafts={controls!.drafts}
                         files={controls!.files}
                       />

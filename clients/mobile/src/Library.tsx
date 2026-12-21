@@ -8,13 +8,20 @@ import type {
   SearchItem,
 } from "../../../src/s16/client";
 import { mobileIntent, checkMobileIntent, type MobileDrafts } from "../../../src/s16/mobile/drafts";
+import type { MobileCommands } from "../../../src/s16/mobile/commands";
 import type { NativeFiles } from "./files";
 import { NativePreview } from "./Conversation";
 import { Action, Read, uid, Field } from "./Controls";
 import { Button, Item, Icon, UiText } from "./ui";
 import type { PanelProps } from "./Shell";
 
-export type LibraryProps = PanelProps & { page: string; id: string | null; drafts: MobileDrafts; files: NativeFiles };
+export type LibraryProps = PanelProps & {
+  page: string;
+  id: string | null;
+  drafts: MobileDrafts;
+  commands: MobileCommands;
+  files: NativeFiles;
+};
 function Labels(props: LibraryProps & { item: SearchItem }) {
   const { ui, item, session } = props,
     [text, set] = useState(item.organization.labels.join("\n")),
@@ -187,6 +194,8 @@ export function Library(props: LibraryProps) {
                         draft.files.reduce((sum, x) => sum + x.bytes, artifact.bytes) > cap.uploads.limits.messageBytes
                       )
                         throw Error();
+                      await props.commands.requireFreeDraft(conversationId);
+                      checkMobileIntent(intent);
                       const requestId = uid();
                       const upload = await session.perform((c, s) =>
                         c.artifactInput(id, { requestId, conversationId, sha256: artifact.sha256 }, s),

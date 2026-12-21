@@ -47,6 +47,15 @@ export class MobileDrafts {
     }));
     this.#notify();
   }
+  /** Scoped unsent chats for the drawer, including drafts without a first admitted message. */
+  unsent(scope: string): { conversationId: string; firstMessage: string }[] {
+    const items: { conversationId: string; firstMessage: string }[] = [];
+    for (const [key, draft] of this.#drafts) {
+      if (!key.startsWith(scope + ":") || !(draft.text.trim() || draft.files.length)) continue;
+      items.push({ conversationId: key.slice(scope.length + 1), firstMessage: draft.text.trim().slice(0, 100) || draft.files[0]!.name });
+    }
+    return items.reverse();
+  }
   /** Forget private RAM drafts at sign-out/service switch or changed owner/session binding. */
   clear(): void { this.#drafts.clear(); this.#notify(); }
 }

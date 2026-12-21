@@ -1,5 +1,7 @@
 import * as DocumentPicker from "expo-document-picker";
-import { Platform } from "react-native";
+import type { OwnerExportRequest } from "../../../src/s16/export/contracts";
+import type { Copy } from "../../../src/s16/client/copy";
+import { Alert, Platform } from "react-native";
 import { Directory, File, FileMode, Paths } from "expo-file-system";
 import Gate from "../modules/jit-native-gate";
 import Export from "../modules/jit-native-gate/export";
@@ -73,6 +75,25 @@ export class NativeFiles {
   }
   /** Read-only recovery for this original upload, including parser completion; never replays bytes. */
   async check(chip: MobileFileChip): Promise<void> { await this.#uploads.check(chip); }
+  /** Save a fresh verified export under a new name, without exposing the service URL or wrapping a share intent. */
+  async exportOwner(scope: OwnerExportRequest, t: Copy): Promise<void> {
+    const intent = mobileIntent(this.session);
+    if (Platform.OS !== "ios" || !Export) throw new Error("mobile_export_unavailable");
+    const destination = await Directory.pickDirectoryAsync();
+    await this.#revalidate(intent);
+    try {
+      const { bytes, value } = await this.session.perform((client, signal) => client.exportData(scope, signal));
+      checkMobileIntent(intent);
+      if (!value.records.length) { Alert.alert(t("s16.export.empty")); return; }
+      await Export.writeNew(destination.uri, "jit-export-" + Date.now() + ".json", bytes);
+      checkMobileIntent(intent);
+      Alert.alert(t("s16.export.ready"));
+    } catch (error) {
+      checkMobileIntent(intent);
+      const code = (error as { code?: string }).code;
+      Alert.alert(t(code === "owner_export_capacity" ? "s16.export.capacity" : code === "owner_export_source_changed" ? "s16.export.changed" : code === "owner_export_credential_refused" ? "s16.export.restricted" : "s16.export.failed"));
+    }
+  }
   /** An owner-selected directory, followed by fresh guarded bytes; no shared session/URL enters another app. */
   async export(artifact: FileArtifact): Promise<void> {
     const intent = mobileIntent(this.session);

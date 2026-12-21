@@ -82,6 +82,13 @@ export class MobileCommands {
     await this.#edit(entries => entries.filter(entry => entry.requestId !== metadata.requestId));
     this.#ram.delete(metadata.requestId); return receipt;
   }
+  /** A tool cannot inject content into a draft awaiting a send, correction or receipt. */
+  async requireFreeDraft(conversation: string): Promise<void> {
+    const generation = this.session.projection.generation, scope = this.#binding();
+    const pending = await this.pending();
+    if (generation !== this.session.projection.generation || scope !== this.#binding()) throw new MobileCommandError("mobile_binding_changed");
+    if (this.#busy.has(conversation) || this.#steers.has(conversation) || pending.some(entry => entry.conversationId === conversation)) throw new MobileCommandError("mobile_command_busy");
+  }
   /** An uncertain correction remains pinned in RAM. A new target never inherits it. */
   steering(conversation: string) { return this.#steers.get(conversation); }
   /** An explicit follow-up or same-identity retry. No automatic replay after foreground or restart. */
