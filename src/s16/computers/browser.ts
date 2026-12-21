@@ -360,7 +360,9 @@ export class ComputerBrowserRun {
           const sorting = !Array.isArray(observation.sorting) ? [] : observation.sorting.slice(0,6).flatMap(v =>
             typeof v?.column === "string" && (v.direction === "ascending" || v.direction === "descending")
               ? [{ column: v.column.slice(0,80), direction: v.direction }] : []);
-          const safe = { ...(sorting.length ? { sorting } : {}), state: "observed", generation: ++this.#generation, tab: this.#tabId(target), url: observation.url.slice(0,4096), text: text.slice(0,12000), truncated: !!observation.truncated || text.length > 12000, elements };
+          const page = typeof observation.title === "string" && typeof observation.h1 === "string" ?
+            { title: observation.title.slice(0,256), h1: observation.h1.slice(0,256) } : {};
+          const safe = { ...page, ...(sorting.length ? { sorting } : {}), state: "observed", generation: ++this.#generation, tab: this.#tabId(target), url: observation.url.slice(0,4096), text: text.slice(0,12000), truncated: !!observation.truncated || text.length > 12000, elements };
           while (Buffer.byteLength(JSON.stringify(safe)) > computerBrowserSnapshotBytes) { safe.truncated = true; if (safe.text.length) safe.text = safe.text.slice(0,Math.floor(safe.text.length/2)); else safe.elements.pop(); }
           observed = safe;
         }

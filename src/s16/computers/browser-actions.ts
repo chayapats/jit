@@ -91,7 +91,11 @@ export const computerBrowserObservation = `(() => {${browserDomHelpers}
   return visibleHeader(e)&&!e.querySelector(controls)&&
    (e.closest('thead')||style.cursor==='pointer'||e.hasAttribute('tabindex')||e.hasAttribute('aria-sort')||e.hasAttribute('onclick'));
  }).slice(0,100).map(e=>({ref:ref(e),tag:e.tagName.toLowerCase(),type:(e.getAttribute('type')||'').toLowerCase(),name:name(e).slice(0,128)}));
- return {url:location.href,text:text.join('\\n'),truncated:length>=12000,elements,sorting};
+ const firstHeading=Array.from(document.querySelectorAll('h1,[role="heading"][aria-level="1"]')).find(visibleHeader);
+ const pageTitle=document.querySelector('head title');
+ const title=pageTitle&&!editable(pageTitle)?(pageTitle.textContent||'').trim().slice(0,256):'';
+ const h1=firstHeading?safeText(firstHeading).slice(0,256):'';
+ return {url:location.href,title,h1,text:text.join('\\n'),truncated:length>=12000,elements,sorting};
 })()`;
 export function inspectBrowserTarget(ref: string): string {
   return `(() => {${browserDomHelpers}const e=registry.nodes.get(${JSON.stringify(ref)})?.deref();if(!e||!e.isConnected||e.ownerDocument!==document)return {code:'computer_browser_stale'};if(secret(e))return {code:'computer_browser_secret_field'};return facts(e);})()`;

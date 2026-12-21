@@ -1,3 +1,5 @@
+import { approvedWebsiteOrigin, websiteSensitiveOnly } from "../../s15/browser/sites";
+import { containsCredential } from "../../security/credentials";
 import { AppError } from "../../errors";
 import { ownerInstructionText } from "../../s15/conversation/intent";
 import type { ConversationTools, ResearchTools } from "../../s15/conversation/types";
@@ -68,6 +70,20 @@ function fitObservation(row: { text: string; elements: unknown[]; truncated?: bo
   row.text = original.slice(0, left).toWellFormed();
 }
 
+/** Only an already admitted, owner-supplied public path can be cited.
+ * Never quote redirects, form locations or URLs taken from page/model text. */
+function requestedSource(instruction: string, url: string): boolean {
+  if (!/\b(?:source link|link to (?:the )?source|cite (?:the )?(?:page|source)|include (?:the )?(?:url|link))\b|\u0e2d\u0e49\u0e32\u0e07(?:\u0e2d\u0e34\u0e07)?\u0e25\u0e34\u0e07\u0e01\u0e4c|\u0e02\u0e2d\u0e25\u0e34\u0e07\u0e01\u0e4c/iu.test(instruction) ||
+      /\b(?:not|no|never|without|omit|avoid)\b|\u0e2b\u0e49\u0e32\u0e21|\u0e44\u0e21\u0e48\u0e15\u0e49\u0e2d\u0e07/iu.test(instruction)) return false;
+  if (!/^https:\/\/[a-z0-9.-]+\/(?:[a-z0-9._-]{1,40}\/){0,8}[a-z0-9._-]{0,40}$/i.test(url) || containsCredential(url)) return false;
+  const target = new URL(url);
+  if (!instruction.split(/[\s<>]+/u).some(token => [url, ...(target.pathname === "/" ? [target.origin] : [])].includes(token.replace(/[,.!]$/, "")))) return false;
+  try {
+    return approvedWebsiteOrigin(url) === target.origin && !websiteSensitiveOnly(target.origin) &&
+      !/(?:login|private|account|secret|token|password|auth|session|invite|reset|logout|unsubscribe|delete|[a-z0-9]{24})/i.test(target.pathname);
+  } catch { return false; }
+}
+
 /** The desktop harness can operate only the placed desktop. Shell and file definitions never cross this boundary. */
 export function desktopTools(port: ConversationTools, message: string, resumed: boolean, plan?: ComputerPlan): ResearchTools {
   if (plan?.mode === "observe" || plan?.mode === "control") {
@@ -93,7 +109,11 @@ export function desktopTools(port: ConversationTools, message: string, resumed: 
   let held: "pending" | "yielded" | null = null;
   let opened = !task.url || resumed, uncertain = false, observed = false, lastOrigin = "";
   let lastPage = "", fingerprint = "", awaitingChange = "";
-  let operated = false;
+  const instruction = ownerInstructionText(message);
+  const publicRead = !resumed && plan?.mode === "browse" && task.url;
+  const cite = !!publicRead && requestedSource(instruction, publicRead);
+  const heading = publicRead && /\b(?:heading|title|h1)\b|\u0e2b\u0e31\u0e27\u0e40\u0e23\u0e37\u0e48\u0e2d\u0e07|\u0e0a\u0e37\u0e48\u0e2d\u0e2b\u0e19\u0e49\u0e32/iu.test(instruction);
+  let verifiedLink = "", operated = false;
   const targets = new Map<string, { id: string; control: string }>();
   const direct = !!plan && !resumed && !!task.url && Number.isSafeInteger(port.initialBrowserGeneration) &&
     port.initialBrowserGeneration! > 0;
@@ -178,6 +198,12 @@ export function desktopTools(port: ConversationTools, message: string, resumed: 
           return { content: JSON.stringify({ state: "ready", generation: row.generation }) };
         } else if (row.state === "observed") {
           const location = new URL(row.url);
+          const matched = publicRead && location.href === publicRead;
+          verifiedLink = cite && matched ? publicRead : "";
+          if (!matched || !heading || containsCredential(String(row.title) + " " + String(row.h1))) {
+            delete row.title;
+            delete row.h1;
+          }
           // A different search filter is not a page change. Only a full observation
           // can confirm a preceding input or establish a new deduplication key.
           if (kind !== "find") {
@@ -231,7 +257,7 @@ export function desktopTools(port: ConversationTools, message: string, resumed: 
         return { text: t("s16.verify.screen"), partial: true };
       if (home) return { text: t("s16.native.open", { app: lastPage }), partial: false };
       const answer = (shortfall ?? raw).replace(/\[([^\]\n]*)\]\(https?:\/\/[^)\s]+\)/gi, "$1").replace(/https?:\/\/\S+/gi, "").trim();
-      return { text: (answer || t("s16.assistant.source")) + "\n\n" + lastPage, partial: shortfall !== undefined };
+      return { text: (answer || t("s16.assistant.source")) + "\n\n" + (verifiedLink || lastPage), partial: shortfall !== undefined || cite && !verifiedLink };
     },
   };
 }

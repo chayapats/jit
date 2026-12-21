@@ -418,6 +418,32 @@ test("compact browser observations retain a long table and bind inputs only to t
   expect(tools.finish("Observed the target").partial).toBe(false);
 });
 
+test("a requested citation must match the observed public path and cannot come from the model", async () => {
+  const url = "https://example.org/help/pages";
+  for (const [actual, text, cite] of [
+    [url, "Include the source link.", true],
+    [url, "\u0e2d\u0e49\u0e32\u0e07\u0e25\u0e34\u0e07\u0e01\u0e4c\u0e2b\u0e19\u0e49\u0e32\u0e40\u0e27\u0e47\u0e1a\u0e14\u0e49\u0e27\u0e22", true],
+    [url, "No links.", false],
+    [url + "?key=private", "Include the source link.", false],
+    ["https://example.org/other", "Include the source link.", false],
+  ] as const) {
+    const tools = desktopTools({ initialBrowserGeneration: 1, async cancel() {}, async close() {},
+      tools: [{ access: "reversible_write", definition: {
+        name: "computer_browser", description: "browser", inputSchema: {}, execution: "exclusive", effect: "mutating",
+        async execute() { return {content: JSON.stringify({state:"observed",generation:2,url:actual,
+          text:"Documentation", title:"Demo", h1:"", elements:[]})}; },
+      } }] }, "Check " + url + " for its heading. " + text, false, {mode:"browse", url});
+    tools.bind(() => {});
+    const reply = await tools.tools[0]!.definition.execute({kind:"navigate",url},
+      {workspace:{root:"/empty",launchCwd:"/empty",extraRoots:[]},signal:new AbortController().signal});
+    expect(JSON.parse(reply.content).title).toBe(actual === url ? "Demo" : undefined);
+    const answer = tools.finish("Heading [Demo](https://evil.org/bad)");
+    expect(answer.text.includes(url)).toBe(cite);
+    expect(answer.text).not.toMatch(/evil|private/);
+    if (actual !== url) expect(answer.partial).toBe(true);
+  }
+});
+
 test("revisiting an earlier table order permits a distinct column but never a replay on fresh IDs", async () => {
   let generation = 27;
   const clicked: string[] = [], url = "https://example.org/reports";
