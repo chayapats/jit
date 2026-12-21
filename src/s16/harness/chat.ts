@@ -565,6 +565,9 @@ export function openCodexChat(options: {
       input.stage?.("settlement");
       await session.close();
       closed = true;
+      // A synchronous terminal guard can run past the close timer. Let the OS
+      // event queue drain once before deciding, still requiring actual exit proof.
+      if (!exited && host.assistant) await new Promise<void>(resolve => setImmediate(resolve));
       // POLICY owns effects. An uncertain dispatch remains charged even after a clean process exit.
       const effectsKnown = tools?.research?.effectsKnown() ?? true;
       budget.settle(workId, attemptId, { processExited: exited, leaseReleased: true, effectsKnown, providerTokens: null }, "live");

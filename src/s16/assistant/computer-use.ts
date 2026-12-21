@@ -139,7 +139,7 @@ export function visualTools(port: ConversationTools, plan: ComputerPlan, message
     tools: [{ access: "reversible_write", evidenceContent: content =>
       content.startsWith("{") ? content : held ? "pending" : "screen_input_refused",
       definition: { name: "computer_use", effect: "mutating", execution: "exclusive",
-        description: "Call screenshot first. Every successful action returns the next screenshot. Choose ONE action from its pixels, specifying the latest frame. Use integer image coordinates (x,y) for click, move and scroll. Scroll requires x, y and integer delta from -5 (up) to 5 (down), excluding zero. Omit unused fields. wait takes a fresh image after a short delay. Type only exact quoted owner text. No scripts or external effects. remaining counts tool capacity. estimatedSteps also considers observed time per step. If either is 0, report progress now.",
+        description: "Call screenshot first. Every successful action returns the next screenshot. Choose ONE action from its pixels, specifying the latest frame. For click or move supply exactly action, frame, x, y. Use integer coordinates within the returned image width and height. Scroll requires x, y and integer delta from -5 (up) to 5 (down), excluding zero. Omit unused fields. wait takes a fresh image after a short delay. Type only exact quoted owner text. No scripts or external effects. remaining counts tool capacity. estimatedSteps also considers observed time per step. If either is 0, report progress now.",
         inputSchema: { type: "object", additionalProperties: false, required: ["action"], properties: {
           action: { type: "string", enum: allowed }, frame: { type: "integer" }, x: { type: "integer" }, y: { type: "integer" },
           delta: { type: "integer", minimum: -5, maximum: 5 }, key: { type: "string", enum: keys }, text: { type: "string", maxLength: 180 },
@@ -153,10 +153,13 @@ export function visualTools(port: ConversationTools, plan: ComputerPlan, message
           const arg = value as Record<string, unknown>, { action } = arg;
           if (typeof action !== "string" || !allowed.includes(action)) return denied();
           const observe = action === "screenshot" || action === "wait";
-          if (observe && Object.keys(arg).length !== 1 || !observe && (!observed || arg.frame !== frame)) return denied();
+          if (observe && Object.keys(arg).length !== 1) return denied("Use only action for screenshot or wait. No input sent.");
+          if (!observe && (!observed || arg.frame !== frame)) return denied("Missing or stale frame. No input sent. Check the latest screenshot and use its frame number.");
           const input = observe ? null : parse(arg);
           if (!observe && !input) return denied(action === "scroll" ?
-            "Use only action, frame, x, y and delta (1..5 down or -1..-5 up). No input sent." : undefined);
+            "Use only action, frame, x, y and delta (1..5 down or -1..-5 up). No input sent." :
+            action === "click" || action === "move" ?
+              `No input sent. Use only action, frame, integer x (0..${width - 1}) and y (0..${height - 1}) in the returned image.` : undefined);
           busy = true;
           try {
             observed = false;
