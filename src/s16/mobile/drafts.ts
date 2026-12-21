@@ -37,6 +37,16 @@ export class MobileDrafts {
     checkMobileIntent(intent); const value = update(this.get(intent.scope, intent.conversationId));
     this.#drafts.set(this.#key(intent.scope, intent.conversationId), Object.freeze({ text: value.text, files: Object.freeze([...value.files]) })); this.#notify();
   }
+  /** Copy only a freshly admitted revision into its producing chat, preserving a newer draft. */
+  stageRevision(intent: MobileIntent, conversation: string, expected: MobileDraft, chip: MobileFileChip, template: string): void {
+    checkMobileIntent(intent);
+    if (this.get(intent.scope, conversation) !== expected || chip.receipt?.conversationId !== conversation) throw new MobileIntentError("mobile_binding_changed");
+    if (expected.files.some(file => file.receipt?.id === chip.receipt!.id)) return;
+    this.#drafts.set(this.#key(intent.scope, conversation), Object.freeze({
+      text: expected.text.trim() ? expected.text : template, files: Object.freeze([...expected.files, chip])
+    }));
+    this.#notify();
+  }
   /** Forget private RAM drafts at sign-out/service switch or changed owner/session binding. */
   clear(): void { this.#drafts.clear(); this.#notify(); }
 }

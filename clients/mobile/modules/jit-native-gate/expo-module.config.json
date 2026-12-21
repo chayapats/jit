@@ -1,5 +1,5 @@
 {
   "platforms": ["apple", "android"],
-  "apple": { "modules": ["JitNativeGateModule", "JitNativeCaptureModule", "JitNativeExportModule"] },
+  "apple": { "modules": ["JitNativeGateModule", "JitNativeCaptureModule", "JitNativeExportModule", "JitScreenModule"] },
   "android": { "modules": ["io.jit.nativegate.JitNativeGateModule", "io.jit.nativegate.JitNativeCaptureModule"] }
 }

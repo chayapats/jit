@@ -76,10 +76,16 @@ export class NativeFiles {
   /** An owner-selected directory, followed by fresh guarded bytes; no shared session/URL enters another app. */
   async export(artifact: FileArtifact): Promise<void> {
     const intent = mobileIntent(this.session);
-    if (artifact.conversationId !== intent.conversationId || !artifact.name || artifact.name === "." || artifact.name === ".." || /[\\/\u0000-\u001f]/.test(artifact.name)) throw new Error("mobile_export_invalid");
+    if (!artifact.name || artifact.name === "." || artifact.name === ".." || /[\\/\u0000-\u001f]/.test(artifact.name)) throw new Error("mobile_export_invalid");
     const destination = await Directory.pickDirectoryAsync();
     await this.#revalidate(intent);
-    const bytes = await this.session.perform((client, signal) => client.artifactBytes(artifact, signal)); checkMobileIntent(intent);
+    const bytes = await this.session.perform(async (client, signal) => {
+      if (artifact.conversationId !== intent.conversationId) {
+        const { item } = await client.artifact(artifact.id, signal);
+        if (item.conversationId !== artifact.conversationId || item.artifact.sha256 !== artifact.sha256) throw new Error("mobile_export_invalid");
+      }
+      return client.artifactBytes(artifact, signal);
+    }); checkMobileIntent(intent);
     if (Platform.OS === "ios") {
       if (!Export) throw new Error("mobile_export_unavailable");
       await Export.writeNew(destination.uri, artifact.name, bytes);

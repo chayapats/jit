@@ -6974,6 +6974,8 @@ export const en: Record<MessageKey, string> = {
   "s16.mobile.changeService": "Use another Jit service",
   "s16.mobile.savedServices": "Saved Jit services",
   "s16.mobile.linkUnavailable": "This link cannot be opened. Connect to its Jit service first.",
+  "s16.mobile.privateNetwork": "If Jit uses a private network, connect to it first (for example, open NetBird). Check the address in Safari, then try again.",
+  "s16.mobile.checkLogin": "Check your Jit address and password.",
   "s16.mobile.connectTitle": "Connect to Jit",
   "s16.mobile.connectLead": "Enter your Jit domain or paste its HTTPS address.",
   "s16.mobile.service": "Jit service address",

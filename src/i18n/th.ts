@@ -6978,6 +6978,8 @@ export const th = {
   "s16.mobile.changeService": "ใช้บริการ Jit อื่น",
   "s16.mobile.savedServices": "บริการ Jit ที่บันทึกไว้",
   "s16.mobile.linkUnavailable": "เปิดลิงก์นี้ไม่ได้ กรุณาเชื่อมต่อกับบริการ Jit ของลิงก์ก่อน",
+  "s16.mobile.privateNetwork": "ถ้า Jit อยู่ในเครือข่ายส่วนตัว ให้เชื่อมต่อก่อน เช่น เปิด NetBird แล้วลองเปิดที่อยู่เดียวกันใน Safari จากนั้นลองอีกครั้ง",
+  "s16.mobile.checkLogin": "ตรวจสอบที่อยู่ Jit และรหัสผ่านอีกครั้ง",
   "s16.mobile.connectTitle": "เชื่อมต่อ Jit",
   "s16.mobile.connectLead": "กรอกโดเมนของ Jit หรือวางที่อยู่ HTTPS",
   "s16.mobile.service": "ที่อยู่บริการ Jit",
