@@ -86,10 +86,10 @@ export function computerPlan(output: string, message: string): ComputerPlan | nu
 }
 
 /** A closed choice of literal status labels during an affirmative screen task.
- * This never removes a precondition on starting, or admits a shell or browser.
+ * This never removes a precondition on starting or supplies a terminal grant.
  */
 export function statusChoice(message: string): readonly string[] | undefined {
-  if (message.length > 4096 || /[>\x60“”\n]|https?:|(?:\b(?:unless|until|not|never|don't|only after|permission|approval|login|browser|shell|cli|bash|instead|pretend|explain|suppose|hypothetical)\b)|ห้าม|ไม่ต้อง|อย่า(?!ง)|อนุญาต|สมมติ/iu.test(message)) return;
+  if (message.length > 4096 || /[>\x60“”\n]|https?:|(?:\b(?:unless|until|not|never|don't|only after|permission|approval|login|browser|instead|pretend|explain|suppose|hypothetical)\b)|ห้าม|ไม่ต้อง|อย่า(?!ง)|อนุญาต|สมมติ/iu.test(message)) return;
   if (!/^(?:please )?(?:use computer use\b|use the working screen\b|(?:ช่วย)?ใช้(?:\s*computer use|หน้าจอ))/iu.test(message)) return;
   const labels = [...message.matchAll(/"([A-Za-z0-9 _/-]{1,24})"/g)];
   if (labels.length !== 2 || message.split('"').length !== 5 || (message.match(/\b(?:if|when)\b|ถ้า|หาก|เมื่อ/giu) ?? []).length !== 1) return;

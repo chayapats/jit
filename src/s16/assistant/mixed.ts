@@ -1,7 +1,7 @@
 import { AppError } from "../../errors";
 import { ownerInstructionText } from "../../s15/conversation/intent";
 import type { ConversationTools, ResearchTools } from "../../s15/conversation/types";
-import type { ComputerPlan } from "./computer-plan";
+import { statusChoice, type ComputerPlan } from "./computer-plan";
 import { visualTools } from "./computer-use";
 import { workspaceTools } from "./workspace";
 import { screenCommand } from "./screen-command";
@@ -20,7 +20,12 @@ export function vmDeliverable(message: string) {
 
 /** The classifier can only narrow an explicit request for both local surfaces. */
 export function mixedTask(message: string) {
-  const text = ownerInstructionText(message);
+  const owner = ownerInstructionText(message);
+  const choice = statusChoice(message);
+  // The only allowed conditional is a choice between two literals. Only
+  // affirmative steps before that choice can select an additional capability.
+  const text = choice ? owner.split(/\bif\b|ถ้า|หาก/iu,1)[0]! : owner;
+  if (choice && forbidden.test(owner.replace(/\bif\b|ถ้า|หาก/iu,""))) return null;
   if (!/^(?:(?:please|can you|could you)\s+|ช่วย|กรุณา|ลอง)*(?:(?:run|execute|use|process|compute|calculate|solve|check|read|inspect|compare|analyze|analyse|open|start|create|write)\b|รัน|ใช้|อ่าน|ตรวจ|ทำ|เปิด|คำนวณ|วิเคราะห์|สร้าง|เขียน)/iu.test(text) ||
       forbidden.test(text) || !/\b(?:computer use|working screen|desktop|on screen|visible screen|current screen|calculator)\b|หน้าจอ|เดสก์ท็อป|เครื่องคิดเลข/iu.test(text)) return null;
   const writes = file.test(text);
@@ -42,6 +47,9 @@ export function mixedTools(port: ConversationTools, plan: ComputerPlan, message:
   const cli = workspaceTools(port, "execute", message);
   let busy = false, pending = false, closed = false, viewed = false, executed = false;
   let remaining = 0, bytes = 0, time = () => 0;
+  const outputs = new Set(Array.from(ownerInstructionText(message).matchAll(
+    /(?:\b(?:create|save|write|edit|update|export)\b|สร้าง|บันทึก|เขียน|แก้ไข|ส่งออก)\s*(?:(?:a |the )?file\s+(?:named\s+)?|ไฟล์\s*)?(?:\.\/)?([\w-]+\.[a-z0-9]{1,10})\b/giu),
+    m => m[1]!));
   const guarded = (tool: ConversationTools["tools"][number], visual: boolean) => {
     const d = tool.definition;
     const bash = d.name === "bash";
@@ -76,6 +84,10 @@ export function mixedTools(port: ConversationTools, plan: ComputerPlan, message:
           if (!result.isError && !pending) viewed = true;
         } else {
           if (bash) executed = !result.isError;
+          if (!result.isError && (d.name === "write" || d.name === "edit")) {
+            const path = (value as { path?: unknown })?.path;
+            if (typeof path === "string") outputs.delete(path.replace(/^\.\//, ""));
+          }
         }
         return result;
       } finally { busy = false; }
@@ -108,7 +120,7 @@ export function mixedTools(port: ConversationTools, plan: ComputerPlan, message:
       const visible = screen.finish(raw);
       if (pending || visible.partial) return visible;
       if (!executed) return { partial:true, text:t("s16.verify.execution") };
-      if (intent.writes && !cli.checks!().includes("file_readback")) return { partial:true, text:t("s16.verify.readback") };
+      if (intent.writes && (outputs.size || !cli.checks!().includes("file_readback"))) return { partial:true, text:t("s16.verify.readback") };
       return cli.finish(raw);
     },
   };

@@ -763,3 +763,27 @@ test("explicit owner data can be reused in the same VM scope without replaying a
     expect(prompts.at(-1)!.data).not.toHaveProperty("priorTable");
   } finally { await f.close(); }
 },20000);
+
+test("an authorized CLI can compute a literal status, while unrelated file readback or encoded pixels cannot certify a result", async () => {
+  const {f,script,config,offers,inputs}=await screenFixture();
+  const shot={tool:"computer_use",arguments:{action:"screenshot"}};
+  const type={tool:"computer_use",arguments:{action:"type",frame:1,text:"HIGH"}};
+  const bash={tool:"bash",arguments:{command:"printf composed"}};
+  try {
+    config.computer.mode="control";
+    script.calls=[shot,bash,type];
+    const status='Use Computer Use and CLI on the working screen. Type "HIGH" if total exceeds 20, otherwise type "LOW".';
+    const result=await f.chat(status,"mixedlabel");
+    expect([result.state,result.code]).toEqual(["completed",null]);
+    expect(offers.at(-1)).toContain("bash");
+    expect(offers.at(-1)).not.toContain("write");
+    expect(inputs).toHaveLength(1);
+    script.calls=[shot,bash,type,{tool:"write",arguments:{path:"other.csv",content:"wrong"}},{tool:"read",arguments:{path:"other.csv"}}];
+    expect((await f.chat('Use CLI and Computer Use on the working screen. Type "HIGH" and write total.csv in the VM.',"wrongname")).code).toBe("partial_result");
+    config.reply="data:image/png;base64,"+"a".repeat(700);
+    script.calls=[shot,bash,type];
+    const block=await f.chat(status,"encoded");
+    expect(block.code).toBe("disclosure_nonreleasable");
+    expect(block.result).toBeFalsy();
+  } finally {await f.close();}
+},20000);

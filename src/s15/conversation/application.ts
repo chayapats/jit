@@ -986,7 +986,9 @@ export class ConversationApplication<OwnerActor, WorkContext> {
         request.interpretation!.purposes.length === 1 && !this.options.research?.connected?.(request.command.text);
       const workspaceRequest = !extension && personal && !("web" in request.command) && !request.group;
       const attached = workspaceRequest && !!request.fileInputs?.length && !request.routine && !request.intent.hold && !request.clarifications;
-      const mixed = workspaceRequest && harness?.computerRouting && harness.workspaceReady?.() && !request.intent.hold && !request.fileInputs && !request.clarifications && mixedTask(request.command.text);
+      const literalChoice = request.intent.hold === "conditional" && !!statusChoice(request.command.text);
+      const mixed = workspaceRequest && harness?.computerRouting && harness.workspaceReady?.() && (!request.intent.hold || literalChoice) &&
+        !request.fileInputs && !request.clarifications && mixedTask(request.command.text);
       const vmOutput = workspaceRequest && harness?.workspaceReady?.() && !request.fileInputs && !request.clarifications &&
         !request.intent.hold && (mixed || vmDeliverable(request.command.text) && workspaceTask(request.command.text) === "execute");
       const reportRequested = !vmOutput && !!this.options.research?.report(request.command.text, attached);
@@ -997,7 +999,7 @@ export class ConversationApplication<OwnerActor, WorkContext> {
       // Keep action-free greetings and fully bound desktop commands out of the classifier.
       // They need no model decision. Any other control still requires a separate tool-free selection.
       const routing = eligible && harness?.computerRouting && harness.workspaceReady?.();
-      const inTaskChoice = request.intent.hold === "conditional" && (gameContinuation(request.command.text) || !!statusChoice(request.command.text));
+      const inTaskChoice = literalChoice || request.intent.hold === "conditional" && gameContinuation(request.command.text);
       const guest = eligible && !request.intent.hold ? workspaceTask(assignmentSubject(request.command.text)) : null;
       const preferCli = !mixed && guest && cliOnly(request.command.text);
       const chooseComputer = routing && !preferCli && (!request.intent.hold || inTaskChoice) && !nativeTask(request.command.text) &&
