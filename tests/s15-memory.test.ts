@@ -216,3 +216,29 @@ test("legacy source tombstones without span metadata withhold history conservati
   f.reopen();
   expect(f.memory.allowHistory("legacy_held", "Other context containing concise replies.")).toBe(false);
 });
+
+test("one packet visit shares overlapping claims only until the next guard", () => {
+  const f = fixture(), context = f.context(), parents: string[] = [];
+  const lesson = "Check the screen change.";
+  for (let i = 0; i < 8; i++) {
+    const [claim] = f.memory.retain(context, f.source(lesson, { parents: [...parents], resources: [ref("repo")] }),
+      [{ kind: "inference", category: "working_knowledge", text: lesson, quote: lesson }]);
+    parents.push(claim!.id);
+  }
+  let checks = 0;
+  const live = f.options.producerCurrent;
+  f.options.producerCurrent = producer => { checks++; return live(producer); };
+  const all = f.memory.prepare(context, "ordinary", "screen change");
+  expect(all.claims).toHaveLength(8);
+  checks = 0;
+  f.memory.guard(context, all.id);
+  expect(checks).toBe(36);
+  const selected = f.memory.prepare(context, "projected", "screen change", [], [lesson]);
+  expect(selected.claims.map(c => c.id)).toEqual([parents[0]!]);
+  checks = 0;
+  f.memory.guard(context, selected.id);
+  expect(checks).toBe(1);
+  expect(f.memory.prepare(context, "excluded", "screen change", [], [])).toMatchObject({ claims: [] });
+  f.producerLive = false;
+  for (const p of [selected, all]) expect(() => f.memory.guard(context, p.id)).toThrow("memory_context_stale");
+});

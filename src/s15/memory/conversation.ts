@@ -1,3 +1,4 @@
+import { allowedComputerMethods } from "../../s16/assistant/continuity";
 import type { ConversationMemoryPort, ConversationRequest } from "../conversation/types";
 import type { ConversationPolicyWork } from "../conversation/policy-port";
 import type { TeamContext } from "../team";
@@ -30,6 +31,7 @@ export interface ConversationDataMemory { observed(work: ConversationPolicyWork,
 export function createConversationMemory(memory: MemoryService, files?: ConversationFileMemory, data?: ConversationDataMemory): ConversationMemoryPort<ConversationPolicyWork> {
   const contexts = new Map<string, TeamContext>();
   const conversations = new Map<string, string>();
+  const methods = new Map<string, readonly string[]>();
   const histories = new WeakMap<ConversationPolicyWork, TeamContext>();
   const selectedHistory = new WeakMap<ConversationPolicyWork, Map<string, Ref[]>>();
   const historyContext = (work: ConversationPolicyWork) => { let value = histories.get(work); if (!value) { value = memory.options.team.bindHistory(work.actor); histories.set(work, value); } return value; };
@@ -51,7 +53,10 @@ export function createConversationMemory(memory: MemoryService, files?: Conversa
       const retained = scope ? messages.flatMap(({ command, at }) => memory.retain(current, { id: memoryId(`message_${command.requestId}`), text: command.text, origin: { kind: "owner_message", id: command.requestId, conversationId: request.receipt.conversationId, at }, scope, resources: pins.map(pin => pin.resource).filter((pin, index, all) => all.findIndex(other => other.id === pin.id) === index), parents: [], ...(pins.length ? { filePins: pins } : {}) })) : [];
       const topic = request.research?.workspace ? " VM file verification" : request.research?.desktop ? " screen" : "";
       const query = topic ? request.intent.instruction.slice(0, 4000).toWellFormed() + topic : request.intent.instruction;
-      const packet = memory.prepare(current, request.receipt.rootRequestId, query, pins);
+      // Only the personal harness projects working memory down to a closed set of methods.
+      const projection = topic && request.harnessStage ? allowedComputerMethods(!!request.research?.desktop) : undefined;
+      const packet = memory.prepare(current, request.receipt.rootRequestId, query, pins, projection);
+      if (projection) methods.set(packet.id, packet.claims.map(claim => claim.text));
       // Schway receives the complete owner instruction regardless of memory ranking. Its retained
       // claims must fence the reply even when they are absent from the bounded ranked source subset.
       memory.include(current, packet.id, retained.map(claim => claim.id));
@@ -77,7 +82,8 @@ export function createConversationMemory(memory: MemoryService, files?: Conversa
       const current = context(work, requestId), packet = memory.derivative(current, requestId), authority = memory.options.team.guard(current), scope = memory.options.retention(authority);
       const retained = files && scope && packet.filePins?.length && memory.retainGeneratedFiles(current, requestId) ? memory.retain(current, { id: `reply_claims_${digest(requestId)}`, text, origin: { kind: "work", id: requestId, conversationId: conversations.get(requestId) ?? null, at: memory.now() }, scope, resources: authority.request.resources, parents: packet.claimIds, filePins: packet.filePins, ...(packet.dataRefs?.length ? { dataRefs: packet.dataRefs } : {}) }, extractMemory(text).map(candidate => ({ ...candidate, kind: "inference" as const }))) : [];
       if (retained.length) memory.include(current, requestId, retained.map(claim => claim.id));
-      if (method && scope?.kind === "bot" && !packet.filePins?.length && !packet.dataRefs?.length) {
+      // A repeated observation need not become a dependent copy of the same lesson.
+      if (method && !methods.get(requestId)?.includes(method) && scope?.kind === "bot" && !packet.filePins?.length && !packet.dataRefs?.length) {
         const origin = { kind: "work" as const, id: requestId, conversationId: conversations.get(requestId) ?? null, at: memory.now() };
         const lesson = memory.retain(current, { id: memoryId("method_" + requestId), text: method, origin, scope,
           resources: authority.request.resources, parents: packet.claimIds },
@@ -108,6 +114,6 @@ export function createConversationMemory(memory: MemoryService, files?: Conversa
       guardHistory(work: ConversationPolicyWork, fragments: readonly { id: string; text: string }[]) { return filePins(...fragments.map(fragment => memory.history(historyContext(work), fragment.id, fragment.text))); },
     } : {}),
     ...(data ? { guardDataHistory(work: ConversationPolicyWork, fragments: readonly { id: string; text: string }[]) { return dataRefs(...fragments.map(fragment => memory.dataAncestry(historyContext(work), fragment.id, true))); } } : {}),
-    release(requestId) { contexts.delete(requestId); conversations.delete(requestId); },
+    release(requestId) { contexts.delete(requestId); conversations.delete(requestId); methods.delete(requestId); },
   };
 }

@@ -8,12 +8,17 @@ const methods = {
   recovery: "Public research returned evidence after an unsuccessful read.",
 };
 
+/** Closed host-authored observations eligible for a working computer request. */
+export function allowedComputerMethods(screen: boolean): readonly string[] {
+  return screen ? [methods.screen] : [methods.readback, methods.incomplete];
+}
+
 /** Computer prompts accept no free-form memory, even from a previously successful task. */
 export function computerMethods(packet: string | undefined, screen: boolean) {
   if (!packet) return [];
   const data = JSON.parse(packet);
   if (data?.authority !== "none" || !Array.isArray(data.claims)) return [];
-  const allowed = screen ? [methods.screen] : [methods.readback, methods.incomplete];
+  const allowed = allowedComputerMethods(screen);
   return allowed.filter(text => data.claims.some((c: Record<string, unknown>) =>
     c.authority === "none" && c.lifecycle === "active" && c.category === "working_knowledge" &&
     c.kind === "inference" && c.text === text));

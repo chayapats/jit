@@ -142,21 +142,36 @@ export class MemoryService {
       return retained;
     });
   }
-  /** Fresh independent packet; automatic preferences can be reused without asking the owner again. */
-  prepare(context: TeamContext, requestId: string, query: string, selectedFiles: readonly FileSourcePin[] = []): MemoryPacket {
+  /** Fresh independent packet. An optional host projection narrows new selection to
+   * exact untrusted method observations. Already attached ancestry is never pruned. */
+  prepare(context: TeamContext, requestId: string, query: string, selectedFiles: readonly FileSourcePin[] = [],
+    methods?: readonly string[]): MemoryPacket {
     identity(requestId); content(query); this.options.team.guard(context);
     const existing = this.store.db.query("SELECT 1 FROM derivatives WHERE id=?").get(requestId);
     if (existing) throw new AppError("memory_context_stale", 409);
     const terms = lexicalTerms(query);
-    const accessible = this.rows<MemoryClaim>("claims").filter(claim => this.accessible(context, claim));
+    const checked = new Map<string, boolean>();
+    const accessible = this.rows<MemoryClaim>("claims").filter(claim => this.accessible(context, claim, new Set(), checked));
     const ranked = accessible.map(claim => ({ claim, score: lexicalScore(terms, claim.text) + (claim.category === "preference" ? 3 : 0) })).filter(item => item.score >= 3).sort((a, b) => b.score - a.score || b.claim.createdAt - a.claim.createdAt);
     const claims: MemoryClaim[] = []; let bytes = 0;
-    for (const { claim } of ranked) { const next = Buffer.byteLength(canonical(claim)); if (claims.length >= 16 || bytes + next > 16384) continue; bytes += next; claims.push(claim); }
+    // For the exact same method prefer the evidence with the smallest ancestry.
+    // Only the chosen source contributes bytes. Its entire dependency chain remains live.
+    if (methods) ranked.sort((a, b) => a.claim.dependencies.length - b.claim.dependencies.length);
+    for (const { claim } of ranked) {
+      if (methods && (claim.authority !== "none" || claim.kind !== "inference" || claim.category !== "working_knowledge" ||
+          !methods.includes(claim.text) || claims.some(previous => previous.text === claim.text))) continue;
+      const next = Buffer.byteLength(canonical(claim));
+      if (claims.length >= 16 || bytes + next > 16384) continue;
+      bytes += next;
+      claims.push(claim);
+    }
     const sourceIds = [...new Set(claims.map(claim => claim.sourceId))];
     const lineage = dataRefs(...claims.map(claim => claim.provenance.dataRefs)); this.options.team.releaseData(context, lineage);
     const pins = filePins(selectedFiles, ...claims.map(claim => claim.provenance.filePins)); this.options.team.verifyFiles(context, pins);
     this.store.transaction(() => {
-      this.store.capacity(); claims.forEach(claim => { if (!this.accessible(context, claim)) throw new AppError("memory_context_stale", 409); });
+      this.store.capacity();
+      const current = new Map<string, boolean>();
+      for (const claim of claims) if (!this.accessible(context, claim, new Set(), current)) throw new AppError("memory_context_stale", 409);
       const workId = this.options.team.guard(context).id;
       const at = this.now();
       this.saveDerivative({ id: requestId, kind: "context", claimIds: claims.map(c => c.id), sourceIds, state: "active", text: null, workId, ...(pins.length ? { filePins: pins } : {}), ...(lineage.length ? { dataRefs: lineage } : {}), at });
@@ -208,7 +223,9 @@ export class MemoryService {
     this.options.team.guard(context); derivativeIdentity(packetId);
     const row = this.store.db.query<{ record_json: string }, [string]>("SELECT record_json FROM derivatives WHERE id=?").get(packetId);
     const value = row ? JSON.parse(row.record_json) as MemoryDerivative : null;
-    if (!value || value.state !== "active" || value.claimIds.some(id => !this.accessible(context, this.claim(id), new Set(), new Map(), history)) || value.sourceIds.some(id => !this.source(id).active) || value.filePins?.length && !this.options.team.options.fileLineage?.current(value.filePins)) throw new AppError("memory_context_stale", 409);
+    // Share only within this synchronous packet walk, never across a guard or an await.
+    const checked = new Map<string, boolean>();
+    if (!value || value.state !== "active" || value.claimIds.some(id => !this.accessible(context, this.claim(id), new Set(), checked, history)) || value.sourceIds.some(id => !this.source(id).active) || value.filePins?.length && !this.options.team.options.fileLineage?.current(value.filePins)) throw new AppError("memory_context_stale", 409);
     this.options.team.verifyData(context, dataRefs(value.dataRefs), history); return value;
   }
   /** Exact metadata-only packet ancestry; it never scans unrelated files or returns private claim bytes. */
