@@ -67,6 +67,7 @@ function state(request: ConversationRequest): ConversationOwnerRow["state"] {
   if (request.state === "completed" && request.result && request.code === "partial_result") return "partial";
   if (request.state === "completed" && request.code === "owner_start_required") return "question";
   if (request.state === "completed") return request.result === null ? "blocked" : "done";
+  if (request.harnessStage && request.code === "reconciliation_required") return "unknown";
   if (request.state === "reconcile_only") return "unknown";
   if (request.state === "accepted") return "received";
   if (request.state === "blocked") return "blocked";

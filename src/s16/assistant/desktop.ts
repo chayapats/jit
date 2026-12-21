@@ -67,7 +67,9 @@ export function desktopTools(port: ConversationTools, message: string, resumed: 
   let guard: (() => void) | undefined;
   let held: "pending" | "yielded" | null = null;
   let opened = !task.url || resumed, uncertain = false, observed = false, lastOrigin = "";
-  let lastPage = "";
+  let lastPage = "", fingerprint = "", awaitingChange = "";
+  let operated = false;
+  const sent = new Set<string>();
   // Fresh input receipts must be followed by a new observation before a completion can be published.
   const remaining = new Set(resumed || plan ? [] : task.inputs);
   const allowed = ["state", ...(task.url && !resumed ? ["navigate"] : []), "read", "find", "needs_you",
@@ -103,14 +105,16 @@ export function desktopTools(port: ConversationTools, message: string, resumed: 
         // Never let text from memory, a prior message or the page become form input.
         if ((kind === "type" || kind === "select") && (typeof op.value !== "string" || !op.value || !message.includes(op.value) ||
             /[\r\n@]|\d{6}|password|token|secret|รหัส/iu.test(op.value))) return denied();
-        uncertain = input;
+        const key = fingerprint + JSON.stringify([kind, op.target, op.value]);
+        if (input && sent.has(key)) return denied();
+        uncertain = input || kind === "navigate";
         const result = await definition.execute(value, context);
         guard();
         const row = JSON.parse(result.content);
         if (result.isError) {
           // Losing the response after dispatch can look like a stale target or a takeover.
           // Only an explicit pre-dispatch refusal is safe to correct in this turn.
-          if (input && !["computer_browser_operation_invalid", "computer_browser_secret_field"].includes(row.code)) return result;
+          if (uncertain && !["computer_browser_operation_invalid", "computer_browser_secret_field"].includes(row.code)) return result;
           uncertain = false;
           return result;
         }
@@ -120,6 +124,10 @@ export function desktopTools(port: ConversationTools, message: string, resumed: 
           return { content: JSON.stringify({ state: "ready", generation: row.generation }) };
         } else if (row.state === "observed") {
           const location = new URL(row.url);
+          const next = Bun.CryptoHasher.hash("sha256", JSON.stringify([row.url, row.text]), "hex");
+          if (awaitingChange && next !== awaitingChange) awaitingChange = "";
+          fingerprint = next;
+          uncertain = false;
           lastOrigin = location.origin;
           lastPage = location.hostname;
           opened = observed = true;
@@ -136,6 +144,9 @@ export function desktopTools(port: ConversationTools, message: string, resumed: 
           }
           return { content: JSON.stringify(row) };
         } else if (row.state === "ok" && input) {
+          sent.add(key);
+          awaitingChange = fingerprint;
+          operated = true;
           remaining.delete(kind);
           observed = false;
         }
@@ -149,6 +160,8 @@ export function desktopTools(port: ConversationTools, message: string, resumed: 
       if (held) return { text: t(held === "pending" ? "s16.assistant.waiting" : "s16.assistant.handoff"), partial: false };
       if (uncertain) throw new AppError("reconciliation_required");
       if (remaining.size || !observed || !lastPage) throw new AppError("desktop_incomplete");
+      if (plan?.mode === "operate" && (!resumed && !operated || awaitingChange))
+        return { text: t("s16.verify.screen"), partial: true };
       if (home) return { text: t("s16.native.open", { app: lastPage }), partial: false };
       const answer = raw.replace(/\[([^\]\n]*)\]\(https?:\/\/[^)\s]+\)/gi, "$1").replace(/https?:\/\/\S+/gi, "").trim();
       return { text: (answer || t("s16.assistant.source")) + "\n\n" + lastPage, partial: false };

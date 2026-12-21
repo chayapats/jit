@@ -58,5 +58,17 @@ export function computerPlan(output: string, message: string): ComputerPlan | nu
   const text = ownerInstructionText(message);
   if (!text || url !== null && (typeof url !== "string" || mode === "app") ||
       url === null && text.includes("://")) return invalid();
-  return { mode, url: url === null ? null : destination(text, url) };
+  // The classifier can narrow an affirmative request, never turn advice, conditional
+  // instructions or a quoted destination into a working-screen grant.
+  if (/\b(?:don't|don’t|do not|never|pretend|hypothetical|explain|how (?:to|do|can)|unless|only after)\b|^(?:if|when)\b|อย่า(?!ง)|ห้าม|ไม่ต้อง|ยังไม่|สมมติ|อธิบาย|วิธี|^(?:ถ้า|หาก|เมื่อ)/iu.test(text)) return null;
+  const target = url === null ? null : destination(text, url);
+  const screen = /\b(?:desktop|screen|display|computer|browser|window|tab|game|keyboard|mouse|calculator)\b|หน้าจอ|เครื่องทำงาน|เดสก์ท็อป|คอมพิวเตอร์|เบราว์เซอร์|แท็บ|เกม|แป้นพิมพ์|เมาส์|หน้าต่าง|เครื่องคิดเลข/iu.test(text);
+  if (!target && !screen && mode !== "app") return null;
+  const operate = /\b(?:play|navigate|click|press|scroll|type|fill|operate|control|move|drag|interact|select|submit|complete|solve)\b|เล่น|คลิก|กด|เลื่อน|พิมพ์|กรอก|ควบคุม|ลาก|เลือก|ขยับ|เดินหมาก/iu.test(text);
+  const login = /\b(?:login|log in|sign in|captcha|2fa|verification)\b|เข้าสู่ระบบ|ล็อกอิน|ยืนยันตัวตน/iu.test(text);
+  if (login && mode !== "app") return { mode: "browse", url: target };
+  if ((mode === "control" || mode === "operate") && !operate)
+    return { mode: target || mode === "operate" ? "browse" : "observe", url: target };
+  if (mode === "control" && /\b(?:password|token|secret|payment|buy|purchase|transfer|publish|otp|send|deploy)\b|รหัส|จ่าย|ชำระ|ซื้อ|โอนเงิน|เผยแพร่|ส่งข้อความ/iu.test(text)) return invalid();
+  return { mode, url: target };
 }

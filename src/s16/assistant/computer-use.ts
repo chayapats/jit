@@ -78,6 +78,8 @@ export function visualTools(port: ConversationTools, plan: ComputerPlan, message
   let guard: (() => void) | undefined, busy = false, uncertain = false, held = false;
   let frame = 0, width = 0, height = 0, observed = false, opened = !plan.url;
   let calls = 0, bytes = 0;
+  let view = "", awaitingChange = "", deliveredInput = false, stale = false;
+  const dispatched = new Set<string>();
   let remainingMs = () => 0, reportMs = 0;
   const images: string[] = [];
   const denied = (reason = "Outside the allowed screen operations or stale frame. Inspect the latest screenshot.") => {
@@ -136,6 +138,11 @@ export function visualTools(port: ConversationTools, plan: ComputerPlan, message
             observed = false;
             let status = "observed";
             if (input) {
+              const key = view + JSON.stringify(input);
+              if (dispatched.has(key)) {
+                observed = true;
+                return denied("Already sent on this unchanged screen. Wait for a change or choose a different step.");
+              }
               uncertain = true;
               const delivered = await device.send(vmScreenInput(input));
               guard();
@@ -144,7 +151,12 @@ export function visualTools(port: ConversationTools, plan: ComputerPlan, message
                 held = true;
                 return { content: "Owner decision pending. Stop now." };
               }
-              status = delivered === false ? "stale, input NOT sent" : "sent";
+              stale = delivered === false;
+              if (!stale) {
+                dispatched.add(key);
+                if (input.kind !== "move") { awaitingChange = view; deliveredInput = true; }
+              }
+              status = stale ? "stale, input NOT sent" : "sent";
             }
             if (input || action === "wait") await Bun.sleep(action === "wait" ? 850 : 320);
             context.signal?.throwIfAborted(); guard();
@@ -153,6 +165,8 @@ export function visualTools(port: ConversationTools, plan: ComputerPlan, message
             guard();
             opened = true;
             uncertain = false;
+            view = Bun.CryptoHasher.hash("sha256", png, "hex");
+            if (awaitingChange && awaitingChange !== view) awaitingChange = "";
             const shot = await picture(png, Math.min(21000, Math.floor((bytes - 512) * 0.74)));
             guard();
             width = shot.width; height = shot.height; observed = true;
@@ -160,7 +174,7 @@ export function visualTools(port: ConversationTools, plan: ComputerPlan, message
             bytes -= Buffer.byteLength(JSON.stringify(images));
             const secondsLeft = Math.max(0, Math.floor((remainingMs() - reportMs) / 1000));
             const remaining = secondsLeft ? Math.min(calls, Math.max(0, Math.floor((bytes - 512) / 28672))) : 0;
-            const content = JSON.stringify({ status, frame: ++frame, width, height, remaining, secondsLeft });
+            const content = JSON.stringify({ status, changeUnconfirmed: !!awaitingChange, frame: ++frame, width, height, remaining, secondsLeft });
             bytes -= Buffer.byteLength(content);
             return { content };
           } finally { busy = false; }
@@ -170,6 +184,8 @@ export function visualTools(port: ConversationTools, plan: ComputerPlan, message
       if (uncertain) throw new AppError("reconciliation_required");
       if (held) return { text: t("s16.assistant.waiting"), partial: false };
       if (!observed || busy || !frame) throw new AppError("desktop_incomplete");
+      if (plan.mode === "control" && (!deliveredInput || stale || awaitingChange))
+        return { text: t("s16.verify.screen"), partial: true };
       return { text, partial: false };
     },
   };

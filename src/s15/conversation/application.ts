@@ -982,7 +982,7 @@ export class ConversationApplication<OwnerActor, WorkContext> {
       const attached = workspaceRequest && !!request.fileInputs?.length && !request.routine && !request.intent.hold && !request.clarifications;
       const reportRequested = !!this.options.research?.report(request.command.text, attached);
       const eligible = workspaceRequest && !request.fileInputs && !request.clarifications && !reportRequested;
-      const chooseComputer = eligible && harness?.computerRouting && harness.workspaceReady?.();
+      const chooseComputer = eligible && !request.intent.hold && harness?.computerRouting && harness.workspaceReady?.();
       let computer: ComputerPlan | null = null;
       if (chooseComputer && ownerInstructionText(request.command.text)) {
         // Isolate the choice from history, memory, page content and tools. Only the controller
@@ -1275,7 +1275,10 @@ export class ConversationApplication<OwnerActor, WorkContext> {
       this.store.transaction(() => {
         const current = this.store.request(id);
         if (current.state === "stopped" || current.state === "completed") return;
-        current.state = "held"; current.code = current.code ?? safeCode(error); current.revision++;
+        current.state = "held";
+        current.code = this.options.harness?.assistant && research && !research.effectsKnown()
+          ? "reconciliation_required" : current.code ?? safeCode(error);
+        current.revision++;
         this.store.save(current); this.store.event(current, "needs_me", this.clock.now(), current.code);
       });
       abort.abort();

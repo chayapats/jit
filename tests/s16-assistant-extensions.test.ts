@@ -4,7 +4,7 @@ import { campaignSource } from "../examples/report-source";
 import { trialFixture } from "./fixtures/h16-owner-trial";
 import { chatFixture } from "./fixtures/h16-chat";
 import { computerPlan } from "../src/s16/assistant/computer-plan";
-import { visualPort } from "../src/s16/assistant/computer-use";
+import { visualPort, visualTools } from "../src/s16/assistant/computer-use";
 import { assistantDelegation, assistantHelp, selectExtension } from "../src/s16/assistant/extensions";
 import { deflateSync } from "node:zlib";
 
@@ -162,20 +162,22 @@ test("direct chat can request a bounded Codex subagent with no tools, history, g
   } finally { await f.close(); }
 }, 20000);
 
-function frame() {
+function frame(color = 0) {
   const n = (v: number) => { const b = Buffer.alloc(4); b.writeUInt32BE(v); return b; };
   const chunk = (id: string, bytes: Buffer) => {
     const value = Buffer.concat([Buffer.from(id), bytes]);
     return Buffer.concat([n(bytes.length), value, n(Bun.hash.crc32(value))]);
   };
+  const pixels = Buffer.alloc(800 * (1 + 1280 * 3));
+  pixels[1] = color;
   return Buffer.concat([Buffer.from([137,80,78,71,13,10,26,10]),
     chunk("IHDR", Buffer.concat([n(1280), n(800), Buffer.from([8,2,0,0,0])])),
-    chunk("IDAT", deflateSync(Buffer.alloc(800 * (1 + 1280 * 3)))), chunk("IEND", Buffer.alloc(0))]);
+    chunk("IDAT", deflateSync(pixels)), chunk("IEND", Buffer.alloc(0))]);
 }
 test("computer use sees transient images and accepts one in-bounds action per current frame", async () => {
   const inputs: object[] = [];
   const { f, script, offers, replies, config } = await chatFixture(undefined, { tune(options) {
-    const screen = () => ({ async unavailable() { return null; }, async capture() { return frame(); }, async send(v: object) { inputs.push(v); } });
+    const screen = () => ({ async unavailable() { return null; }, async capture() { return frame(inputs.length * 100); }, async send(v: object) { inputs.push(v); } });
     const parent = { turns: 1, activeMs: 30000, inputBytes: 100000, outputBytes: 16384, tools: 10 };
     return { ...options, computers: { idleStopMs: 1800000, sweepMs: 0 }, screen: {},
       vm: { ...options.vm, managers: new Map([...options.vm.managers].map(([id, manager]) => [id, Object.assign(manager, { screen })])) },
@@ -360,3 +362,46 @@ test("a standing role is drafted in chat, accepted once and reused from the orig
     expect((await catalog()).bots).toHaveLength(initial.bots.length + 1);
   } finally { await f.close(); }
 }, 30000);
+
+test("an unchanged view, stale input or a lost acknowledgement cannot certify a visual task", async () => {
+  for (const mode of ["unchanged", "stale", "lost"] as const) {
+    let sends = 0;
+    const port = visualTools({ tools: [], async close() {}, async cancel() {}, visual: {
+      async frame() { return frame(); },
+      async send() {
+        sends++;
+        if (mode === "lost") throw Error("disconnected");
+        if (mode === "stale") return false as const;
+      },
+    } }, {mode:"control",url:null}, "Click the button on the working screen");
+    port.bind(() => {});
+    port.screenBudget!(5, 300000, () => 40000);
+    const call = (args: object) => port.tools[0]!.definition.execute(args, {
+      workspace:{root:"/empty",launchCwd:"/empty",extraRoots:[]}, signal:new AbortController().signal,
+    });
+    await call({action:"screenshot"});
+    port.images();
+    const input = {action:"click",frame:1,x:10,y:10};
+    if (mode === "lost") {
+      await expect(call(input)).rejects.toThrow();
+      expect(() => port.finish("Done")).toThrow("reconciliation_required");
+      expect((await call(input)).isError).toBe(true);
+    } else {
+      await call(input);
+      if (mode === "unchanged") expect((await call({...input, frame:2})).isError).toBe(true);
+      expect(port.finish("Done")).toEqual({text:expect.not.stringContaining("Done"),partial:true});
+    }
+    expect(sends).toBe(1);
+    await port.close();
+  }
+});
+
+test("a classifier cannot upgrade observation, authorize an unrelated task or perform login", () => {
+  const control = JSON.stringify({mode:"control",url:null});
+  expect(computerPlan(control, "Look at the working screen")?.mode).toBe("observe");
+  expect(computerPlan(control, "Do not click on the screen")).toBeNull();
+  expect(computerPlan(control, 'Translate "click on the screen"')).toBeNull();
+  expect(computerPlan(control, "Hello")).toBeNull();
+  expect(computerPlan(control, "Sign in on the working browser")?.mode).toBe("browse");
+  expect(computerPlan(control, "Play the game on the desktop")?.mode).toBe("control");
+});
