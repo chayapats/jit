@@ -167,7 +167,16 @@ test("glob and search stopped by the wall-time limit say so instead of looking c
   writeFileSync(join(shims, "find"), "#!/bin/sh\nsleep 5\n", { mode: 0o755 });
   box.pathPrefix = shims;
   expect((await runnerCall(box, { op: "glob", cwd: box.root, dot: false })).error?.code).toBe("ETIMEDOUT");
-  expect(new TextDecoder().decode((await runLocal({ ...box, opSeconds: 999 }, { input: new TextEncoder().encode("{}") })).stdout)).toContain("EPROTO");
+});
+
+test("an invalid operation deadline returns EPROTO before reading stdin", async () => {
+  // Keep stdin open without writing. The runner must reject the option before a request exists.
+  const invalid = Bun.spawn(["sh", runnerScript, "--op-seconds", "999"], {
+    stdin: "pipe", stdout: "pipe", stderr: "pipe", timeout: 5000,
+  });
+  expect(await invalid.exited).toBe(0);
+  expect(await new Response(invalid.stdout).json()).toEqual({ v: 1, ok: false, error: { code: "EPROTO" } });
+  expect(await new Response(invalid.stderr).text()).toBe("");
 });
 
 test("the declared limits fit the box scratch space: a 16 MiB write and a full 8 MiB stream succeed", async () => {
