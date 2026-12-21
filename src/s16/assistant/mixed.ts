@@ -1,3 +1,4 @@
+import { namedVmCsv } from "./csv-export";
 import { screenTable } from "./series";
 import { AppError } from "../../errors";
 import { ownerInstructionText } from "../../s15/conversation/intent";
@@ -14,6 +15,7 @@ const forbidden = /\b(?:unless|if|when|before you start|only after|don't|don’t
 
 /** Explicit current-message execution in the working VM takes priority over a generic report phrase. */
 export function vmDeliverable(message: string) {
+  if (namedVmCsv(message)) return true;
   const text = ownerInstructionText(message);
   return /^(?:(?:please|can you|could you)\s+|ช่วย|กรุณา)*(?:run|execute|use|process|build|write|create|รัน|ใช้|ประมวลผล|สร้าง|เขียน)/iu.test(text) &&
     (terminal.test(text) || /\b(?:vm|workspace)\b|เครื่องทำงาน/iu.test(text)) && file.test(text) && !forbidden.test(text);

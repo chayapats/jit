@@ -1,3 +1,4 @@
+import { namedVmCsv } from "./csv-export";
 import { canonical, digest } from "../../s15/conversation/validation";
 import { copy } from "../client/copy";
 import { AppError } from "../../errors";
@@ -11,6 +12,7 @@ export function workspaceTask(message: string): "inspect" | "execute" | null {
   const text = ownerInstructionText(message).replace(/^(?:(?:please|can you|could you|help me)\s+|(?:ช่วย|กรุณา)\s*)+/iu, "");
   if (!text || /\b(?:unless|if|when|don't|do not|don’t|never|without|explain|suggest|recommend|draft|translate|example|how to)\b|อย่า|ห้าม|ไม่ต้อง|ยังไม่|ไม่ให้|ถ้า|หาก|อธิบาย|ตัวอย่าง|แนะนำ|แปล|วิธี/iu.test(text)) return null;
   const guest = /\b(?:vm|cli|command line|terminal|workspace|shell|sandbox|working computer)\b|เครื่องทำงาน|เทอร์มินัล/iu.test(text);
+  if (guest && namedVmCsv(message)) return "execute";
   if (guest && /^(?:inspect|check|read|list|search|find|show|review)\b|^(?:ตรวจ|ดู|อ่าน|แสดง|หา|ค้น)/iu.test(text)) return "inspect";
   if (!guest && /\b(?:script for|screenplay|sales script|video script|dress code|coupon code|access code|promo code)\b|บทพูด|วิดีโอ|บทละคร/iu.test(text)) return null;
   const computing = /\b(?:python3?|javascript|typescript|node(?:\.js)?|bash|bun|code|script|program|tests?|command|pytest|npm|rust|golang)\b|โค้ด|โปรแกรม|สคริปต์|คำสั่ง|ทดสอบ/iu.test(text);
@@ -31,6 +33,17 @@ export function requiresDisplay(message: string): boolean {
     /\b(?:click|press|play|navigate|scroll|drag|operate|control|move|select|interact|solve|type|open)\b|คลิก|กด|เล่น|เลื่อน|ลาก|ควบคุม|ขยับ|เลือก|พิมพ์|เปิด/iu.test(text);
 }
 
+/** Recognize only a direct interpreter with one literal script. A chain,
+ * wrapper, substituted command, echo or masked exit cannot attest Python.
+ */
+export function directPython(command: string): boolean {
+  const body = /^(?:\/usr\/bin\/)?python3(?: -[ISBu]+)? (.+)$/s.exec(command.trim())?.[1];
+  if (!body) return false;
+  if (/^-c (?:'[^']+'|"[^"$\\\x60]+")$/s.test(body)) return true;
+  const script = /^(?:- )?<<\s*(['"])([A-Za-z_]\w{0,31})\1\n([\s\S]+)\n\2$/.exec(body);
+  return !!script && !script[3]!.split("\n").includes(script[2]!);
+}
+
 /** Expose only core tools from the currently leased guest. No host shell, browser or controller filesystem. */
 export function workspaceTools(port: ConversationTools, mode: "inspect" | "execute", message: string): ResearchTools {
   const task = ownerInstructionText(message);
@@ -41,8 +54,11 @@ export function workspaceTools(port: ConversationTools, mode: "inspect" | "execu
   const outputs = new Set(Array.from(task.matchAll(
     /(?:\b(?:create|save|write|edit|update|export)\b|สร้าง|บันทึก|เขียน|แก้ไข|ส่งออก)\s*(?:(?:a |the )?file\s+(?:named\s+)?|ไฟล์\s*)?(?:\.\/)?([\w-]+\.[a-z0-9]{1,10})\b/giu),
     m => m[1]!));
+  const named = namedVmCsv(message);
+  if (named) outputs.add(named);
   const changes = new Map<string, { text?: string; hunks?: string[] }>();
   const effects = new Set<string>();
+  let python = false;
   let acted = false, ran = false, passed = false, failed = false, verifiedFile = false;
   const reads = new Set(["ls", "find", "grep", "read"]);
   const writes = new Set(["write", "edit", "bash"]);
@@ -59,7 +75,10 @@ export function workspaceTools(port: ConversationTools, mode: "inspect" | "execu
       const checks: import("../../s15/conversation/types").HarnessCheck[] = [];
       if (verifiedFile && !changes.size) checks.push("file_readback");
       if (passed) checks.push("test_exit");
-      else if (ran && !failed) checks.push("command_exit");
+      else if (ran && !failed) {
+        checks.push("command_exit");
+        if (python) checks.push("python_exit");
+      }
       return checks;
     },
     completionHold: () => port.completionHold?.() ?? null,
@@ -91,6 +110,7 @@ export function workspaceTools(port: ConversationTools, mode: "inspect" | "execu
             // A later command invalidates earlier test proof. Never infer runner success from stdout.
             passed = false;
             ran = false;
+            python = false;
           }
           if (name === "bash" && (info?.exitCode !== 0 || info.timedOut)) {
             failed = true;
@@ -104,6 +124,7 @@ export function workspaceTools(port: ConversationTools, mode: "inspect" | "execu
               ran = true;
               // Recognize a direct runner only. Echoing a command or appending '|| true' is not proof.
               const cmd = String(args.command).trim();
+              python = directPython(cmd);
               if (/^(?:(?:bun|npm|pnpm|yarn|cargo|go) test|(?:python3? -m )?pytest|(?:npx )?(?:vitest|jest))(?: [\w./:=@-]+)*$/u.test(cmd))
                 passed = !info?.truncated && !/(?:^|\s)(?:--(?:help|version|dry-run|listTests|list|collect-only|showConfig|passWithNoTests)|-[hVv])(?:\s|=|$)/u.test(cmd);
             }

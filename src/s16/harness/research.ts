@@ -334,7 +334,7 @@ export function createResearchPort(options: Options): ResearchPort<Work> {
             if (reuse) {
               const port = withPythonTable(workspacePort,request.command.text,false,{
                 isolated:true, columns:reuse.columns, description:"the requested historical snapshot, already loaded. No live lookup" +
-                  ("source" in reuse && reuse.source.kind === "exchange" ? ". ECB units per EUR, newest day first" : ""),
+                  ("source" in reuse && previous?.parameters.goal.includes("exchange") ? ". ECB units per EUR, newest day first" : ""),
                 async load() { check(); return reuse; },
               });
               if (port.tools.length !== 1 || port.tools[0]!.definition.name !== "python_table")

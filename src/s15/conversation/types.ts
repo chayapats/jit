@@ -278,7 +278,7 @@ export interface ResearchPort<WorkContext> {
 }
 
 /** Closed vocabulary for concrete evidence, independent of model-authored answer text. */
-export type HarnessCheck = "command_exit" | "test_exit" | "file_readback" | "artifact_readback" | "page_observed" |
+export type HarnessCheck = "python_exit" | "command_exit" | "test_exit" | "file_readback" | "artifact_readback" | "page_observed" |
   "screen_change" | "exact_quotes" | "cited_figures" | "decimal_comparison" | "dated_quote";
 
 /** Last boundary reached before a hold, process loss or publication. */

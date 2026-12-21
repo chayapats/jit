@@ -1,4 +1,4 @@
-import { csvDestination, exportPrelude, exportSuffix } from "./csv-export";
+import { csvDestination, namedVmCsv, exportPrelude, exportSuffix } from "./csv-export";
 import { AppError } from "../../errors";
 import { copy } from "../client/copy";
 import { deflateSync } from "node:zlib";
@@ -14,7 +14,7 @@ import { screenCommand } from "./screen-command";
  */
 export function inlineTable(message: string) {
   const instruction = ownerInstructionText(message);
-  if (/\bpython3?\b/i.test(instruction) && /\bcsv\b/i.test(instruction)) return csvBlock(message);
+  if (namedVmCsv(message) || /\bpython3?\b/i.test(instruction) && /\bcsv\b/i.test(instruction)) return csvBlock(message);
 }
 
 /** Parse only the owner's exact attached text block. Parsing grants no tools. */

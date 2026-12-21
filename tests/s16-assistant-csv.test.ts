@@ -1,3 +1,5 @@
+import { directPython, workspaceTask } from "../src/s16/assistant/workspace";
+import { vmDeliverable } from "../src/s16/assistant/mixed";
 import { expect, test } from "bun:test";
 import { csvDestination, exportedCsv, exportPrelude, exportSuffix } from "../src/s16/assistant/csv-export";
 import { chatFixture } from "./fixtures/h16-chat";
@@ -89,4 +91,36 @@ test("another callback cannot repeat the export after a verified write",async()=
     expect(f.vmCalls.filter(v=>v==="write")).toHaveLength(1);
     expect(replies.map(r=>r.success)).toEqual([true,false]);
   }finally{await f.close()}
+},15000);
+
+test("an explicit VM destination survives ordinary file language and requires the named readback",async()=>{
+  const label = "\u0e0a\u0e48\u0e27\u0e22\u0e17\u0e33\u0e44\u0e1f\u0e25\u0e4c CSV \u0e0a\u0e37\u0e48\u0e2d sums.csv \u0e43\u0e19 VM";
+  const input = label + task.slice(task.indexOf("\n"));
+  expect(vmDeliverable(input)).toBe(true);
+  expect(workspaceTask(input)).toBe("execute");
+  for (const phrase of ["Create file sums.csv for download", "Explain how to create sums.csv in the VM",
+    "Do not create sums.csv in the VM", "If ready create sums.csv in the VM", '"Create sums.csv in the VM"'])
+    expect(vmDeliverable(phrase)).toBe(false);
+  const {f,script,offers}=await fixture();
+  try {
+    script.calls=[call];
+    const result=await f.chat(input,"named");
+    expect(result.checks).toContain("file_readback");
+    expect(offers.at(-1)).toContain("python_table");
+    script.calls=[{tool:"write",arguments:{path:"other.csv",content:"other"}},{tool:"read",arguments:{path:"other.csv"}}];
+    expect((await f.chat(input,"miss")).code).toBe("partial_result");
+  } finally {await f.close()}
+},15000);
+
+test("successful direct Python invocations have method evidence without storing commands",async()=>{
+  for (const cmd of ["python3 -c 'print(4)'", "/usr/bin/python3 -ISB - <<'CODE'\nprint(42)\nCODE"])
+    expect(directPython(cmd)).toBe(true);
+  for (const cmd of ["echo python3", "python3 -c 'exit(1)' || true", "python3 -c \"bad\"; echo ok",
+    "python3 - <<'PY'\nfail()\nPY\necho hi\nPY", "python3 - <<PY\nprint(1)\nPY"])
+    expect(directPython(cmd)).toBe(false);
+  const {f,script}=await fixture();
+  try {
+    script.calls=[{tool:"bash",arguments:{command:"python3 - <<'PY'\nprint(6*7)\nPY"}}];
+    expect((await f.chat("Run Python in the VM CLI to multiply six by seven","python")).checks).toContain("python_exit");
+  } finally {await f.close()}
 },15000);

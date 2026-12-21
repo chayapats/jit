@@ -6,10 +6,21 @@ import { containsCredential } from "../../security/credentials";
  */
 export function csvDestination(message: string): string | undefined {
   const instruction = ownerInstructionText(message);
-  const output = /(?:\b(?:create|save|write|export)\s+(?:(?:a |the )?file\s+(?:named\s+)?|(?:to|as)\s+)?|(?:สร้าง|บันทึก|เขียน|ส่งออก)ไฟล์\s*)([a-z0-9_][a-z0-9_-]{0,63}\.csv)(?=\s|[.,!](?:\s|$)|$)/iu.exec(instruction);
+  const output = /(?:\b(?:create|save|write|export)\s+(?:(?:a |the )?file\s+(?:named\s+)?|(?:to|as)\s+)?|(?:สร้าง|บันทึก|เขียน|ส่งออก|\u0e17\u0e33)ไฟล์\s*(?:CSV\s+)?(?:\u0e0a\u0e37\u0e48\u0e2d\s+)?)([a-z0-9_][a-z0-9_-]{0,63}\.csv)(?=\s|[.,!](?:\s|$)|$)/iu.exec(instruction);
   if (!output || instruction.match(/\.csv\b/giu)?.length !== 1 ||
       /\b(?:if|when|unless|after|before|wait|only then|never|not|no|without|except|avoid|skip|instead|example|explain|overwrite|append|replace|existing|edit|update|ask|approve|confirm)\b|don['’]t|ถ้า|หาก|อย่า(?!ง)|ห้าม|ไม่|รอ|ก่อน|หลังจาก|ตัวอย่าง|ขออนุมัติ/iu.test(instruction)) return;
   return output[1];
+}
+
+/** Require both a current affirmative creation instruction and the VM destination.
+ * A request for a download or an example never selects this path.
+ */
+export function namedVmCsv(message: string): string | undefined {
+  const text = ownerInstructionText(message);
+  if (!/^(?:(?:please|could you|can you)\s+|\u0e0a\u0e48\u0e27\u0e22\s*|\u0e01\u0e23\u0e38\u0e13\u0e32\s*)*(?:create\b|write\b|save\b|export\b|(?:\u0e17\u0e33|\u0e2a\u0e23\u0e49\u0e32\u0e07|\u0e40\u0e02\u0e35\u0e22\u0e19)\u0e44\u0e1f\u0e25\u0e4c)/iu.test(text) ||
+      !/(?:\b(?:in|on|to|inside) (?:the )?(?:working )?(?:vm|workspace)\b|(?:\u0e43\u0e19|\u0e1a\u0e19)\s*VM\b)/iu.test(text) ||
+      /download|attachment|https?:|(?:\u0e14\u0e32\u0e27\u0e19\u0e4c\u0e42\u0e2b\u0e25\u0e14|\u0e41\u0e19\u0e1a)/iu.test(text)) return;
+  return csvDestination(message);
 }
 
 // The guest program can return data, never a path or an operation. Stringify
