@@ -11,6 +11,3 @@ export const s14Theme = (theme: Theme): string => Object.entries(s14Colors[theme
 
 /** Dimensions specific to the Plain shell; legacy layout tokens retain their original values. */
 export const s14Scale = { nav: 244, pane: 500, chat: 760, cardRadius: 8, entryRadius: 26, entryControlRadius: 14, composerRadius: 16, tileRadius: "26%" } as const;
-
-/** Entry screens also serve the chat-first host. Keep their accent independent of state colors. */
-export const entryColors = { action: "#5945dc", pressed: "#4330b9", text: "#ffffff" } as const;

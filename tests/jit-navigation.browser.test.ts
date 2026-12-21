@@ -43,6 +43,12 @@ for (const [engine, executablePath, width, locale, labels] of [
       await page.evaluate(() => document.fonts.ready);
       const layout = await geometry();
       await draft.fill("Private unfinished draft");
+      const actionColors = (selector: string) => page.locator(selector).evaluate(node => {
+        const { backgroundColor, color } = getComputedStyle(node);
+        return [backgroundColor, color];
+      });
+      const primary = width === 390 ? ["rgb(247, 244, 239)", "rgb(25, 24, 22)"] : ["rgb(40, 36, 32)", "rgb(255, 255, 255)"];
+      expect(await actionColors("button.send:enabled")).toEqual(primary);
       const transcript = page.locator(".transcript");
       await transcript.evaluate(node => { node.scrollTop = 160; });
       await page.waitForFunction(() => document.querySelector(".transcript")?.scrollTop === 160);
@@ -53,6 +59,7 @@ for (const [engine, executablePath, width, locale, labels] of [
       }
       await files();
       expect(await geometry()).toEqual(layout);
+      expect(await actionColors(".feature-body form button.primary")).toEqual(primary);
       expect(await page.evaluate(() => JSON.stringify(history.state))).not.toContain("conversation");
       await page.locator(width === 1440 ? ".rail-new" : ".header-new").click();
       await page.locator(".empty-mark").waitFor();

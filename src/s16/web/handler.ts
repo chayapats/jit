@@ -43,7 +43,8 @@ export const s16PublicAssetCount = 11;
 export async function createS16WebHandler(authenticate: (request: Request) => Promise<Response>, options: { origin?: string } = {}): Promise<(request: Request) => Promise<Response>> {
   const built = await Bun.build({ entrypoints: [new URL("./app.tsx", import.meta.url).pathname], target: "browser", plugins: [webCopy], minify: true, metafile: true, define: { "process.env.NODE_ENV": JSON.stringify("production") } });
   if (!built.success || built.outputs.length !== 1 || !built.metafile) throw new AppError("client_build_unavailable", 503);
-  const script = browserLicenseHeader(resolve(import.meta.dir, "../../.."), built.metafile.inputs) + await built.outputs[0]!.text(), style = paperStyles() + readFileSync(new URL("./style.css", import.meta.url), "utf8");
+  const script = browserLicenseHeader(resolve(import.meta.dir, "../../.."), built.metafile.inputs) + await built.outputs[0]!.text();
+  const style = paperStyles() + paperStyles(".chat-workspace", "dark") + readFileSync(new URL("./style.css", import.meta.url), "utf8");
   const voiceWorklet = readFileSync(new URL('./voice-worklet.js', import.meta.url), 'utf8');
   const headers = { "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer", "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; connect-src 'self'; img-src 'self' blob:; media-src blob:; worker-src 'self'; manifest-src 'self'; frame-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'", Vary: "Cookie, Accept-Language" };
   // The Jit typefaces ship inside the public package with their SIL OFL texts, so the installed client renders offline.

@@ -52,8 +52,11 @@ private projections at the existing session boundary. A late receipt must
 never replace another destination or submit a second command.
 
 Use the shared Paper palette in the native client and in the installed
-assistant's sign-in, first-run and standing rules screens. Retain the
-native client's platform controls and supported features. Keep policy
+assistant's sign-in, first-run and standing rules screens. Primary actions
+use charcoal on light surfaces and warm off-white on dark surfaces. Orange
+marks the character, focus and selection. Studio uses dark Paper even
+beside a light conversation. Retain the native client's platform controls
+and supported features. Keep policy
 review in a separate document with the original server forms, session,
 CSP and explicit confirmation. The assistant does not expose the legacy
 product menu. Other installations keep their own routing. No store,

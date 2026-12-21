@@ -11,7 +11,7 @@ export function useUi(locale: Locale) {
     const theme = dark ? paper.dark : paper.light;
     const colors = {
       background: theme.bg, card: theme.s1, raised: theme.s2, text: theme.fg, muted: theme.fg2,
-      line: theme.line, accent: theme.brand, onAccent: "#ffffff", notice: theme.s2, ok: theme.ok, warn: theme.warn,
+      line: theme.line, accent: theme.fg, onAccent: theme["on-fg"], notice: theme.s2, ok: theme.ok, warn: theme.warn,
     };
     const styles = StyleSheet.create({
       fill: { flex: 1 }, safe: { flex: 1, backgroundColor: colors.background },

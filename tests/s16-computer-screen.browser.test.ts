@@ -180,6 +180,8 @@ async function checkWorkspace(engine: Browser, width: number) {
     await workspace.locator(".screen-picker button").first().click();
     await workspace.locator("img").waitFor();
     expect(await workspace.evaluate(e => e.matches(":modal"))).toBe(width <= 900);
+    // Studio always uses dark Paper, including when the surrounding chat is light.
+    expect(await button(copy["s16.screen.takeOver"]).evaluate(node => getComputedStyle(node).backgroundColor)).toBe("rgb(247, 244, 239)");
     expect(await fits()).toBe(true);
     expect(sent).toEqual([]);
 
@@ -195,6 +197,7 @@ async function checkWorkspace(engine: Browser, width: number) {
     } finally { ticket.end(); }
     const field = workspace.getByLabel(copy["s16.screen.typeLabel"]);
     await field.fill("unsent");
+    expect(await workspace.locator("[data-driver=owner] .pill").evaluate(node => getComputedStyle(node).color)).toBe("rgb(255, 171, 132)");
     await page.setViewportSize({ width: width === 1440 ? 360 : 1080, height: 810 });
     await page.waitForFunction(modal => document.querySelector(".chat-workspace")?.matches(":modal") === modal, width > 900);
     expect(await field.inputValue()).toBe("unsent");

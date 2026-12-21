@@ -1,4 +1,4 @@
-import { entryColors, s14Theme, s14Scale } from "./web-design";
+import { s14Theme, s14Scale } from "./web-design";
 
 /**
  * S14 product stylesheet, layered on the shared base (`app.css`) so tokens, fonts, buttons and the focus ring stay one
@@ -265,15 +265,14 @@ html, body { height: 100%; }
 
 /* Setup, sign-in and notice pages */
 .s-page:has(.auth-card, #s14-owner-password) {
-  --entry-accent: ${entryColors.action};
   --radius-entry: ${s14Scale.entryRadius}px; --radius-entry-control: ${s14Scale.entryControlRadius}px;
   justify-content: safe center;
-  background: radial-gradient(ellipse at 50% 40%, color-mix(in srgb, var(--entry-accent) 10%, var(--bg)), var(--bg) 75%);
+  background: radial-gradient(ellipse at 50% 40%, color-mix(in srgb, var(--fg) 10%, var(--bg)), var(--bg) 75%);
 }
 .s-page :is(.auth-card, .s-setup-card:has(#s14-owner-password)) {
   width: min(100%, 440px); padding: clamp(22px, 5vw, 38px);
   border: 1px solid var(--line); border-radius: var(--radius-entry); background: var(--bg);
-  box-shadow: 0 4px var(--line), 0 18px 48px color-mix(in srgb, var(--entry-accent) 7%, transparent);
+  box-shadow: 0 4px var(--line), 0 18px 48px color-mix(in srgb, var(--fg) 7%, transparent);
 }
 .s-page :is(.auth-card, .s-setup-card:has(#s14-owner-password)) .brand { justify-content: center; margin-inline: auto; }
 .s-page :is(.auth-card, .s-setup-card:has(#s14-owner-password)) :is(h1, p) { text-align: center; }
@@ -281,11 +280,11 @@ html, body { height: 100%; }
   min-height: 48px; border-radius: var(--radius-entry-control); padding-inline: 14px; font-size: var(--size-input);
 }
 .s-page :is(.auth-card, .s-setup-card:has(#s14-owner-password)) .primary {
-  min-height: 48px; width: 100%; border-radius: var(--radius-entry-control); background: var(--entry-accent);
-  border-color: transparent; color: ${entryColors.text}; box-shadow: 0 3px ${entryColors.pressed};
+  min-height: 48px; width: 100%; border-radius: var(--radius-entry-control); background: var(--fg);
+  border-color: transparent; color: var(--on-fg); box-shadow: 0 3px var(--accent-hover);
 }
 @media (hover: hover) and (pointer: fine) {
-  .s-page :is(.auth-card, .s-setup-card:has(#s14-owner-password)) .primary:hover { background: ${entryColors.pressed}; }
+  .s-page :is(.auth-card, .s-setup-card:has(#s14-owner-password)) .primary:hover { background: var(--accent-hover); }
 }
 .s-page { min-height: 100dvh; display: flex; flex-direction: column; align-items: center; padding: 32px 20px max(32px, env(safe-area-inset-bottom)); background: var(--bg); }
 .s-setup-steps { display: flex; gap: 4px; width: 100%; max-width: 560px; margin: 8px 0 24px; padding: 0; list-style: none; }

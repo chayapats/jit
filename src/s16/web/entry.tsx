@@ -10,16 +10,15 @@ const css = paperStyles("body") + `
 body{--surface-1:var(--s1);--surface-2:var(--s2);--surface-3:var(--s3);--fg-2:var(--fg2);--fg-3:var(--fg3);--focus:var(--ember)}
 body,.s-page:has(.auth-card,#s14-owner-password),.s15-app.s-app{background:var(--bg);color:var(--fg)}
 .s-page{justify-content:safe center}
-.s-page .s-notice-card .s-btn.primary{background:var(--brand);color:white;border-radius:14px}
 .s-page :is(.auth-card,.s-setup-card:has(#s14-owner-password),.s-notice-card){
   max-width:440px;border-radius:22px;box-shadow:0 10px 32px #35251409;border:1px solid var(--line);background:var(--s1)}
 .s-page .brand,.paper-home{display:inline-flex;gap:10px;align-items:center;align-self:center;font-size:22px;font-weight:700;letter-spacing:-.04em;text-decoration:none;color:var(--fg)}
 .s-page :is(.auth-card,.s-notice-card) .brand{display:flex;width:100%;justify-content:center}
 .jit-bloom{width:32px;height:32px;color:var(--bloom)}
 .s-page :is(.auth-card,.s-setup-card:has(#s14-owner-password)) input[type=password]{background:var(--bg)}
-.s-page :is(.auth-card,.s-setup-card:has(#s14-owner-password)) button.primary,.s15-app .s-btn.primary{
-  background:var(--brand);color:white;box-shadow:none;border-radius:14px;border:0}
-.s-page :is(.auth-card,.s-setup-card:has(#s14-owner-password)) button.primary:hover,.s15-app .s-btn.primary:hover{background:var(--brand-deep)}
+.s-page :is(.auth-card,.s-setup-card:has(#s14-owner-password),.s-notice-card) .primary,.s15-app .s-btn.primary{
+  background:var(--fg);color:var(--on-fg);box-shadow:none;border-radius:14px;border:0}
+.s-page :is(.auth-card,.s-setup-card:has(#s14-owner-password),.s-notice-card) .primary:hover,.s15-app .s-btn.primary:hover{background:var(--fg2)}
 .s15-app .s-hdr{min-height:62px;display:flex;align-items:center;gap:16px;border-bottom:1px solid var(--line);background:var(--bg)}
 .s15-app .s-chatcol .s-scroll{background:var(--bg)}
 .s15-app .s-col{max-width:860px;margin-inline:auto}
