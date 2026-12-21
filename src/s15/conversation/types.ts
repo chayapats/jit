@@ -232,6 +232,8 @@ export interface ConversationMemoryPort<WorkContext> {
   complete(work: WorkContext, requestId: string, text: string, method?: string): NonNullable<ConversationRequest["memory"]>["retained"] | void;
   artifacts?(work: WorkContext, requestId: string, artifacts: readonly FileArtifact[]): void;
   allowHistory(requestId: string, originalText: string): boolean;
+  /** Pure preflight on the narrower work actor, before any selected history enters the work turn. */
+  canCarry?(work: WorkContext, requestId: string): boolean;
   history?(work: WorkContext, requestId: string, originalText: string): boolean;
   guardDataHistory?(work: WorkContext, fragments: readonly { id: string; text: string }[]): import("../policy").Ref[];
   guardHistory?(work: WorkContext, fragments: readonly { id: string; text: string }[]): FileSourcePin[];

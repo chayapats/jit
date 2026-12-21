@@ -4,6 +4,7 @@ import type { TeamContext } from "../team";
 import type { MemoryService } from "./service";
 import { dataRefs } from "../data-lineage";
 import type { Ref } from "../policy";
+import { PolicyError } from "../policy/validation";
 import { filePins, type FileSourcePin } from "../file-lineage";
 import { extractMemory } from "./extract";
 import { digest } from "../conversation/validation";
@@ -89,6 +90,14 @@ export function createConversationMemory(memory: MemoryService, files?: Conversa
     artifacts(work, requestId, artifacts) { for (const artifact of artifacts) memory.derive(context(work, requestId), requestId, { id: memoryDerivativeId("artifact", artifact.id), kind: "artifact", text: null, workId: work.authority.id }); },
     allowHistory(requestId, text) { return memory.allowHistory(requestId, text); },
     ...(files || data ? {
+      canCarry(work: ConversationPolicyWork, requestId: string) {
+        const actor = memory.options.team.bind(work.actor);
+        try { memory.dataAncestry(actor, requestId); return true; }
+        catch (error) {
+          if (error instanceof PolicyError && error.code === "outside_scope") return false;
+          throw error;
+        }
+      },
       history(work: ConversationPolicyWork, requestId: string, text: string) { try {
         memory.history(historyContext(work), requestId, text); const lineage = memory.dataAncestry(historyContext(work), requestId, true);
         const selected = new Map(selectedHistory.get(work)); selected.set(requestId, lineage);

@@ -183,7 +183,7 @@ function frame(color = 0) {
 }
 test("computer use sees transient images and accepts one in-bounds action per current frame", async () => {
   const inputs: object[] = [];
-  const { f, script, offers, replies, config } = await chatFixture(undefined, { tune(options) {
+  const { f, script, offers, replies, config, prompts } = await chatFixture(undefined, { tune(options) {
     const screen = () => ({ async unavailable() { return null; }, async capture() { return frame(inputs.length * 100); }, async send(v: object) { inputs.push(v); } });
     const parent = { turns: 1, activeMs: 30000, inputBytes: 100000, outputBytes: 16384, tools: 10 };
     return { ...options, computers: { idleStopMs: 1800000, sweepMs: 0 }, screen: {},
@@ -203,6 +203,17 @@ test("computer use sees transient images and accepts one in-bounds action per cu
     expect(replies.map(r=>r.success)).toEqual([false,true,false,true,false,true,false]);
     expect(replies[1]!.contentItems[1]!.imageUrl).toStartWith("data:image/jpeg;base64,");
     expect(JSON.stringify(row)).not.toContain("base64");
+    expect(row.checks).toEqual(["screen_change"]);
+    const before = config.launches;
+    script.calls = [];
+    const greeting = await f.chat("สวัสดีครับ", "hello");
+    expect(prompts.at(-1)?.history).toEqual([]);
+    expect(greeting.state).toBe("completed");
+    expect(config.launches - before).toBe(1);
+    script.calls = [shot,click,{ ...click, arguments:{...click.arguments,frame:2} }];
+    const game = await f.chat("Play the game on the desktop and retry if you lose", "again");
+    expect(game).toMatchObject({state:"completed",code:null, checks:["screen_change"]});
+    expect(inputs).toHaveLength(3);
   } finally { await f.close(); }
 }, 20000);
 
@@ -411,6 +422,8 @@ test("a classifier cannot upgrade observation, authorize an unrelated task or pe
   expect(computerPlan(control, "Hello")).toBeNull();
   expect(computerPlan(control, "Sign in on the working browser")?.mode).toBe("browse");
   expect(computerPlan(control, "Play the game on the desktop")?.mode).toBe("control");
+  expect(computerPlan(control, "Play the game if you have permission")).toBeNull();
+  expect(computerPlan(control, "เล่นเกมบนหน้าจอ ถ้าแพ้ให้เริ่มใหม่")?.mode).toBe("control");
 });
 
 test("an independent check needs a published contribution and cannot spend twice on a duplicate assignment", async () => {

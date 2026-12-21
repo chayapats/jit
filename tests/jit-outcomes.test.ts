@@ -26,11 +26,13 @@ test("numbers stay bound to cited observations and search summaries require page
 });
 
 test("an enrolled report compares two observations, corrects a bad argument and delivers a readable artifact", async () => {
-  const f = await trialFixture(undefined, { lookup: async () => structuredClone(sources) });
+  let reads = 0;
+  const f = await trialFixture(undefined, { lookup: async () => ++reads === 1 ? [] : structuredClone(sources) });
   try {
     const { revision } = await (await f.request("codex-account")).json();
     await f.request("codex-account", { action:"enableWorkspace", revision });
     f.state.calls = [
+      {tool:"public_lookup", arguments:{}},
       {tool:"public_lookup", arguments:{}},
       {tool:"jit_compare", arguments:{rows:[{...rows[0],number:"100"}, rows[1]]}},
       {tool:"jit_compare", arguments:{rows}},
@@ -38,7 +40,8 @@ test("an enrolled report compares two observations, corrects a bad argument and 
     ];
     const row = await f.message("Create a report to compare the latest market news", "market", {model:"gpt-6.2-sol", effort:"medium"});
     expect(row.state).toBe("done");
-    expect(f.state.successes).toEqual([true,false,true,true]);
+    expect(f.state.successes).toEqual([false,true,false,true,true]);
+    expect(reads).toBe(2);
     expect(row.files.artifacts).toHaveLength(1);
     const file = row.files.artifacts[0];
     const get = () => f.request("requests/market/artifacts/" + file.id);
@@ -102,3 +105,20 @@ test("restart preserves a lost acknowledgement as unknown and a blocked provider
     } finally { block.release.resolve(); }
   } finally { await f.close(); }
 }, 15000);
+
+test("repeated failing reads spend call receipts without dispatch and permit a different observation", async () => {
+  const {chatFixture} = await import("./fixtures/h16-chat");
+  const {f, config, script, replies} = await chatFixture(undefined, {tune(options) {
+    return {...options, codexChat:{...options.codexChat!, assistant:{workspaceReady:()=>true, fileResource:"computer", reader:{lookup:async()=>sources}}}};
+  }});
+  try {
+    const missing = {tool:"jit_open", arguments:{source:99,offset:0}};
+    script.calls = [missing,missing,missing,{tool:"jit_search",arguments:{focus:"primary"}}];
+    config.reply = "Price 12.10 [1]";
+    const row = await f.chat("Check the latest news", "retry");
+    expect(replies[2]?.contentItems[0]?.text).toContain("No dispatch");
+    expect(row.toolCalls).toBe(4);
+    expect(row.checks).toContain("cited_figures");
+    expect(row.result).toContain("12.10");
+  } finally { await f.close(); }
+});

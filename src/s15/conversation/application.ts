@@ -1,7 +1,8 @@
 import { assignmentSubject, assistantDelegation, assistantHelp, joinTools } from "../../s16/assistant/extensions";
 import { compactReference, methodObservation, taskReference } from "../../s16/assistant/continuity";
 import { workspaceTask } from "../../s16/assistant/workspace";
-import { computerPlan, type ComputerPlan } from "../../s16/assistant/computer-plan";
+import { gameContinuation, computerPlan, type ComputerPlan } from "../../s16/assistant/computer-plan";
+import { nativeTask } from "../../s16/assistant/native";
 import { desktopTask } from "../../s16/assistant/desktop";
 import { computerContinuationSection } from "../../s16/computers/continuation-source";
 import type { HostClock, HostSteerInput, HostSteerResult, HostSteeringReport, ToolDefinition } from "schway/host";
@@ -934,6 +935,8 @@ export class ConversationApplication<OwnerActor, WorkContext> {
       };
       let history: readonly { role: "owner" | "assistant"; text: string }[] = [];
       let prior: ConversationRequest[] = [];
+      const historyOrigin = new Map<object, string>();
+      let historySent = false;
       let previousPin: string | undefined;
       if (harness) {
         const queued = this.store.request(id);
@@ -969,7 +972,7 @@ export class ConversationApplication<OwnerActor, WorkContext> {
         this.store.save(current);
       });
       const interpretationContext = shared ? { messages: shared.messages, fragments: [] } : this.options.useMemory?.(request.receipt.conversationId) === false
-        ? { messages: [], fragments: [] } : this.interpretationContext(request, work!);
+        ? { messages: [], fragments: [] } : this.interpretationContext(request, work!, historyOrigin);
       // The personal assistant can answer directly, without an intent-model round trip or any
       // external action capability. Explicit integrations and artifacts still require separate admission.
       const extension = harness?.assistant && !request.group && !request.githubTarget && !request.routine &&
@@ -986,7 +989,12 @@ export class ConversationApplication<OwnerActor, WorkContext> {
       // deliverable adds the reviewed file resource, never a connected write.
       const connectedReport = extension?.kind === "mcp" && !extension.run && reportRequested;
       const eligible = workspaceRequest && !request.fileInputs && !request.clarifications && !reportRequested;
-      const chooseComputer = eligible && !request.intent.hold && harness?.computerRouting && harness.workspaceReady?.();
+      // Keep action-free greetings and fully bound desktop commands out of the classifier.
+      // They need no model decision. Any other control still requires a separate tool-free selection.
+      const routing = eligible && harness?.computerRouting && harness.workspaceReady?.();
+      const game = request.intent.hold === "conditional" && gameContinuation(request.command.text);
+      const chooseComputer = routing && (!request.intent.hold || game) && !nativeTask(request.command.text) &&
+        !/^(?:hi|hello|thanks|thank you|สวัสดี|ขอบคุณ)(?:ครับ|ค่ะ)?[!. ]*$/iu.test(request.command.text.trim());
       let computer: ComputerPlan | null = null;
       if (chooseComputer && ownerInstructionText(request.command.text)) {
         // Isolate the choice from history, memory, page content and tools. Only the controller
@@ -1000,6 +1008,7 @@ export class ConversationApplication<OwnerActor, WorkContext> {
         guard("model");
         previousPin = selection.pin;
         computer = computerPlan(selection.text, request.command.text);
+        if (game && computer?.mode !== "control") computer = null;
       }
       const desktop = chooseComputer ? !!computer : eligible && !request.intent.hold && !!desktopTask(request.command.text);
       const workspace = workspaceRequest && !request.intent.hold && !request.fileInputs && !request.clarifications &&
@@ -1031,6 +1040,7 @@ export class ConversationApplication<OwnerActor, WorkContext> {
         if (extension || selectedWorkspace || direct || request.intent.kind === "answer" && !request.intent.subject && purposes.length === 1 && !request.fileInputs && !request.githubTarget) {
           interpreted = { text: JSON.stringify({ intent: "answer", purposeId: purposes[0], resourceIds: [], access: "read", subject: null }) };
         } else {
+          historySent = true;
           const result = await harness.run({ stage, work: work!, request, signal: abort.signal, history, guard: payload => {
             guard("model");
             const files = this.options.memory?.guardHistory?.(work!, interpretationContext.fragments) ?? [];
@@ -1125,6 +1135,14 @@ export class ConversationApplication<OwnerActor, WorkContext> {
         await this.runCoding(owner, work!, request, abort.signal, guard, previousPin);
         return;
       }
+      // Standing resources can exceed the final work scope. Omit the whole exchange before first
+      // use, never its ancestry alone. Already disclosed history must still pass all original guards.
+      if (harness?.assistant && !historySent && prior.length && this.options.memory?.canCarry) {
+        const omitted = new Set(prior.filter(row => !this.options.memory!.canCarry!(work!, row.receipt.rootRequestId))
+          .map(row => row.receipt.rootRequestId));
+        history = history.filter(item => !omitted.has(historyOrigin.get(item)!));
+        prior = prior.filter(row => !omitted.has(row.receipt.rootRequestId));
+      }
       // Without file memory there is no derivative on which to pin prior context.
       if (request.fileInputs?.length && !request.fileMemory) history = [];
       // Persist continuity dependency before MEM can retain/withdraw anything. A later boot without
@@ -1189,6 +1207,7 @@ export class ConversationApplication<OwnerActor, WorkContext> {
       const admitted = (tools?.tools ?? []).filter(tool => tool.access === "read" || mode === "execute" && (request.intent.scope!.access === "effect" || tool.access === "reversible_write" && request.intent.scope!.access === "reversible_write"));
       if (request.intent.kind !== "answer" && !(harness && request.delegation) && !admitted.length) throw new AppError("tool_unavailable");
       if (admitted.length > 64 || new Set(admitted.map(tool => tool.definition.name)).size !== admitted.length) throw new AppError("tool_unavailable");
+      const readFailures = new Map<string, number>();
       const definitions: ToolDefinition[] = admitted.map(tool => {
         const definition = tool.definition;
         identity(definition.name); content(definition.description, 4096); content(canonical(definition.inputSchema), 16384);
@@ -1207,9 +1226,20 @@ export class ConversationApplication<OwnerActor, WorkContext> {
                 this.options.beforeCommit?.(); return slot;
               });
               // Adapter receives no raw progress callback, host env or authority-bearing model fields.
-              const result = await definition.execute(input, { workspace: context.workspace, signal: abort.signal });
+              // A fresh callback costs a receipt even when a repeated failed read is refused.
+              // Give the model a way to change course inside the already admitted catalog.
+              const readKey = harness?.assistant && tool.access === "read" && definition.effect === "read-only" &&
+                !["delegate", "propose_bot"].includes(definition.name) ? definition.name + "/" + inputHash : undefined;
+              const failures = readKey ? readFailures.get(readKey) ?? 0 : 0;
+              const result = failures >= 2 ? {
+                isError: true, content: "Same read failed twice. No dispatch. Change the source or arguments, use another offered read, or report the gap.",
+              } : await definition.execute(input, { workspace: context.workspace, signal: abort.signal });
+              if (readKey) {
+                if (result.isError) readFailures.set(readKey, failures + 1);
+                else readFailures.delete(readKey);
+              }
               content(result.content, request.authority!.limits.outputBytes);
-              const evidenceContent = tool.evidenceContent?.(result.content) ?? result.content;
+              const evidenceContent = failures >= 2 ? result.content : tool.evidenceContent?.(result.content) ?? result.content;
               content(evidenceContent, request.authority!.limits.outputBytes);
               if (this.store.evidence(id).reduce((bytes, evidence) => bytes + Buffer.byteLength(evidence.content), 0) + Buffer.byteLength(evidenceContent) > request.authority!.limits.outputBytes) throw new AppError("output_limit");
               const evidence = { id: slot, tool: definition.name, inputHash, outputHash: digest(result.content), content: evidenceContent, isError: result.isError === true, at: this.clock.now() };
@@ -1335,7 +1365,7 @@ export class ConversationApplication<OwnerActor, WorkContext> {
     this.options.beforeCommit?.();
     return current;
   }
-  private interpretationContext(request: ConversationRequest, work: WorkContext): { messages: { role: "owner" | "assistant"; text: string }[]; fragments: { id: string; text: string }[] } {
+  private interpretationContext(request: ConversationRequest, work: WorkContext, origin: Map<object, string>): { messages: { role: "owner" | "assistant"; text: string }[]; fragments: { id: string; text: string }[] } {
     const context: { role: "owner" | "assistant"; text: string }[] = []; let bytes = 0;
     const fragments: { id: string; text: string }[] = [];
     if (request.interpretationRequest.requestId !== request.command.requestId) context.push({ role: "owner", text: request.command.text });
@@ -1385,6 +1415,7 @@ export class ConversationApplication<OwnerActor, WorkContext> {
       // Leave room for the owner message and sourced memory in a bounded stdio prompt.
       if (bytes + size > (this.options.harness ? 4096 : 16384)) continue;
       bytes += size; context.unshift(...next);
+      for (const item of next) origin.set(item, row.id);
       if (value.memory && this.options.memory?.guardHistory) fragments.push({ id: row.id, text: ownerCommand.text });
     }
     return { messages: context, fragments };

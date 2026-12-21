@@ -24,6 +24,7 @@ export function workspaceTools(port: ConversationTools, mode: "inspect" | "execu
   const t = copy(/\p{Script=Thai}/u.test(message) ? "th" : "en");
   const tests = /\b(?:run|execute|rerun)\b.{0,50}\b(?:tests?|pytest|vitest|jest)\b|(?:รัน|เรียกใช้).{0,20}(?:เทสต์|เทส|ทดสอบ|tests?)/iu.test(task);
   const run = tests || /^(?:(?:please|can you|could you)\s+|ช่วย|กรุณา)*(?:run\b|execute\b|รัน|เรียกใช้)/iu.test(task);
+  const writeRequested = /\b(?:write|edit|create|save|update)\b.{0,60}(?:\bfile\b|[\w-]+\.\w+)|(?:เขียน|แก้|สร้าง|บันทึก)ไฟล์/iu.test(task);
   const changes = new Map<string, { text?: string; hunks?: string[] }>();
   const effects = new Set<string>();
   let acted = false, ran = false, passed = false, failed = false, verifiedFile = false;
@@ -88,7 +89,7 @@ export function workspaceTools(port: ConversationTools, mode: "inspect" | "execu
               // Recognize a direct runner only. Echoing a command or appending '|| true' is not proof.
               const cmd = String(args.command).trim();
               if (/^(?:(?:bun|npm|pnpm|yarn|cargo|go) test|(?:python3? -m )?pytest|(?:npx )?(?:vitest|jest))(?: [\w./:=@-]+)*$/u.test(cmd))
-                passed = !info?.truncated;
+                passed = !info?.truncated && !/(?:^|\s)(?:--(?:help|version|dry-run|listTests|list|collect-only|showConfig|passWithNoTests)|-[hVv])(?:\s|=|$)/u.test(cmd);
             }
             if (name === "write" || name === "edit") {
               passed = false;
@@ -120,7 +121,7 @@ export function workspaceTools(port: ConversationTools, mode: "inspect" | "execu
       current?.();
       if (active || uncertain) throw new AppError("reconciliation_required");
       if (!observed && !failed) throw new AppError("result_unavailable");
-      if (failed || mode === "execute" && (!acted || run && !ran || tests && !passed) || changes.size)
+      if (failed || mode === "execute" && (!acted || run && !ran || tests && !passed || writeRequested && !verifiedFile) || changes.size)
         return { text: t(changes.size ? "s16.verify.readback" : "s16.verify.execution"), partial: true };
       return { text: raw, partial: false };
     },

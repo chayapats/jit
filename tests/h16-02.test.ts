@@ -15,7 +15,7 @@ function open(scenario: string, timeoutMs = 5000, signal = new AbortController()
   active.add(child);
   child.on("close", () => active.delete(child));
   return openCodexSession({ child, instanceId: "service", attemptId: "work", cwd: "/sandbox", userId: "user",
-    model: "fixture-model", timeoutMs, signal, startupMs });
+    model: "fixture-model", timeoutMs, signal, ...(startupMs ? { startupMs } : {}) });
 }
 async function collect(session: HarnessSession) {
   const events: HarnessEvent[] = [];

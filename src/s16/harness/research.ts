@@ -394,8 +394,8 @@ export function createResearchPort(options: Options): ResearchPort<Work> {
           }
         }
         if (publicReader) {
-          // The model can request the evidence once. It cannot supply a query, destination or file contents.
-          let read = false;
+          // A retry needs a fresh charged callback and a new guard. Never accept a query or destination.
+          let read = false, requests = 0;
           tools.push({ access: "read", definition: {
             name: "public_lookup", description: "Read current public sources for this report. Takes no arguments.",
             inputSchema: { type: "object", properties: {}, additionalProperties: false },
@@ -404,11 +404,16 @@ export function createResearchPort(options: Options): ResearchPort<Work> {
               if (!current) throw new AppError("harness_fenced");
               guard();
               exact(value, []);
-              if (read) throw new AppError("already_claimed");
-              read = true;
+              if (read || ++requests > 2) throw new AppError("already_claimed");
+              input.signal.throwIfAborted();
               const sources = await publicReader.lookup(request.command.text, input.signal);
+              input.signal.throwIfAborted();
               guard();
-              if (!sources?.length) throw new AppError("public_search_unavailable");
+              if (!sources?.length) {
+                if (requests === 1) return { isError: true, content: "No readable public sources. One new lookup is possible within this turn. Do not invent a report." };
+                throw new AppError("public_search_unavailable");
+              }
+              read = true;
               const items = sources.map(({ title, excerpt, url, published }) => {
                 const text = title + "\n" + excerpt;
                 const source = evidence.push({ text, label: url, truncated: false });

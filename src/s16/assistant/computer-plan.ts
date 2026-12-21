@@ -47,6 +47,14 @@ function destination(text: string, raw: string): string {
   } catch { return invalid(); }
 }
 
+/** A mid-game retry instruction is distinct from a condition on starting a task. */
+export function gameContinuation(message: string) {
+  const text = ownerInstructionText(message);
+  const start = text.replace(/(?:[,\s]+(?:and )?(?:try again|retry|restart) if (?:you lose|lost)|[,\s]*ถ้าแพ้(?:ให้)?(?:เริ่มใหม่|ลองใหม่|เล่นใหม่))[.! ]*$/iu, "");
+  return start !== text && /^(?:(?:please|can you)\s+|ช่วย\s*)?(?:play\b.*\bgame\b|เล่นเกม)/iu.test(start) &&
+    !/\b(?:if|unless|when|after|before|not|don't|never|or)\b|ถ้า|หาก|เมื่อ|อย่า(?!ง)|ห้าม|ไม่ต้อง|ก่อน|หลังจาก/iu.test(start);
+}
+
 /** Accept only a known operation family. The model cannot choose tool arguments, scopes, keys or limits here. */
 export function computerPlan(output: string, message: string): ComputerPlan | null {
   let plan: unknown;
@@ -61,6 +69,7 @@ export function computerPlan(output: string, message: string): ComputerPlan | nu
   // The classifier can narrow an affirmative request, never turn advice, conditional
   // instructions or a quoted destination into a working-screen grant.
   if (/\b(?:don't|don’t|do not|never|pretend|hypothetical|explain|how (?:to|do|can)|unless|only after)\b|^(?:if|when)\b|อย่า(?!ง)|ห้าม|ไม่ต้อง|ยังไม่|สมมติ|อธิบาย|วิธี|^(?:ถ้า|หาก|เมื่อ)/iu.test(text)) return null;
+  if (/\b(?:if|when)\b|ถ้า|หาก|เมื่อ/iu.test(text) && !gameContinuation(message)) return null;
   const target = url === null ? null : destination(text, url);
   const screen = /\b(?:desktop|screen|display|computer|browser|window|tab|game|keyboard|mouse|calculator)\b|หน้าจอ|เครื่องทำงาน|เดสก์ท็อป|คอมพิวเตอร์|เบราว์เซอร์|แท็บ|เกม|แป้นพิมพ์|เมาส์|หน้าต่าง|เครื่องคิดเลข/iu.test(text);
   if (!target && !screen && mode !== "app") return null;
