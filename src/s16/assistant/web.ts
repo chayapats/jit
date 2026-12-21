@@ -3,7 +3,7 @@ import { exchange, thaiGold, weather } from "./live";
 import { AppError } from "../../errors";
 
 /** A public document snippet. The model receives its number, never authority over its URL. */
-export interface PublicSource { title: string; excerpt: string; url: string; published: number | null;
+export interface PublicSource { summary?: true; title: string; excerpt: string; url: string; published: number | null;
   quote?: { buy: string; sell: string; jewelry: string; day: string; time: string; today: boolean };
 }
 export interface PublicReader {

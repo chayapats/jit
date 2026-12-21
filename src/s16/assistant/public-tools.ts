@@ -13,6 +13,8 @@ const answerReserveMs = 12000;
 
 /** A fresh result index per owner turn. Host search and navigation are always mediated by CHAT. */
 export interface PublicTools extends ConversationTools {
+  /** Only excerpts actually returned to the caller count as page evidence. */
+  readonly observations: ReadonlyMap<number, string[]>;
   bind(initial: PublicSource[], search: Search, guard: () => void, signal: AbortSignal, time: TimeBudget): void;
 }
 
@@ -28,7 +30,7 @@ export function searchSources(text: string): PublicSource[] {
   }
   const excerpt = shorten(text.replace(/https?:\/\/\S+/gu, "").trim(), 3800);
   if (!excerpt) return [];
-  return [...urls].map((url, i) => ({ title: new URL(url).hostname, url, published: null,
+  return [...urls].map((url, i) => ({ summary: true as const, title: new URL(url).hostname, url, published: null,
     excerpt: i === 0 ? excerpt : "Additional link from the same search. Open for details." }));
 }
 
@@ -77,6 +79,8 @@ export function publicTools(message: string, read = readPublicPage): PublicTools
   let search: Search | undefined;
   let active: { guard(): void; signal: AbortSignal; time: TimeBudget } | undefined;
   const pages = new Map<number, string>();
+  const observations = new Map<number, string[]>();
+  const failures = new Map<number, number>();
   const tried = new Set<Focus>();
   const source = { type: "integer", minimum: 1 };
   const error = (reason: string) => ({ content: reason, isError: true });
@@ -104,20 +108,32 @@ export function publicTools(message: string, read = readPublicPage): PublicTools
           if (!result) return error("No readable evidence. Try another source or search focus.");
           const text = JSON.stringify(result);
           try { content(text, 12000); } catch { return error("Unusable source. Try another."); }
+          if (name !== "jit_search") {
+            const { source, text: excerpt } = result as { source: number; text: string };
+            observations.set(source, [...observations.get(source) ?? [], excerpt]);
+          }
           return { content: text };
         } },
     };
   }
   async function page(id: unknown, signal: AbortSignal) {
     if (typeof id !== "number" || !Number.isSafeInteger(id) || id < 1 || id > sources.length) return "";
+    if ((failures.get(id) ?? 0) >= 2) return "";
     if (!pages.has(id)) {
       const text = await read(sources[id - 1]!.url, signal, active!.guard).catch(() => "");
       signal.throwIfAborted();
+      active?.guard();
+      if (!text) {
+        // One further read is possible only through a new charged, guarded callback.
+        failures.set(id, (failures.get(id) ?? 0) + 1);
+        return "";
+      }
       pages.set(id, text);
     }
     return pages.get(id)!;
   }
   return {
+    observations,
     bind(initial, lookup, guard, signal, time) { sources = initial; search = lookup; active = { guard, signal, time }; },
     tools: [
       tool("jit_search", "Run live web research on the owner's current public question. The isolated researcher chooses queries, opens results and cross-checks. Use local for local markets, primary for authoritative sources, alternative for a different source. Each focus once.",
@@ -148,6 +164,6 @@ export function publicTools(message: string, read = readPublicPage): PublicTools
           return at < 0 ? null : { source, offset: at, text: shorten(body.slice(Math.max(0, at - 450), at + 1000), 4000) };
         }),
     ],
-    async cancel() { active = undefined; pages.clear(); }, async close() { active = undefined; pages.clear(); },
+    async cancel() { active = undefined; pages.clear(); observations.clear(); }, async close() { active = undefined; pages.clear(); observations.clear(); },
   };
 }

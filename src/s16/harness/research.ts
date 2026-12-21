@@ -1,3 +1,4 @@
+import { comparisonRows, supportedFigures } from "../assistant/figures";
 import { assignmentSubject, assistantHelp, compactReads, selectExtension, type Extension } from "../assistant/extensions";
 import { workspaceTask, workspaceTools } from "../assistant/workspace";
 import { desktopTask, desktopTools } from "../assistant/desktop";
@@ -47,6 +48,7 @@ export const researchInstruction = [
   "If mcp_catalog is offered, start at offset 0, inspect the selected tool by name and offset, and use mcp_read with that exact name and arguments. Only results from the read are evidence.",
   "Use approved search tools to discover sources and protected_browser to navigate and read pages. Use file_inputs for selected files and images. Read all text chunks.",
   "When public_lookup is available, call it once before file_create. Use its numbered excerpts and exact dates. Never invent current facts.",
+  "If jit_compare is offered, compare two like quantities from exact source quotes. Call it before file_create. Keep the same findings in the final report. Jit inserts the table and second minus first. Never invent numbers in assessment.",
   "For a report call file_create once after reading. Otherwise return JSON {findings:[{source:1,quote:'exact excerpt'}],assessment:'inference or limitation'}.",
   "For a file summary put the useful answer in assessment, with the key numbers and their meaning. Keep findings to short exact supporting excerpts. Do not include links or bracketed reference numbers in assessment.",
   "Use the source numbers returned by tools, up to 8 excerpts of at most 512 bytes each. An image uses an empty quote. Do not add links or claim any action succeeded.",
@@ -150,6 +152,7 @@ export function createResearchPort(options: Options): ResearchPort<Work> {
       let actionExpected = calendarWrite;
       const attempts = new Set<string>();
       let excerptStart: number | undefined;
+      let comparison: ReturnType<typeof comparisonRows> = null;
       function render(value: unknown): string {
         exact(value, ["findings", "assessment"]);
         if (!Array.isArray(value.findings) || !value.findings.length || value.findings.length > 8) unavailable();
@@ -165,9 +168,26 @@ export function createResearchPort(options: Options): ResearchPort<Work> {
           return (finding.quote ? "“" + finding.quote.replace(/\s+/g, " ") + "” " : "") + "[" + finding.source + "] " + source.label;
         });
         if (typeof value.assessment !== "string") unavailable();
+        const cited = value.findings.map(f => {
+          const source = evidence[f.source - 1]!;
+          return source.label.toLowerCase().endsWith(".csv") ? source.text.replaceAll(",", " ") : source.text;
+        });
+        if (comparison) {
+          const { rows, difference } = comparison;
+          if (!rows.every(row => (value.findings as {source:number;quote:string}[]).some(f => f.source === row.source && f.quote === row.quote))) unavailable();
+          cited.push(difference);
+          lines.unshift([dictionary["s16.verify.columns"], ...rows.map(row => "[" + row.source + "] | " + row.number),
+            dictionary["s16.verify.delta"] + " | " + difference].join("\n"));
+        }
+        const unsupported = options.reader && !supportedFigures(value.assessment, cited);
+        if (unsupported) {
+          partial = true;
+          lines.push(dictionary["s16.verify.figures"]);
+
+        }
         // Service status is supplied separately by Jit. Never present a model's completion claim as a receipt.
         const statusClaim = (calendarRequested || connectors.length > 0) && claimsCompletion(value.assessment);
-        if (value.assessment.trim() && !actionExpected && !attempts.size && !statusClaim) {
+        if (!unsupported && value.assessment.trim() && !actionExpected && !attempts.size && !statusClaim) {
           content(value.assessment, 2048);
           if (/https?:|www\.|\]\(|\[\d+\]/i.test(value.assessment)) unavailable();
           if (request.fileInputs?.length && !request.research?.report && !connectors.length && !calendarRequested) {
@@ -300,7 +320,7 @@ export function createResearchPort(options: Options): ResearchPort<Work> {
           const computer = await workspace.port.open(work, { ...input, guard: check });
           opened.push(computer);
           check();
-          const workspacePort = workspaceTools(computer, input.mode);
+          const workspacePort = workspaceTools(computer, input.mode, request.command.text);
           if (input.mode !== "inspect" || !options.assignments || !assistantHelp(request.command.text)) return workspacePort;
           const workers = await options.assignments.open(work, { ...input, guard: check });
           opened.push(workers);
@@ -361,7 +381,7 @@ export function createResearchPort(options: Options): ResearchPort<Work> {
                 const result = await def.execute(value, context);
                 check();
                 acting = false;
-                if (script) ran = true;
+                if (script) { ran = true; partial ||= !!result.isError; }
                 if (!result.isError && ["skill_load", "skill_resource"].includes(def.name)) loaded = true;
                 if (Buffer.byteLength(result.content) > 16000) return { content: "Plugin output exceeded the reply limit.", isError: true };
                 return result;
@@ -438,6 +458,26 @@ export function createResearchPort(options: Options): ResearchPort<Work> {
           const extra = await options.assignments.open(work, { ...input, guard });
           opened.push(extra);
           tools.push(...extra.tools.filter(tool => tool.definition.name === "delegate"));
+        }
+        if (options.reader && !request.group && !request.delegation && !request.routine && !selected &&
+            tools.length < 32 && (publicReader || request.fileInputs?.length || connectors.length) &&
+            /\b(?:compare|difference|versus|vs|delta)\b|เปรียบเทียบ|เทียบ|ส่วนต่าง/iu.test(instruction)) {
+          tools.push({ access: "read", evidenceContent: () => "Compared two observed values",
+            definition: { name: "jit_compare", execution: "exclusive", effect: "read-only",
+              description: "Compare two amounts in identical units, in requested order. Use exact excerpts and ungrouped decimal strings. Returns second minus first.",
+              inputSchema: { type: "object", additionalProperties: false, required: ["rows"], properties: {
+                rows: { type: "array", minItems: 2, maxItems: 2, items: { type: "object", additionalProperties: false,
+                  required: ["source", "quote", "number"], properties: { source: { type: "integer" }, quote: { type: "string" }, number: { type: "string" } } } },
+              } },
+              async execute(value) {
+                if (!current || generated) throw new AppError("harness_fenced");
+                guard();
+                exact(value, ["rows"]);
+                const checked = comparisonRows(value.rows, evidence);
+                if (!checked) return { content: "Check source numbers, exact quotes and values. No comparison made.", isError: true };
+                comparison = checked;
+                return { content: JSON.stringify({ difference: checked.difference }) };
+              } } });
         }
         if (tools.length > 32) throw new AppError("tool_unavailable");
         return {

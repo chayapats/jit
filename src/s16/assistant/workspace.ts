@@ -1,3 +1,5 @@
+import { canonical, digest } from "../../s15/conversation/validation";
+import { copy } from "../client/copy";
 import { AppError } from "../../errors";
 import { ownerInstructionText } from "../../s15/conversation/intent";
 import type { ConversationTools, ResearchTools } from "../../s15/conversation/types";
@@ -17,7 +19,14 @@ export function workspaceTask(message: string): "inspect" | "execute" | null {
 }
 
 /** Expose only core tools from the currently leased guest. No host shell, browser or controller filesystem. */
-export function workspaceTools(port: ConversationTools, mode: "inspect" | "execute"): ResearchTools {
+export function workspaceTools(port: ConversationTools, mode: "inspect" | "execute", message: string): ResearchTools {
+  const task = ownerInstructionText(message);
+  const t = copy(/\p{Script=Thai}/u.test(message) ? "th" : "en");
+  const tests = /\b(?:run|execute|rerun)\b.{0,50}\b(?:tests?|pytest|vitest|jest)\b|(?:รัน|เรียกใช้).{0,20}(?:เทสต์|เทส|ทดสอบ|tests?)/iu.test(task);
+  const run = tests || /^(?:(?:please|can you|could you)\s+|ช่วย|กรุณา)*(?:run\b|execute\b|รัน|เรียกใช้)/iu.test(task);
+  const changes = new Map<string, { text?: string; hunks?: string[] }>();
+  const effects = new Set<string>();
+  let acted = false, ran = false, passed = false, failed = false;
   const reads = new Set(["ls", "find", "grep", "read"]);
   const writes = new Set(["write", "edit", "bash"]);
   let current: (() => void) | undefined;
@@ -37,11 +46,52 @@ export function workspaceTools(port: ConversationTools, mode: "inspect" | "execu
       definition: { ...definition, async execute(value, context) {
         if (!current || uncertain || active) throw new AppError("outside_scope");
         current();
+        const name = definition.name;
+        const args = value as Record<string, unknown>;
+        const mutating = access !== "read";
+        if (mutating) {
+          // Duplicate calls may carry different Codex RPC IDs. Never redispatch the same payload.
+          const key = digest(canonical([name, value]));
+          if (effects.has(key)) return { isError: true, content: "Already attempted. Inspect the result. Do not repeat the operation." };
+          effects.add(key);
+        }
         active = true;
         try {
           const result = await definition.execute(value, context);
           current();
-          if (!result.isError) observed = true;
+          // The public guest adapter returns typed metadata. stdout is never a command status.
+          const info = result.details as { exitCode?: number; timedOut?: boolean; truncated?: boolean;
+            resolvedPath?: string; startLine?: number; lineCount?: number; hunks?: { newText: string }[] } | undefined;
+          const path = info?.resolvedPath;
+          if (name === "bash" && (info?.exitCode !== 0 || info.timedOut)) {
+            failed = true;
+            return { isError: true, content: result.content.slice(0, 3000) + "\nCommand did not succeed. Inspect the cause before changing the approach." };
+          }
+          if (result.isError && mutating) failed = true;
+          if (!result.isError) {
+            observed = true;
+            if (mutating) { acted = true; failed = false; }
+            if (name === "bash") {
+              ran = true;
+              // Recognize a direct runner only. Echoing a command or appending '|| true' is not proof.
+              const cmd = String(args.command).trim();
+              if (/^(?:(?:bun|npm|pnpm|yarn|cargo|go) test|(?:python3? -m )?pytest|(?:npx )?(?:vitest|jest))(?: [\w./:=@-]+)*$/u.test(cmd))
+                passed = !info?.truncated;
+            }
+            if (name === "write" || name === "edit") {
+              passed = false;
+              if (!path) throw new AppError("result_unavailable");
+              changes.set(path, name === "write" ? { text: String(args.content) } :
+                { hunks: info?.hunks?.map(h => h.newText) ?? [] });
+              return { content: result.content + "\nRead this file back with read before reporting completion." };
+            }
+            if (name === "read" && path && changes.has(path) && info?.startLine === 1 && !info.truncated) {
+              const actual = info.lineCount === 0 ? "" : result.content.split("\n").map(line => line.replace(/^ *\d+\|/, "")).join("\n");
+              const expected = changes.get(path)!;
+              if (expected.text !== undefined ? expected.text.replace(/\r\n/g, "\n").replace(/\n$/, "") === actual :
+                  expected.hunks?.length && expected.hunks.every(part => part && actual.includes(part))) changes.delete(path);
+            }
+          }
           const text = result.content;
           const clipped = Buffer.byteLength(text) > 10000;
           return { ...result, content: clipped ? Buffer.from(text).subarray(0, 10000).toString("utf8") + "\n[Truncated. Narrow the request.]" : text || "(empty)" };
@@ -53,7 +103,10 @@ export function workspaceTools(port: ConversationTools, mode: "inspect" | "execu
     })),
     finish(raw) {
       current?.();
-      if (!observed || active || uncertain) throw new AppError("result_unavailable");
+      if (active || uncertain) throw new AppError("reconciliation_required");
+      if (!observed && !failed) throw new AppError("result_unavailable");
+      if (failed || mode === "execute" && (!acted || run && !ran || tests && !passed) || changes.size)
+        return { text: t(changes.size ? "s16.verify.readback" : "s16.verify.execution"), partial: true };
       return { text: raw, partial: false };
     },
   };
