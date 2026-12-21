@@ -1,5 +1,5 @@
 import { phaseTimer } from "../src/s16/assistant/timing";
-import { previousAnalysis, recalculate } from "../src/s16/assistant/analysis-context";
+import { analysisParameters, previousAnalysis, recalculate } from "../src/s16/assistant/analysis-context";
 import { expect, test } from "bun:test";
 import { analysisInput, loadSeries } from "../src/s16/assistant/series";
 import { publicReader } from "../src/s16/assistant/web";
@@ -167,4 +167,12 @@ test("an unavailable catalog can change the evidence path but never grant a URL"
   const result=await loadSeries("earthquakes",get,()=>time,()=>{},true);
   expect(result?.source).toMatchObject({catalog:null,url:feed});
   expect(urls.filter(x=>x===feed)).toHaveLength(1);
+});
+
+test("a public event ID is a requested column, while credentials remain excluded",()=>{
+  const query="\u0e41\u0e1c\u0e48\u0e19\u0e14\u0e34\u0e19\u0e44\u0e2b\u0e27 4.5 \u0e02\u0e36\u0e49\u0e19\u0e44\u0e1b\u0e08\u0e32\u0e01 USGS \u0e43\u0e19 7 \u0e27\u0e31\u0e19 \u0e43\u0e01\u0e25\u0e49\u0e01\u0e23\u0e38\u0e07\u0e40\u0e17\u0e1e 5 \u0e2d\u0e31\u0e19\u0e14\u0e31\u0e1a \u0e23\u0e31\u0e28\u0e21\u0e35 6371.0088 \u0e01\u0e21. \u0e02\u0e2d\u0e23\u0e2b\u0e31\u0e2a\u0e40\u0e2b\u0e15\u0e38\u0e01\u0e32\u0e23\u0e13\u0e4c";
+  expect(analysisInput(query)).toBe("earthquakes");
+  expect(analysisParameters(query)).toMatchObject({radiusKm:6371.0088, limit:5});
+  expect(analysisInput(query + " \u0e41\u0e25\u0e30\u0e23\u0e2b\u0e31\u0e2a\u0e1c\u0e48\u0e32\u0e19")).toBeUndefined();
+  expect(analysisInput(query + " token")).toBeUndefined();
 });

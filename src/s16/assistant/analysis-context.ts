@@ -51,7 +51,7 @@ export function analysisParameters(message: string, prior?: ParametersState): Pa
     [Number(point[1]),Number(point[2])] : undefined;
   const size = /\b(?:top|nearest|closest|bottom|latest|which|find|the)\s+(\d{1,2}|five|ten|three)\b/iu.exec(text)?.[1] ??
     /(\d{1,2}|five|ten|three|\u0e2b\u0e49\u0e32|\u0e2a\u0e34\u0e1a|\u0e2a\u0e32\u0e21)\s*(?:nearest|closest|earthquakes|\u0e2d\u0e31\u0e19\u0e14\u0e31\u0e1a|\u0e23\u0e32\u0e22\u0e01\u0e32\u0e23)/iu.exec(text)?.[1];
-  const radius = /\b(?:radius|radius of)\s+(\d{4}(?:\.\d{1,6})?)\s*km\b/iu.exec(text);
+  const radius = /(?:\bradius(?: of)?|\u0e23\u0e31\u0e28\u0e21\u0e35)\s*(\d{4}(?:\.\d{1,6})?)\s*(?:km\b|\u0e01\u0e21)/iu.exec(text);
   const limit = size ? quantities[size.toLowerCase()] ?? Number(size) : prior?.limit;
   const place = location ?? (center ? undefined : prior?.location);
   const position = center ?? (location ? undefined : prior?.center);
