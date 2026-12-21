@@ -59,15 +59,20 @@ function afterSend(draft: Draft): Draft {
     ? { text: draft.text, chips: draft.chips } : empty();
 }
 const chatPath = () => /^\/s16\/chat\/([A-Za-z0-9_-]{1,128})$/.exec(location.pathname)?.[1];
-const connectionsPath = () => location.pathname === "/s16/connections";
-/** OAuth return (`#oauth=<sourceId>` / `#oauth_error=<code>`): pages take no query string. */
-const oauthReturn = () => { const match = connectionsPath() ? /^#oauth(_error)?=([A-Za-z0-9_-]{1,128})$/.exec(location.hash) : null; return match ? (match[1] ? { sourceId: null, error: match[2]! } : { sourceId: match[2]!, error: null }) : null; };
+/** Desktop sets the fragment before reloading. Only the new document can finish sign-in,
+ * after reading the current source revision. A history event has no such authority. */
+function initialOAuth() {
+  const { pathname, hash } = location;
+  const match = pathname === "/s16/connections" && /^#oauth(_error)?=([A-Za-z0-9_-]{1,128})$/.exec(hash);
+  return match ? { hash, sourceId: match[1] ? null : match[2]!, error: match[1] ? match[2]! : null } : null;
+}
 const errorCode = (error: unknown) => error instanceof JitClientError ? error.code : "client_unavailable";
 const client = new JitClient({ origin: location.origin });
 /** Implements the required S16 conversation/file handoff over real protected service contracts. */
 function App() {
   const [locale, setLocale] = useState<Locale>(initialLanguage), t = copy(locale);
   const [view, setView] = useState(() => destinationAt(location, uid));
+  const [oauth] = useState(initialOAuth);
   const [conversation, setConversation] = useState(() => view.kind === "chat" ? view.id : uid());
   const [boot, setBoot] = useState<Omit<ClientBootstrap, "csrf"> | null>(null);
   const chatView = view.kind === "chat", searching = view.kind === "search", computers = view.kind === "computers";
@@ -746,7 +751,8 @@ function App() {
       case "connections":
         return <ConnectionsView key={`${privacyEpoch.current}:${view.seed?.requestId ?? ""}`}
           client={client} t={t} locale={locale}
-          available={!!boot.capabilities.connections?.available} skillsAvailable={!!boot.capabilities.skills?.available} seed={view.seed ?? null} oauth={oauthReturn()}
+          available={!!boot.capabilities.connections?.available} skillsAvailable={!!boot.capabilities.skills?.available} seed={view.seed ?? null}
+          oauth={!viewTurn.current && oauth?.hash === location.hash ? oauth : null}
           onFailure={hidePrivate}
           onOpenConversation={navigate} />;
       case "bots":

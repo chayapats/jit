@@ -15,7 +15,7 @@ export interface ConnectionsViewProps {
   available: boolean;
   skillsAvailable?: boolean;
   seed: ConnectionSeed | null;
-  /** OAuth return (`?oauth=<sourceId>` or `?oauth_error=`): finishing sign-in is the owner's same flow. */
+  /** OAuth return (`#oauth=<sourceId>` or `#oauth_error=`): finishing sign-in is the owner's same flow. */
   oauth: { sourceId: string | null; error: string | null } | null;
   onFailure(error: unknown): void;
   onOpenConversation(conversationId: string): void;

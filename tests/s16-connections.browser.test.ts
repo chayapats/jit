@@ -98,6 +98,18 @@ browserTest.each([1440, 390])("actual S16 Connections: chat card, add an MCP sou
     } finally { resume.resolve(); }
     await refreshed;
     expect(await card.count()).toBe(0);
+
+    // Desktop stages the return fragment on the old page, then reloads it for a fresh owning read.
+    delay = undefined;
+    await page.goto("http://localhost:3098/s16/connections");
+    await page.locator("#tab-sources").waitFor();
+    await page.evaluate(() => { location.hash = "oauth_error=source_oauth_stale"; });
+    await page.locator("#tab-apps").click();
+    expect(new URL(page.url()).hash).toBe("#oauth_error=source_oauth_stale");
+    expect(await page.getByRole("alert").count()).toBe(0);
+    await page.reload();
+    await page.getByRole("alert").getByText(copy["s16.connections.oauthFailed"], { exact: true }).waitFor();
+    expect(new URL(page.url()).hash).toBe("");
     expect(errors).toEqual([]); expect(external).toEqual([]);
   } finally { await context.close(); await f.close(); mcp.server.stop(true); }
 }, 90000);
