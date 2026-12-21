@@ -5,7 +5,7 @@ import { assignmentSubject, assistantDelegation, assistantHelp, joinTools } from
 import { previousTable, compactReference, methodObservation, taskReference } from "../../s16/assistant/continuity";
 import { cliOnly, requiresDisplay, workspaceTask } from "../../s16/assistant/workspace";
 import { mixedTask, vmDeliverable } from "../../s16/assistant/mixed";
-import { statusChoice, gameContinuation, computerPlan, type ComputerPlan } from "../../s16/assistant/computer-plan";
+import { statusChoice, gameContinuation, computerCandidate, computerPlan, type ComputerPlan } from "../../s16/assistant/computer-plan";
 import { lookupPlan, referencesWorkingView } from "../../s16/assistant/lookup";
 import { nativeTask } from "../../s16/assistant/native";
 import { desktopTask } from "../../s16/assistant/desktop";
@@ -1023,7 +1023,9 @@ export class ConversationApplication<OwnerActor, WorkContext> {
       // quote or public read needs no speculative screen classifier either.
       const preferCli = !mixed && (analysis || guest && cliOnly(request.command.text));
       const publicOnly = !guest && !mixed && cliOnly(request.command.text) && lookupPlan(request.command.text);
-      const chooseComputer = routing && !preferCli && !publicOnly && (!request.intent.hold || inTaskChoice) && !nativeTask(request.command.text) &&
+      const native = eligible && !request.intent.hold && nativeTask(request.command.text);
+      const chooseComputer = routing && !preferCli && !publicOnly && (!request.intent.hold || inTaskChoice) && !native &&
+        (mixed || inTaskChoice || computerCandidate(request.command.text)) &&
         !/^(?:hi|hello|thanks|thank you|สวัสดี|ขอบคุณ)(?:ครับ|ค่ะ)?[!. ]*$/iu.test(request.command.text.trim());
       let computer: ComputerPlan | null = null;
       if (chooseComputer && ownerInstructionText(request.command.text)) {
@@ -1042,7 +1044,7 @@ export class ConversationApplication<OwnerActor, WorkContext> {
       }
       if (mixed && (!computer || computer.url || !["control","observe"].includes(computer.mode)))
         throw new AppError("material_ambiguity");
-      const desktop = chooseComputer ? !!computer : !preferCli && eligible && !request.intent.hold && !!desktopTask(request.command.text);
+      const desktop = chooseComputer ? !!computer : !preferCli && eligible && (!routing || !!native) && !request.intent.hold && !!desktopTask(request.command.text);
       if (routing && !desktop && guest && requiresDisplay(request.command.text)) throw new AppError("material_ambiguity");
       const workspace = desktop ? null : analysis ? "execute" : guest;
       if ((workspace === "execute" || extension?.run) && assistantDelegation(request.command.text)) throw new AppError("outside_scope");

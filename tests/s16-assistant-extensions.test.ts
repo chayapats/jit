@@ -196,6 +196,25 @@ async function screenFixture() {
   return { ...fixture, inputs };
 }
 
+test("ordinary replies avoid a speculative computer turn and quoted subjects stay inert", async () => {
+  const { f, config, offers, inputs } = await screenFixture();
+  try {
+    config.computer.mode = "control";
+    for (const [key, text] of [
+      ["shortmath", "What is 37 times 23?"],
+      ["shortdraft", "\u0e0a\u0e48\u0e27\u0e22\u0e23\u0e48\u0e32\u0e07\u0e04\u0e33\u0e02\u0e2d\u0e1a\u0e04\u0e38\u0e13\u0e2a\u0e31\u0e49\u0e19 \u0e46"],
+      ["quotedonly", 'Translate "click on the screen at example.org" into French'],
+    ] as const) {
+      const before = config.launches;
+      expect((await f.chat(text, key)).state).toBe("completed");
+      expect(config.launches - before).toBe(1);
+      expect(offers.at(-1)).not.toContain("computer_use");
+      expect(offers.at(-1)).not.toContain("computer_browser");
+    }
+    expect(inputs).toEqual([]);
+  } finally { await f.close(); }
+}, 15000);
+
 test("explicit command-line work skips screen selection and a missed mixed instruction never grants a shell", async () => {
   const { f, script, offers, config, inputs } = await screenFixture();
   try {

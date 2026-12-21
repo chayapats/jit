@@ -6,6 +6,15 @@ import { ownerInstructionText } from "../../s15/conversation/intent";
 /** A tool preference, never a grant. Only Jit can resolve a resource, placement or input lease. */
 export type ComputerPlan = { mode: "observe" | "control" | "browse" | "operate" | "app"; url: string | null };
 
+const screenSubject = /\b(?:desktop|screen|display|computer|browser|window|tab|game|keyboard|mouse|calculator)\b|หน้าจอ|เครื่องทำงาน|เดสก์ท็อป|คอมพิวเตอร์|เบราว์เซอร์|แท็บ|เกม|แป้นพิมพ์|เมาส์|หน้าต่าง|เครื่องคิดเลข/iu;
+
+/** Skip a tool-free selection only when there is no eligible screen or site
+ * subject. The normal selector and all authority checks still apply to candidates. */
+export function computerCandidate(message: string): boolean {
+  const text = ownerInstructionText(message);
+  return screenSubject.test(text) || /:\/\/|[\p{L}\d-]\.[\p{L}\d-]|(?:text editor|notepad|mousepad|file manager|pcmanfm|chrome|galculator)\b|\u0e42\u0e19\u0e49\u0e15|\u0e08\u0e14\u0e1a\u0e31\u0e19\u0e17\u0e36\u0e01|\u0e41\u0e01\u0e49\u0e44\u0e02\u0e02\u0e49\u0e2d\u0e04\u0e27\u0e32\u0e21|\u0e15\u0e31\u0e27\u0e08\u0e31\u0e14\u0e01\u0e32\u0e23\u0e44\u0e1f\u0e25\u0e4c|\u0e42\u0e1f\u0e25\u0e40\u0e14\u0e2d\u0e23\u0e4c/iu.test(text);
+}
+
 /** A separate tool-free turn. No previous assistant text, memory, pasted instructions or retrieved data. */
 export function computerPrompt(message: string): string {
   return JSON.stringify({
@@ -74,7 +83,7 @@ export function computerPlan(output: string, message: string): ComputerPlan | nu
   if (/\b(?:don't|don’t|do not|never|pretend|hypothetical|explain|how (?:to|do|can)|unless|only after)\b|^(?:if|when)\b|อย่า(?!ง)|ห้าม|ไม่ต้อง|ยังไม่|สมมติ|อธิบาย|วิธี|^(?:ถ้า|หาก|เมื่อ)/iu.test(text)) return null;
   if (/\b(?:if|when)\b|ถ้า|หาก|เมื่อ/iu.test(text) && !gameContinuation(message) && !statusChoice(message)) return null;
   const target = url === null ? null : destination(text, url);
-  const screen = /\b(?:desktop|screen|display|computer|browser|window|tab|game|keyboard|mouse|calculator)\b|หน้าจอ|เครื่องทำงาน|เดสก์ท็อป|คอมพิวเตอร์|เบราว์เซอร์|แท็บ|เกม|แป้นพิมพ์|เมาส์|หน้าต่าง|เครื่องคิดเลข/iu.test(text);
+  const screen = screenSubject.test(text);
   if (!target && !screen && mode !== "app") return null;
   const operate = /\b(?:play|navigate|click|press|scroll|type|fill|operate|control|move|drag|interact|select|submit|complete|solve)\b|เล่น|คลิก|กด|เลื่อน|พิมพ์|กรอก|ควบคุม|ลาก|เลือก|ขยับ|เดินหมาก/iu.test(text);
   const login = /\b(?:login|log in|sign in|captcha|2fa|verification)\b|เข้าสู่ระบบ|ล็อกอิน|ยืนยันตัวตน/iu.test(text);
