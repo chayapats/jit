@@ -941,6 +941,23 @@ test("an affirmative read can forbid changes without admitting any input", async
   } finally { await f.close(); }
 }, 15000);
 
+test("screen reads retain the full instruction and preserve uncertainty about required identifiers", async () => {
+  const {f, config, script, prompts, inputs, initialImages} = await screenFixture();
+  try {
+    config.computer.mode = "observe";
+    script.calls = [];
+    const read = "Read the VM screen and total the visible itinerary costs. Reply here. [OPS R12]";
+    expect((await f.chat(read, "tracking")).code).toBeNull();
+    expect(prompts.at(-1)).toMatchObject({owner: read, instruction: expect.stringContaining("detached tracking tag")});
+    config.reply = "[PARTIAL] The requested reference is not visible.";
+    const exact = "Read the VM screen and total the costs on itinerary [OPS R12].";
+    expect((await f.chat(exact, "required")).code).toBe("partial_result");
+    expect(prompts.at(-1)).toMatchObject({owner: exact, instruction: expect.stringContaining("require that exact identifier")});
+    expect(initialImages).toEqual([0,1,0,1]);
+    expect(inputs).toEqual([]);
+  } finally { await f.close(); }
+}, 15000);
+
 test("an actual screen read plus owner data needs no terminal vocabulary or ambient guest tools",async()=>{
   const {f,script,offers,config,inputs,initialImages}=await screenFixture();
   try {
