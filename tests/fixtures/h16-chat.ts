@@ -21,7 +21,7 @@ export async function chatFixture(coding?: {
   const config = {
     computer: { mode: "other", url: null as string | null },
     delayExit: null as Promise<void> | null,
-    launchFailure: false,
+    lostAck: false, launchFailure: false,
     pinMismatch: false, allowed: true, connected: true, accountId: "personal", effort: "low", revision: "00000000-0000-0000-0000-000000000001",
     intent: "answer", reply: "A concise answer.", launches: 0, exited: 0, surprise: false,
     block: null as null | { entered: PromiseWithResolvers<void>; release: PromiseWithResolvers<void> },
@@ -101,6 +101,7 @@ export async function chatFixture(coding?: {
             expect(params.environments).toEqual([]);
             const prompt = JSON.parse(params.input[0].text);
             prompts.push(prompt);
+            if (config.lostAck) { stdout.end(); return; }
             const turn = { id: turnId, status: "inProgress" };
             reply({ turn });
             emit({ method: "turn/started", params: { threadId, turn } });
