@@ -598,6 +598,28 @@ test("read-only screen text retains native detail within the provider image ceil
   } finally { await port.close(); }
 });
 
+test("mixed calculations preserve small text and bind the next click to the returned native dimensions", async () => {
+  const sent: unknown[] = [];
+  const port = visualTools({ tools: [], async close() {}, async cancel() {},
+    visual: { async frame() { return frame(sent.length * 100); }, async send(input) { sent.push(input); } },
+  }, { mode: "control", url: null }, "Use CLI and Computer Use to check prices and click the selected row.", true);
+  port.bind(() => {});
+  port.screenBudget!(3, 100000, () => 50000);
+  try {
+    for (const args of [{ action: "screenshot" }, { action: "click", frame: 1, x: 1205, y: 720 }]) {
+      const reply = await port.tools[0]!.definition.execute(args, {
+        workspace: { root: "/empty", launchCwd: "/empty", extraRoots: [] }, signal: new AbortController().signal,
+      });
+      expect(JSON.parse(reply.content as string)).toMatchObject({ width: 1280, height: 800 });
+      const [url] = port.images();
+      expect(url).toStartWith("data:image/png;base64,");
+      expect(url!.length).toBeLessThanOrEqual(32768);
+      expect(reply.content).not.toContain("base64");
+    }
+    expect(sent).toEqual([expect.objectContaining({ kind: "click", x: 1205, y: 720 })]);
+  } finally { await port.close(); }
+});
+
 test("one personal request plans in the placed guest and acts through a fresh visual receipt", async () => {
   const { f, script, offers, config, replies, inputs, prompts } = await screenFixture();
   try {

@@ -79,7 +79,7 @@ async function picture(png: Uint8Array, maximum: number, reading: boolean, previ
   const w = buf.readUInt32BE(16), h = buf.readUInt32BE(20);
   if (!w || !h || w > 4096 || h > 4096 || w * h > 8388608) return refusal();
   // Flat UIs often fit at native resolution with an indexed palette. Preserve
-  // small glyphs for observation only. Do not change the input coordinate path.
+  // small glyphs for reading. Input coordinates always use the returned size.
   if (reading && w > 960 && w <= 1280 && h <= 960) {
     for (const colors of [64, 16]) {
       const indexed = await new Bun.Image(png).png({ palette: true, colors, dither: false, compressionLevel: 9 }).toBuffer();
@@ -277,7 +277,9 @@ export function visualTools(port: ConversationTools, plan: ComputerPlan, message
             if (input ? stale : prior !== view) planned = false;
             if (awaitingChange && awaitingChange !== view) awaitingChange = "";
             // Data URL including base64 and prefix must fit the 32 KiB stdio image limit.
-            const reading = plan.mode === "observe";
+            // A single misread digit can survive every subsequent CLI check.
+            // Keep native detail for both the source and post-input frames.
+            const reading = plan.mode === "observe" || mixed;
             const shot = await picture(png, Math.min(reading ? 24300 : 21000, Math.floor((bytes - 512) * 0.74)), reading,
               !reading && input && !stale && frame % 5 !== 0 && width >= 640 ? width : undefined);
             guard();
