@@ -3,7 +3,7 @@ import { vmScreenWidth as width, vmScreenHeight as height } from "../../s15/vm/s
 
 // The working VM's Fluxbox clock sits in the bottom toolbar. Only the time glyphs may
 // tick between captures. Never apply this exception to CDP screenshots or panel inputs.
-const pairs = [268, 291, 314];
+const pairs = [267, 290, 313];
 const hash = (data: Uint8Array) => Bun.CryptoHasher.hash("sha256", data, "hex");
 
 /** Compare decoded working-display pixels exactly outside the clock. Unsupported encodings
@@ -58,7 +58,7 @@ export function desktopFrameKey(bytes: Uint8Array): string {
   for (const x of pairs) {
     for (let y = 784; y < 794; y++) {
       const start = y * stride + 1 + x * 3;
-      rows.fill(0, start, start + 18 * 3);
+      rows.fill(0, start, start + 20 * 3);
     }
   }
   return "desktop:" + hash(rows);

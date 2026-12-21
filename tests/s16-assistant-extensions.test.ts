@@ -452,7 +452,7 @@ test("a ticking toolbar permits application input only, never evidence of progre
     const green = (x: number, y: number) => y * 3841 + 2 + x * 3;
     if (clock) for (const x of [288, 289, 311, 312])
       for (const y of [783, 785, 789, 790, 794]) pixels[green(x, y)] = 170;
-    pixels[green(325, 788)] = tick;
+    for (const x of [267, 286, 290, 309, 313, 325, 332]) pixels[green(x, 788)] = tick;
   });
   expect(desktopFrameKey(display(1))).toBe(desktopFrameKey(display(2)));
   expect(desktopFrameKey(display(1))).not.toBe(desktopFrameKey(display(2, 1)));
