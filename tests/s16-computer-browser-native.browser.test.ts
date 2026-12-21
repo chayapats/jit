@@ -89,3 +89,23 @@ nativeTest("sortable headings expose their label and keep native approval and re
     expect(await page.evaluate(program)).toEqual({code:"computer_browser_stale"});
   } finally { await page.close(); }
 });
+
+nativeTest("delegated table clicks work without a pointer cursor and expose read-only sort metadata", async () => {
+  const page = await nativePage('<table><thead><tr><th><span>Due</span></th><th hidden>Hidden</th><th aria-sort="descending"><button>First Name</button></th></tr></thead></table>');
+  try {
+    await page.evaluate(() => document.querySelector("thead")!.addEventListener("click", event => {
+      const target = (event.target as Element).closest("th")!;
+      document.querySelector("th[aria-sort]")?.removeAttribute("aria-sort");
+      target.setAttribute("aria-sort", "ascending");
+    }));
+    const before = await page.evaluate(computerBrowserObservation) as { elements:{tag:string;name:string;ref:string}[];sorting: unknown[] };
+    expect(before.sorting).toEqual([{column:"First Name",direction:"descending"}]);
+    const headings = before.elements.filter(e=>e.tag==="th");
+    expect(headings.map(e=>e.name)).toEqual(["Due"]);
+    const facts = actionFacts(await page.evaluate(inspectBrowserTarget(headings[0]!.ref)));
+    const program = dispatchBrowserTarget(facts.ref, facts.revision, click);
+    expect(await page.evaluate(program)).toEqual({state:"sent"});
+    expect(await page.evaluate(computerBrowserObservation)).toMatchObject({sorting:[{column:"Due",direction:"ascending"}]});
+    expect(await page.evaluate(program)).toEqual({code:"computer_browser_stale"});
+  } finally { await page.close(); }
+});

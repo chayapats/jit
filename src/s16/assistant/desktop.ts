@@ -101,7 +101,7 @@ export function desktopTools(port: ConversationTools, message: string, resumed: 
       inputSchema: { ...schema, properties: { ...properties, kind: { type: "string", enum: allowed } } },
       description: definition.description + " Allowed operations: " + allowed.join(", ") + ". " +
         (task.url && !resumed ? "First call state, then navigate to " + task.url : "Start with state and read the current tab.") +
-        " Use the latest generation. Never supply tab. Read again after input. Stop at pending or yielded.",
+        " Use the latest generation. Never supply tab. Use sorting when present for the page-declared column and direction. A th may handle clicks through the table, even without a button. Headers are in document order and not necessarily interactive. Read again after input. Stop at pending or yielded.",
       async execute(value, context) {
         if (!guard) throw new AppError("harness_fenced");
         guard();
@@ -136,7 +136,7 @@ export function desktopTools(port: ConversationTools, message: string, resumed: 
           return { content: JSON.stringify({ state: "ready", generation: row.generation }) };
         } else if (row.state === "observed") {
           const location = new URL(row.url);
-          const next = Bun.CryptoHasher.hash("sha256", JSON.stringify([row.url, row.text]), "hex");
+          const next = Bun.CryptoHasher.hash("sha256", JSON.stringify([row.url, row.text, row.sorting]), "hex");
           if (awaitingChange && next !== awaitingChange) awaitingChange = "";
           fingerprint = next;
           uncertain = false;

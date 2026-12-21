@@ -355,7 +355,10 @@ export class ComputerBrowserRun {
             if (typeof e.ref === "string") this.#elements.set(id, { ref: e.ref, targetId: target! });
             return { id, tag: String(e.tag ?? "").slice(0,32), name: String(e.name ?? "").slice(0,128), type: String(e.type ?? "").slice(0,32) };
           });
-          const safe = { state: "observed", generation: ++this.#generation, tab: this.#tabId(target), url: observation.url.slice(0,4096), text: text.slice(0,12000), truncated: !!observation.truncated || text.length > 12000, elements };
+          const sorting = !Array.isArray(observation.sorting) ? [] : observation.sorting.slice(0,6).flatMap(v =>
+            typeof v?.column === "string" && (v.direction === "ascending" || v.direction === "descending")
+              ? [{ column: v.column.slice(0,80), direction: v.direction }] : []);
+          const safe = { ...(sorting.length ? { sorting } : {}), state: "observed", generation: ++this.#generation, tab: this.#tabId(target), url: observation.url.slice(0,4096), text: text.slice(0,12000), truncated: !!observation.truncated || text.length > 12000, elements };
           while (Buffer.byteLength(JSON.stringify(safe)) > computerBrowserSnapshotBytes) { safe.truncated = true; if (safe.text.length) safe.text = safe.text.slice(0,Math.floor(safe.text.length/2)); else safe.elements.pop(); }
           observed = safe;
         }
