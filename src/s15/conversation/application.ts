@@ -1,4 +1,5 @@
 import { assignmentSubject, assistantDelegation, assistantHelp, joinTools } from "../../s16/assistant/extensions";
+import { compactReference, methodObservation, taskReference } from "../../s16/assistant/continuity";
 import { workspaceTask } from "../../s16/assistant/workspace";
 import { computerPlan, type ComputerPlan } from "../../s16/assistant/computer-plan";
 import { desktopTask } from "../../s16/assistant/desktop";
@@ -1268,7 +1269,11 @@ export class ConversationApplication<OwnerActor, WorkContext> {
           current.excerptStart = findings.excerptStart;
         if (!(harness && current.delegation) && current.intent.kind !== "answer" && !evidence.some(item => !item.isError)) throw new AppError("result_unavailable");
         if (current.fileInputs) current.artifacts = this.options.files!.complete(work!, current, evidence);
-        if (current.memory) { const retained = this.options.memory?.complete(work!, id, output.text); if (retained?.length) current.memory.retained.push(...retained); }
+        if (current.memory) {
+          const lesson = harness?.assistant ? methodObservation(current, evidence, !!findings?.partial) : undefined;
+          const retained = this.options.memory?.complete(work!, id, output.text, lesson);
+          if (retained?.length) current.memory.retained.push(...retained);
+        }
         if (current.memory && current.artifacts?.length) this.options.memory?.artifacts?.(work!, id, current.artifacts);
         current.state = "completed"; current.code = current.intent.hold ? "owner_start_required" : findings?.partial ? "partial_result" : null; current.result = output.text; current.usage = output.usage; current.revision++;
         this.store.save(current); this.options.screenOutcomes?.delivered(current); this.store.event(current, "result", this.clock.now());
@@ -1339,7 +1344,11 @@ export class ConversationApplication<OwnerActor, WorkContext> {
       // only with an existing current packet, precise ancestry and a final per-send disclosure check.
       if (value.fileInputs && (!value.fileMemory || !this.options.memory?.fileContract)) continue;
       // A fresh harness answer may consume only history whose original memory dependency we can carry.
-      if (this.options.harness && (!value.memory || !this.options.memory?.guardHistory || value.fileInputs)) continue;
+      const personal = this.options.harness?.assistant && !request.group && !request.delegation && !request.routine;
+      if (personal && (value.group || value.delegation || value.routine || value.decision || value.githubTarget)) continue;
+      const sameFiles = personal && value.fileMemory && (!value.fileInputs?.length || request.fileMemory &&
+        canonical(value.fileInputs) === canonical(request.fileInputs ?? []));
+      if (this.options.harness && (!value.memory || !this.options.memory?.guardHistory || value.fileInputs && !sameFiles)) continue;
       const ownerCommand = JSON.parse(row.command_json) as ConversationCommand;
       if (this.options.memory && (!this.options.memory.allowHistory(ownerCommand.requestId, ownerCommand.text) || !this.options.memory.allowHistory(row.id, ownerCommand.text))) continue;
       if (value.memory && this.options.memory?.history && !this.options.memory.history(work, row.id, ownerCommand.text)) continue;
@@ -1355,6 +1364,18 @@ export class ConversationApplication<OwnerActor, WorkContext> {
         try { this.publication(value); next.push({ role: "assistant", text: value.result }); }
         catch { /* Withdrawn/unpublishable retained answers are not interpretation context. */ }
       }
+      if (personal && value.state === "completed" && answeredBefore && value.research &&
+          (!value.actions.length || value.research.report && value.artifacts?.length) &&
+          !value.skillUses?.length && (!value.code || value.code === "partial_result")) {
+        try {
+          this.publication(value);
+          // Keep detailed observations inside the original resource boundary.
+          // A follow-up can refer to the delivered artifact, never open or re-send it from history.
+          const summary = taskReference(value, this.store.evidence(row.id));
+          next.push({role:"assistant", text:summary});
+        } catch { continue; }
+      }
+      if (personal) for (const item of next) item.text = compactReference(item.text, item.role === "owner" ? 720 : 1500);
       const size = Buffer.byteLength(JSON.stringify(next));
       // Leave room for the owner message and sourced memory in a bounded stdio prompt.
       if (bytes + size > (this.options.harness ? 4096 : 16384)) continue;

@@ -48,7 +48,9 @@ export function createConversationMemory(memory: MemoryService, files?: Conversa
       const messages = request.computerContinuation ? [] : [{ command: request.command, at: request.receipt.receivedAt }];
       if (!request.computerContinuation && request.interpretationRequest.requestId !== request.command.requestId) messages.push({ command: request.interpretationRequest, at: ingress?.receivedAt ?? request.receipt.receivedAt });
       const retained = scope ? messages.flatMap(({ command, at }) => memory.retain(current, { id: memoryId(`message_${command.requestId}`), text: command.text, origin: { kind: "owner_message", id: command.requestId, conversationId: request.receipt.conversationId, at }, scope, resources: pins.map(pin => pin.resource).filter((pin, index, all) => all.findIndex(other => other.id === pin.id) === index), parents: [], ...(pins.length ? { filePins: pins } : {}) })) : [];
-      const packet = memory.prepare(current, request.receipt.rootRequestId, request.intent.instruction, pins);
+      const topic = request.research?.workspace ? " VM file verification" : request.research?.desktop ? " screen" : "";
+      const query = topic ? request.intent.instruction.slice(0, 4000).toWellFormed() + topic : request.intent.instruction;
+      const packet = memory.prepare(current, request.receipt.rootRequestId, query, pins);
       // Schway receives the complete owner instruction regardless of memory ranking. Its retained
       // claims must fence the reply even when they are absent from the bounded ranked source subset.
       memory.include(current, packet.id, retained.map(claim => claim.id));
@@ -70,10 +72,17 @@ export function createConversationMemory(memory: MemoryService, files?: Conversa
       memory.include(current, request.receipt.rootRequestId, retained.map(claim => claim.id));
       return retained.map(claim => ({ id: claim.id, kind: claim.kind, category: claim.category, source: claim.provenance.origin }));
     },
-    complete(work, requestId, text) {
+    complete(work, requestId, text, method) {
       const current = context(work, requestId), packet = memory.derivative(current, requestId), authority = memory.options.team.guard(current), scope = memory.options.retention(authority);
       const retained = files && scope && packet.filePins?.length && memory.retainGeneratedFiles(current, requestId) ? memory.retain(current, { id: `reply_claims_${digest(requestId)}`, text, origin: { kind: "work", id: requestId, conversationId: conversations.get(requestId) ?? null, at: memory.now() }, scope, resources: authority.request.resources, parents: packet.claimIds, filePins: packet.filePins, ...(packet.dataRefs?.length ? { dataRefs: packet.dataRefs } : {}) }, extractMemory(text).map(candidate => ({ ...candidate, kind: "inference" as const }))) : [];
       if (retained.length) memory.include(current, requestId, retained.map(claim => claim.id));
+      if (method && scope?.kind === "bot" && !packet.filePins?.length && !packet.dataRefs?.length) {
+        const origin = { kind: "work" as const, id: requestId, conversationId: conversations.get(requestId) ?? null, at: memory.now() };
+        const lesson = memory.retain(current, { id: memoryId("method_" + requestId), text: method, origin, scope,
+          resources: authority.request.resources, parents: packet.claimIds },
+          [{kind:"inference", category:"working_knowledge", text:method, quote:method}]);
+        retained.push(...lesson);
+      }
       memory.derive(current, requestId, { id: memoryDerivativeId("summary", requestId), kind: "summary", text, workId: work.authority.id });
       return retained.map(claim => ({ id: claim.id, kind: claim.kind, category: claim.category, source: claim.provenance.origin }));
     },

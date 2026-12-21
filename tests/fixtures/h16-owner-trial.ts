@@ -38,7 +38,7 @@ export async function trialFixture(origin = "http://localhost:3099", reader?: im
   };
   const vault = new ConnectionVault(join(root, "vault"), { forbidden: [join(root, "runtime")] });
   const state = { generation: 1, now: clock?.now() ?? Date.now(), balance: "0.00", account: "personal", user: "person",
-    formats: [] as unknown[], interpretationReply: undefined as string | undefined,
+    memory: "", formats: [] as unknown[], interpretationReply: undefined as string | undefined,
     quota: false, matched: true, negotiated: true, rollingCredits: false, checks: 0, turns: 0, choices: [] as string[], drop: false, downgrade: false, lost: false,
     childCalls: [] as { tool: string; arguments: object }[], mcpCalls: 0, appLink: "first", answer: "Synthetic answer", assistant: !!reader, offers: [] as string[][], publicQueries: [] as string[], webEvents: "normal", batch: false, missingHost: false, history: [] as string[], rpcResults: [] as number[], lastInput: "", retain: false, instruction: "", calls: [] as { tool: string; arguments: object }[], successes: [] as boolean[], warning: {} as Record<string, unknown>, moderation: {} as Record<string, unknown> };
   const host: CodexLoginHost = {
@@ -118,6 +118,7 @@ export async function trialFixture(origin = "http://localhost:3099", reader?: im
           return;
         }
         state.instruction = prompt.instruction;
+        state.memory = prompt.data.memory ?? "";
         state.history = prompt.history.map((item: {text: string}) => item.text);
         if (!prompt.data.purposes) state.lastInput = prompt.owner;
         const delta = prompt.data.purposes ? state.interpretationReply ?? JSON.stringify({ intent: "answer", purposeId: "owner_requested_work",
