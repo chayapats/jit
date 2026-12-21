@@ -1,7 +1,7 @@
 import { createInterface } from "node:readline";
 
 // Deliberately scripted peer. No provider SDK, credentials, network or shell.
-const scenario = process.argv[2];
+const scenario = process.argv[2] ?? "";
 const lines = createInterface({ input: process.stdin });
 const emit = (frame: unknown) => process.stdout.write(JSON.stringify(frame) + "\n");
 const threadId = "thread-a", turnId = "turn-a";
@@ -9,6 +9,14 @@ const scope = { threadId, turnId, itemId: "shared" };
 const notify = (method: string, params: object) => emit({ method, params });
 const completed = (status = "completed") => notify("turn/completed", { threadId, turn: { id: turnId, status, error: null } });
 const turn = { id: turnId, status: "inProgress" };
+function reconnect() {
+  const detail = { responseStreamDisconnected: { httpStatusCode: scenario === "retry-denied" ? 401 : null } };
+  notify("error", { threadId, turnId: scenario === "retry-wrong" ? "unrelated" : turnId,
+    willRetry: scenario !== "retry-false",
+    error: {message:"private-detail", additionalDetails:null, misalignment:null,
+      codexErrorInfo:scenario === "retry-quota" ? "usageLimitExceeded" : detail} });
+}
+
 let initialized = false, phase = 0;
 function check(ok: boolean) { if (!ok) process.exit(4); }
 
@@ -26,7 +34,7 @@ for await (const line of lines) {
       if (scenario === "lost-init") process.exit(1);
       if (scenario === "unknown-rpc") { emit({ id, method: "unknown/request", params: {} }); continue; }
       if (scenario === "rpc-error") { emit({ id, error: { message: "private-error" } }); continue; }
-      reply({ userAgent: scenario === "bad-version" ? "jit_h16/0.177.40 " : "jit_h16/0.177.4 (test)" });
+      reply({ codexHome:"/test", userAgent: scenario === "bad-version" ? "jit_h16/0.177.40 " : "jit_h16/0.177.4 (test)" });
       if (scenario === "duplicate-reply") reply({});
       break;
     case "initialized":
@@ -36,14 +44,14 @@ for await (const line of lines) {
     case "account/read":
       check(initialized && ++phase === 2 && params.refreshToken === false);
       notify("configWarning", { summary: "private-warning" });
-      reply({ account: { type: scenario === "api" ? "apiKey" : "chatgpt" }, userId: scenario === "switch" ? "other" : "user", requiresOpenaiAuth: true });
+      reply({ workspaceRouting:{backendOrigin:"https://chatgpt.com",accountRoutingOverride:"NO_CONSTRAINT",chatgptAccountId:"test"}, account: { planType:"plus", type: scenario === "api" ? "apiKey" : "chatgpt" }, userId: scenario === "switch" ? "other" : "user", requiresOpenaiAuth: true });
       break;
     case "thread/start":
       check(++phase === 3 && params.ephemeral && params.approvalPolicy === "on-request" && params.approvalsReviewer === "user" &&
         params.sandbox === "read-only" && params.model === "fixture-model" && params.cwd === "/sandbox");
-      check(params.environments.length === 0 && params.dynamicTools.length === 0 && params.config.features.shell_tool === false);
+      check(params.environments.length === 0 && params.dynamicTools.length === (scenario.startsWith("screen-") ? 1 : 0) && params.config.features.shell_tool === false);
       const env = scenario === "hidden-env" ? null : scenario === "implicit-env" ? [{ environmentId: "local" }] : [];
-      reply({ ...params, thread: { id: threadId, ephemeral: true, environments: env },
+      reply({ ...params, reasoningEffort:"high", thread: { id: threadId, ephemeral: true, environments: env },
         runtimeWorkspaceRoots: scenario === "extra-root" ? ["/sandbox"] : [], instructionSources: scenario === "instructions" ? ["extra"] : [],
         approvalsReviewer: scenario === "auto" ? "auto_review" : "user",
         sandbox: { type: scenario === "full" ? "dangerFullAccess" : "readOnly", networkAccess: scenario === "network" } });
@@ -56,6 +64,13 @@ for await (const line of lines) {
       reply({ turn });
       if (scenario !== "early") notify("turn/started", { threadId, turn });
       if (scenario === "interrupt" || scenario === "terminal-first" || scenario === "late-complete") continue;
+      if (scenario.startsWith("retry-")) reconnect();
+      if (scenario.startsWith("screen-")) {
+        emit({ id: 88, method: "item/tool/call", params: { threadId, turnId, namespace:null, tool:"computer_use",
+          callId:"frame", arguments: {action:scenario === "screen-input" ? "click" : "screenshot"} } });
+        if (scenario === "screen-pending") reconnect();
+        continue;
+      }
       if (scenario === "reroute") { notify("model/rerouted", { threadId }); continue; }
       if (scenario === "wrong-turn") { notify("turn/completed", { threadId, turn: { id: "other", status: "completed" } }); continue; }
       if (scenario === "wrong-thread") { notify("item/agentMessage/delta", { ...scope, threadId: "other", delta: "private" }); continue; }
@@ -99,6 +114,13 @@ for await (const line of lines) {
       completed(scenario === "late-complete" ? "completed" : "interrupted");
       break;
     case undefined:
+      if (scenario.startsWith("screen-")) {
+        check(id === 88 && result.success);
+        reconnect();
+        notify("item/agentMessage/delta", { ...scope, delta: "observed" });
+        completed();
+        break;
+      }
       if (scenario === "lost-reply") process.exit(1);
       check(scenario === "callbacks");
       if (phase === 4) check(id === 2 && result.decision === "decline");

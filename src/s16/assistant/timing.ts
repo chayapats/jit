@@ -1,7 +1,8 @@
+import type { TransportEvent } from "../harness/codex";
 import type { HarnessStage } from "../../s15/conversation/types";
 
 type Phase = HarnessStage | "preparation" | "finalResponse";
-export type HarnessTiming = { ms: Partial<Record<Phase,number>>; totalMs: number; toolWaits: number };
+export type HarnessTiming = { ms: Partial<Record<Phase,number>>; totalMs: number; toolWaits: number; reconnects?: number; transportFailure?: Exclude<TransportEvent,"reconnecting"> };
 
 /** Non-overlapping elapsed times for one worker admission. The final model
  * interval includes transport and any remaining reasoning. No tool arguments,
@@ -10,6 +11,7 @@ export type HarnessTiming = { ms: Partial<Record<Phase,number>>; totalMs: number
 export function phaseTimer(now: () => number) {
   const start = now();
   let phase: Phase = "preparation", since = start, toolWaits = 0;
+  let reconnects = 0, failure: HarnessTiming["transportFailure"];
   const ms: HarnessTiming["ms"] = {};
   function mark(next?: Phase) {
     const end = Math.max(since,now());
@@ -21,9 +23,13 @@ export function phaseTimer(now: () => number) {
   }
   return {
     mark,
+    transportEvent(event: TransportEvent) {
+      if (event === "reconnecting") reconnects++;
+      else failure ??= event;
+    },
     finish(): HarnessTiming {
       mark();
-      return {ms:{...ms},totalMs:since-start,toolWaits};
+      return {ms:{...ms},totalMs:since-start,toolWaits, ...(reconnects ? {reconnects} : {}), ...(failure ? {transportFailure:failure} : {})};
     },
   };
 }

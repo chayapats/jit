@@ -541,6 +541,7 @@ export function openCodexChat(options: {
           input.stage?.("turn_ack");
           return images[0];
         } } : {}),
+        ...(host.assistant && input.transportEvent ? {transportEvent:input.transportEvent} : {}),
         onHandshake: () => input.stage?.("handshake"),
         ...(host.assistant ? { startupMs: Math.min(15000, limit.activeMs) } : {}),
         ...(host.assistant && request.routine && request.phase === "interpretation" ? { routineInterpretation: true } : {}),
@@ -558,6 +559,14 @@ export function openCodexChat(options: {
       let checked = false, missing = false;
       let terminal = false, result = "", item: string | undefined, readRequests = 0;
       for await (const event of session.events) {
+        if (event.type === "reconnecting") {
+          // Charge prior deltas but never publish an abandoned answer prefix.
+          budget.guard(actor);
+          guard();
+          result = "";
+          item = undefined;
+          continue;
+        }
         if (event.type === "request") throw new AppError("harness_permission_blocked");
         if (event.type === "tool") {
           const definition = tools?.definitions.find(d => d.name === event.call.name);

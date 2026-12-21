@@ -21,6 +21,7 @@ export type HarnessEvent = HarnessScope & HarnessObservation & {
 /** Data before adding the protected correlation fields. */
 export type HarnessObservation =
   | { type: "started" }
+  | { type: "reconnecting" }
   | { type: "text"; itemId: string; delta: string }
   | { type: "tool"; call: HarnessToolCall }
   | { type: "request"; request: HarnessRequest }

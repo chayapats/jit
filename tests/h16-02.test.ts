@@ -9,12 +9,14 @@ import type { HarnessEvent, HarnessSession } from "../src/s16/harness/session";
 
 const active = new Set<ChildProcessWithoutNullStreams>();
 afterEach(() => { for (const child of active) child.kill("SIGKILL"); });
-function open(scenario: string, timeoutMs = 5000, signal = new AbortController().signal, startupMs?: number) {
+function open(scenario: string, timeoutMs = 5000, signal = new AbortController().signal, startupMs?: number, events?: string[]) {
   const child = spawn(process.execPath, [join(import.meta.dir, "fixtures/h16-stdio.ts"), scenario],
     { stdio: "pipe", env: {}, cwd: import.meta.dir });
   active.add(child);
   child.on("close", () => active.delete(child));
   return openCodexSession({ child, instanceId: "service", attemptId: "work", cwd: "/sandbox", userId: "user",
+    ...(scenario.startsWith("screen-") ? {connection:{accountId:"test",home:"/test",plan:"plus",effort:"high"},tools:[{name:"computer_use",description:"Observe a fixture",inputSchema:{}}]} : {}),
+    ...(events ? {transportEvent:(event:string)=>events.push(event)} : {}),
     model: "fixture-model", timeoutMs, signal, ...(startupMs ? { startupMs } : {}) });
 }
 async function collect(session: HarnessSession) {
@@ -169,3 +171,40 @@ test("assistant startup deadlines independently fence stalled negotiation and a 
   } finally { await session.close(); }
   expect(active.size).toBe(0);
 }, 5000);
+
+test("a native reconnect keeps a single acknowledged turn and never dispatches the observation again", async () => {
+  const signals: string[] = [];
+  const session = await open("screen-read",5000,undefined,undefined,signals);
+  await session.startTurn("hello");
+  const events: string[] = [];
+  for await (const event of session.events) {
+    events.push(event.type);
+    if (event.type === "tool") session.toolResult!(event.call,"observed",true);
+  }
+  await session.close();
+  expect(events).toEqual(["started","tool","reconnecting","text","terminal"]);
+  expect(signals).toEqual(["reconnecting"]);
+});
+
+test("only the enrolled matching turn can accept an explicit transient retry before input", async () => {
+  const codes: string[] = [];
+  const ok = await open("retry-ok",5000,undefined,undefined,codes);
+  await ok.startTurn("hello");
+  expect((await collect(ok)).map(e=>e.type)).toEqual(["started","reconnecting","text","terminal"]);
+  await ok.close();
+  expect(codes).toEqual(["reconnecting"]);
+  await expect(lose(await open("retry-ok"))).rejects.toThrow("harness_outcome_unknown");
+  for (const mode of ["retry-wrong","retry-false","retry-quota","retry-denied","screen-pending","screen-input"]) {
+    const reasons: string[] = [];
+    const session = await open(mode,5000,undefined,undefined,reasons);
+    const run = async () => {
+      await session.startTurn("hello");
+      for await (const e of session.events) {
+        if (e.type === "tool" && mode === "screen-input") session.toolResult!(e.call,"sent",true);
+      }
+    };
+    await expect(run()).rejects.toThrow("harness_outcome_unknown");
+    await session.close();
+    expect(reasons).toEqual(["provider_error"]);
+  }
+});

@@ -301,6 +301,7 @@ export interface ConversationHarness<WorkContext> {
     history: readonly { role: "owner" | "assistant"; text: string }[];
     memory?: string | undefined;
     guard(payload: string): void;
+    transportEvent?(event: import("../../s16/harness/codex").TransportEvent): void;
     stage?(value: HarnessStage, retry?: boolean): void;
     computerSelection?: true;
     previousPin?: string | undefined;

@@ -1029,7 +1029,7 @@ export class ConversationApplication<OwnerActor, WorkContext> {
       if (chooseComputer && ownerInstructionText(request.command.text)) {
         // Isolate the choice from history, memory, page content and tools. Only the controller
         // can resolve a workspace, request policy admission and bind the actual computer below.
-        const selection = await harness.run({ stage, work: work!, request, signal: abort.signal,
+        const selection = await harness.run({ stage, ...(timing ? {transportEvent:timing.transportEvent} : {}), work: work!, request, signal: abort.signal,
           computerSelection: true, history: [], guard: payload => {
             guard("model");
             if (!this.options.guardInterpretation) throw new AppError("disclosure_changed");
@@ -1077,7 +1077,7 @@ export class ConversationApplication<OwnerActor, WorkContext> {
           interpreted = { text: JSON.stringify({ intent: "answer", purposeId: purposes[0], resourceIds: [], access: "read", subject: null }) };
         } else {
           historySent = true;
-          const result = await harness.run({ stage, work: work!, request, signal: abort.signal, history, guard: payload => {
+          const result = await harness.run({ stage, ...(timing ? {transportEvent:timing.transportEvent} : {}), work: work!, request, signal: abort.signal, history, guard: payload => {
             guard("model");
             const files = this.options.memory?.guardHistory?.(work!, interpretationContext.fragments) ?? [];
             const data = this.options.memory?.guardDataHistory?.(work!, interpretationContext.fragments) ?? [];
@@ -1326,7 +1326,7 @@ export class ConversationApplication<OwnerActor, WorkContext> {
               canonical(row.authority.resources) !== canonical(request.authority!.resources)) return [];
           try { this.publication(row); return [ownerInstructionText(row.command.text)]; } catch { return []; }
         })) : undefined;
-      const answer = harness ? await harness.run({ stage, work: work!, request, history, priorTable, memory: omitMemory ? undefined : memory?.section,
+      const answer = harness ? await harness.run({ stage, ...(timing ? {transportEvent:timing.transportEvent} : {}), work: work!, request, history, priorTable, memory: omitMemory ? undefined : memory?.section,
         ...(previous ? { previousAnalysis: {parameters:previous.parameters, observed:previous.observed} } : {}),
         ...(publicTools ? { tools: { definitions, public: publicTools } } : research ? { tools: { definitions, research } } : (coordinate || borrowed?.length) && definitions.length ? { tools: { definitions } } : {}),
         signal: abort.signal, previousPin, continuationSection, screenOutcomes, guard: () => guard("model") }) : null;
