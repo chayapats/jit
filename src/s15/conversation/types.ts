@@ -131,6 +131,8 @@ export interface ConversationTool {
 }
 /** Work-scoped VM/broker session. Its tools must guard actual I/O after waits and retain their own effect claims. */
 export interface ConversationTools {
+  /** Optional placement snapshot for the first owner-bound S16 navigation only. */
+  initialBrowserGeneration?: number;
   /** Optional host-only dispatcher bound to this exact enrolled guest. Never in the provider catalog. */
   visual?: import("../../s16/assistant/computer-use").VisualPort;
   native?(task: import("../../s16/assistant/native").NativeTask): Promise<void>;

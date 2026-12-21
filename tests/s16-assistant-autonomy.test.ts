@@ -415,3 +415,42 @@ test("compact browser observations retain a long table and bind inputs only to t
   expect(sent).toHaveLength(1);
   expect(tools.finish("Observed the target").partial).toBe(false);
 });
+
+test("revisiting an earlier table order permits a distinct column but never a replay on fresh IDs", async () => {
+  let generation = 27;
+  const clicked: string[] = [], url = "https://example.org/reports";
+  const tools = desktopTools({ initialBrowserGeneration: generation, async cancel() {}, async close() {},
+    tools: [{ access: "reversible_write", definition: {
+      name: "computer_browser", description: "browser", inputSchema: {}, execution: "exclusive", effect: "mutating",
+      async execute(value) {
+        const op = value as { kind: string; target: string; generation: number };
+        expect(op.generation).toBe(generation);
+        generation++;
+        if (op.kind === "click") {
+          clicked.push(op.target.endsWith("0") ? "Sales" : "Company");
+          return { content: JSON.stringify({ state: "ok", generation }) };
+        }
+        const direction = clicked.length === 1 ? "ascending" : "descending";
+        return { content: JSON.stringify({ state: "observed", generation, url, text: direction,
+          sorting: [{ column: "Sales", direction }], elements: ["Sales", "Company"].map((name, i) => ({
+            tag: "button", name, id: "el_" + String(generation * 10 + i).padStart(32, "0"),
+          })) }) };
+      },
+    } }] }, "Open the reports and sort by sales then company", false, {mode: "operate", url});
+  tools.bind(() => {});
+  const call = (args: object) => tools.tools[0]!.definition.execute(args,
+    { workspace: { root: "/empty", launchCwd: "/empty", extraRoots: [] }, signal: new AbortController().signal });
+  expect((await call({kind: "navigate", url: "https://example.org/other"})).isError).toBe(true);
+  let page = JSON.parse((await call({kind: "navigate", url})).content);
+  const click = (i: number) => call({kind: "click", generation, target: page.elements[i].id});
+  for (let i = 0; i < 2; i++) {
+    expect((await click(0)).isError).toBeFalsy();
+    page = JSON.parse((await call({kind: "read", generation})).content);
+  }
+  expect((await click(0)).isError).toBe(true);
+  expect((await click(1)).isError).toBeFalsy();
+  page = JSON.parse((await call({kind: "read", generation})).content);
+  expect((await click(0)).isError).toBe(true);
+  expect(clicked).toEqual(["Sales", "Sales", "Company"]);
+  expect(tools.finish("done").partial).toBe(true);
+});

@@ -682,7 +682,8 @@ export async function composeS15(options: S15CompositionOptions) {
             input: () => disclosure.vmInput(actor, vm), output: () => disclosure.vmOutput(actor, vm),
           }) };
         })() : undefined;
-        return { ...(visual ? { visual } : {}), ...(native ? { native } : {}), tools: run.tools(), completionHold: () => run.completionHold(), close: () => run.close() };
+        return { ...(options.codexChat?.assistant ? { initialBrowserGeneration: run.initialGeneration } : {}),
+          ...(visual ? { visual } : {}), ...(native ? { native } : {}), tools: run.tools(), completionHold: () => run.completionHold(), close: () => run.close() };
       } } : {}) }) };
     const githubPorts = new Map<string, ConversationToolPort<ConversationPolicyWork>>();
     // Repository ports follow the live selection; each stays scoped to its one repository resource.

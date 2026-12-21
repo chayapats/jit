@@ -64,6 +64,8 @@ export class ComputerBrowser {
 }
 
 export class ComputerBrowserRun {
+  /** Frozen at placement. A disconnect advances the live generation and invalidates this hint. */
+  readonly initialGeneration: number;
   #lease: Lease | null = null;
   #opening: AbortController | null = null;
   #generation = 1;
@@ -77,7 +79,7 @@ export class ComputerBrowserRun {
   readonly #abort = () => this.close();
   readonly #settling = new Set<Promise<void>>();
   constructor(readonly controller: ComputerBrowser, readonly vm: string, readonly guard: () => void, readonly signal: AbortSignal, readonly disclosure?: { input(): void; output(): void }, readonly context?: BrowserCardContext) {
-    this.#generation = Math.max(1, controller.options.generation?.(vm) ?? 1);
+    this.initialGeneration = this.#generation = Math.max(1, controller.options.generation?.(vm) ?? 1);
     signal.addEventListener("abort", this.#abort, { once: true }); if (signal.aborted) this.close();
   }
   disconnect(): void {

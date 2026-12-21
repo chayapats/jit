@@ -349,3 +349,13 @@ test("an implicit current-tab read ignores discovery order and refuses ambiguous
   f.tabs[1]!.title="Visible";
   await expect(f.run().execute({kind:"read",generation:1})).rejects.toMatchObject({code:"computer_browser_unavailable"});
 });
+
+test("a direct first navigation cannot use the frozen generation after invalidation", async () => {
+  const f = fixture(), run = f.run();
+  const first = run.initialGeneration;
+  f.browser.invalidate("vm1");
+  expect(run.initialGeneration).toBe(first);
+  await expect(run.execute({ kind: "navigate", url: "https://public.org/new", generation: first }))
+    .rejects.toMatchObject({ code: "computer_browser_stale" });
+  expect(f.sent.some(row => row.method === "Page.navigate")).toBe(false);
+});

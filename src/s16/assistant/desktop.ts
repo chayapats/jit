@@ -94,7 +94,11 @@ export function desktopTools(port: ConversationTools, message: string, resumed: 
   let opened = !task.url || resumed, uncertain = false, observed = false, lastOrigin = "";
   let lastPage = "", fingerprint = "", awaitingChange = "";
   let operated = false;
-  const targets = new Map<string, string>();
+  const targets = new Map<string, { id: string; control: string }>();
+  const direct = !!plan && !resumed && !!task.url && Number.isSafeInteger(port.initialBrowserGeneration) &&
+    port.initialBrowserGeneration! > 0;
+  let first = true;
+  let lastInput = "";
   const sent = new Set<string>();
   // Fresh input receipts must be followed by a new observation before a completion can be published.
   const remaining = new Set(resumed || plan ? [] : task.inputs);
@@ -126,7 +130,8 @@ export function desktopTools(port: ConversationTools, message: string, resumed: 
       definition: { ...definition,
       inputSchema: { ...schema, properties: { ...properties, kind: { type: "string", enum: allowed } } },
       description: definition.description + " Allowed operations: " + allowed.join(", ") + ". " +
-        (task.url && !resumed ? "First call state, then navigate to " + task.url : "Start with state and read the current tab.") +
+        (direct ? "Direct navigate: first call only {kind:'navigate',url:'" + task.url + "'}. Skip state. Initial generation is bound by the host." :
+          task.url && !resumed ? "First call state, then navigate to " + task.url : "Start with state and read the current tab.") +
         " Use the latest generation. Never supply tab. Navigate returns text and current element IDs. Use elements[].id verbatim as target. Use sorting for declared order. A th may handle delegated clicks but need not be interactive. After input use read before find or another input. Stop at pending or yielded.",
       async execute(value, context) {
         if (!guard) throw new AppError("harness_fenced");
@@ -143,15 +148,19 @@ export function desktopTools(port: ConversationTools, message: string, resumed: 
         // Never let text from memory, a prior message or the page become form input.
         if ((kind === "type" || kind === "select") && (typeof op.value !== "string" || !op.value || !message.includes(op.value) ||
             /[\r\n@]|\d{6}|password|token|secret|รหัส/iu.test(op.value))) return denied();
-        // Handles can be reissued across reads. Require a changed observation before the same input.
-        const key = fingerprint + JSON.stringify([kind, op.value]);
-        if (input && sent.has(key)) return denied();
-        let resolved = value;
-        if (input && typeof op.target === "string") {
-          const original = targets.get(op.target);
-          if (!original) return denied();
-          resolved = { ...op, target: original };
-        }
+        // Fresh IDs never make a repeated action safe. A return to a previously
+        // seen table order can legitimately require a different column, though.
+        const target = input && typeof op.target === "string" ? targets.get(op.target) : undefined;
+        if (input && op.target !== undefined && !target) return denied();
+        const action = JSON.stringify([kind, op.value]);
+        const key = fingerprint + JSON.stringify([action, kind === "click" ? target?.control : null]);
+        if (input && (sent.has(key) || awaitingChange && action === lastInput)) return denied();
+        // Only the exact requested first URL can use the frozen placement generation.
+        // The browser still checks it under a fresh ticket before dispatch.
+        const resolved = target ? { ...op, target: target.id } :
+          first && direct && kind === "navigate" && op.generation === undefined ?
+            { ...op, generation: port.initialBrowserGeneration } : value;
+        first = false;
         uncertain = input || kind === "navigate";
         const result = await definition.execute(resolved, context);
         guard();
@@ -192,11 +201,15 @@ export function desktopTools(port: ConversationTools, message: string, resumed: 
             if (!element.type) delete element.type;
           }
           fitObservation(row);
-          for (const [i, element] of row.elements.entries()) targets.set(element.id, originalIds[i]!);
+          for (const [i, element] of row.elements.entries()) targets.set(element.id, {
+            id: originalIds[i]!, control: row.sorting?.length && (element.tag === "th" || element.tag === "button") ?
+              JSON.stringify([element.tag, element.type, element.name]) : "",
+          });
           return { content: JSON.stringify(row) };
         } else if (row.state === "ok" && input) {
           targets.clear();
           sent.add(key);
+          lastInput = action;
           awaitingChange = fingerprint;
           operated = true;
           remaining.delete(kind);
