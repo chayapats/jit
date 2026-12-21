@@ -4,14 +4,14 @@ import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 import type { Locale } from "../../../src/i18n";
 import type { ClientBootstrap, ClientSnapshot, ClientRoutineDetail } from "../../../src/s16/client";
 import { MobileCommands } from "../../../src/s16/mobile/commands";
-import { emptyMobileConfiguration, mobileConfiguration, mobileLink, type MobileConfiguration } from "../../../src/s16/mobile/configuration";
+import { emptyMobileConfiguration, mobileConfiguration, mobileLink, mobileServiceAddress, type MobileConfiguration } from "../../../src/s16/mobile/configuration";
 import { MobileDrafts } from "../../../src/s16/mobile/drafts";
 import { MobileNotifications } from "../../../src/s16/mobile/notifications";
 import { MobileVoice } from "../../../src/s16/mobile/voice";
 import { MobileWork, type MobileWorkItem } from "../../../src/s16/mobile/work";
 import { nativeNoticeTarget, type NativeNotice } from "../../../src/s16/mobile/notices";
 import type { MobileProjection, MobileSession } from "../../../src/s16/mobile/session";
-import { mobileOrigin, mobileServiceId } from "../../../src/s16/mobile/transport";
+import { mobileServiceId } from "../../../src/s16/mobile/transport";
 import { Conversation, statusKey } from "./Conversation";
 import { NativeFiles, clearPickerStaging, nativeActive } from "./files";
 import { createNativeSession, installNativeCrypto, nativeStore } from "./native";
@@ -53,6 +53,8 @@ function Work({ ui, session, bootstrap, open, onFailure }: { ui: Ui; session: Mo
 export default function Application() {
   const [configuration, setConfiguration] = useState<MobileConfiguration>(emptyMobileConfiguration), config = useRef(configuration), writes = useRef(Promise.resolve());
   const [locale, setLocale] = useState<Locale>("th"), [origin, setOrigin] = useState(""), [password, setPassword] = useState(""), [loaded, setLoaded] = useState(false);
+  const [addressChecked, setAddressChecked] = useState(false);
+  const address = useMemo(() => mobileServiceAddress(origin), [origin]);
   const [session, setSession] = useState<MobileSession | null>(null), active = useRef<MobileSession | null>(null), instance = useRef(0), connecting = useRef(false);
   const [page, setPage] = useState<Page>("chats"), [error, setError] = useState<string | null>(null), [licenses, setLicenses] = useState(false);
   const pendingLink = useRef<ReturnType<typeof mobileLink>>(null), pendingNotice = useRef<Readonly<NativeNotice> | null>(null), [routineId, setRoutineId] = useState<string | null>(null), ui = useUi(locale);
@@ -118,10 +120,13 @@ export default function Application() {
     return () => { live = false; listener.remove(); };
   }, [loaded, adopt, save]);
   async function connect() {
-    if (connecting.current || !lifecycle.native.active || !loaded) return; connecting.current = true; setError(null);
+    if (connecting.current || !lifecycle.native.active || !loaded) return;
+    if (!address) { setAddressChecked(true); return; }
+    if (!password) return;
+    connecting.current = true; setError(null); setOrigin(address);
     const entered = password; setPassword(""); let next: MobileSession | null = null;
     try {
-      next = createNativeSession(mobileOrigin(origin)); adopt(next); await next.signIn(entered); if (active.current !== next) return;
+      next = createNativeSession(address); adopt(next); await next.signIn(entered); if (active.current !== next) return;
       const id = await mobileServiceId(next.transport.origin), services = config.current.services.filter(service => service.id !== id);
       if (services.length >= 8) throw Object.assign(Error(), { code: "mobile_service_limit" });
       await save({ contract: "s16-mobile-configuration/v1", locale, selected: id, services: [...services, { id, origin: next.transport.origin }] });
@@ -153,9 +158,14 @@ export default function Application() {
       : frame.phase === "unavailable" ? <View style={ui.styles.content}><UiText ui={ui}>{ui.t("s16.mobile.reconnect")}</UiText><Button ui={ui} label={ui.t("s16.desktop.reconnect")} onPress={() => { void session?.restore().catch(() => {}); }} /><Button ui={ui} secondary label={ui.t("s16.mobile.changeService")} onPress={() => { adopt(null); setPassword(""); }} /></View>
       : !ready ? <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={ui.styles.content}>
         <UiText ui={ui} accessibilityRole="header" style={ui.styles.title}>{ui.t("s16.mobile.connectTitle")}</UiText><UiText ui={ui}>{ui.t("s16.mobile.connectLead")}</UiText>
-        <UiText ui={ui}>{ui.t("s16.mobile.service")}</UiText><TextInput accessibilityLabel={ui.t("s16.mobile.service")} value={origin} onChangeText={setOrigin} autoCapitalize="none" autoCorrect={false} keyboardType="url" style={ui.styles.input} />
+        <UiText ui={ui}>{ui.t("s16.mobile.service")}</UiText>
+        <TextInput accessibilityLabel={ui.t("s16.mobile.service")} value={origin} autoCapitalize="none" autoCorrect={false} keyboardType="url"
+          placeholder="https://jit.example.com" placeholderTextColor={ui.colors.muted} style={ui.styles.input}
+          onChangeText={value => { setOrigin(value); setAddressChecked(false); }}
+          onBlur={() => { setAddressChecked(true); if (address) setOrigin(address); }} />
+        {addressChecked && !!origin && !address && <UiText ui={ui} accessibilityRole="alert" style={ui.styles.notice}>{ui.t("s16.mobile.addressInvalid")}</UiText>}
         <UiText ui={ui}>{ui.t("s14.login.password")}</UiText><TextInput accessibilityLabel={ui.t("s14.login.password")} value={password} onChangeText={setPassword} secureTextEntry textContentType="password" autoCapitalize="none" autoCorrect={false} style={ui.styles.input} onSubmitEditing={() => { void connect(); }} />
-        <Button ui={ui} label={ui.t("s16.mobile.connect")} disabled={!origin || !password || connecting.current} onPress={() => { void connect(); }} />
+        <Button ui={ui} label={ui.t("s16.mobile.connect")} disabled={!address || !password || connecting.current} onPress={() => { void connect(); }} />
         {configuration.services.length > 0 && <UiText ui={ui} accessibilityRole="header">{ui.t("s16.mobile.savedServices")}</UiText>}{configuration.services.map(service => <Button ui={ui} secondary key={service.id} label={service.origin} onPress={() => { void chooseService(service.id); }} />)}
         <View style={ui.styles.actions}><Button ui={ui} compact secondary label={ui.t("s16.mobile.languageEnglish")} onPress={() => { void language("en"); }} /><Button ui={ui} compact secondary label={ui.t("s16.mobile.languageThai")} onPress={() => { void language("th"); }} /></View>
       </ScrollView> : <>

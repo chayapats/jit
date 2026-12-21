@@ -4,6 +4,8 @@ MOBILE16-01 (#426), S16-AC17; FR-10/11/18/24/25/28/35/37/38; NFR-05/07/09/11/13.
 
 ## Exact service and native session
 
+The native sign-in field accepts a domain (using HTTPS), a service origin, or the site's `/s16`, `/s16/` or `/s14/login` landing page. It strips outer whitespace and clipboard spacing or direction marks, shows the canonical origin on blur and rejects embedded credentials, queries, fragments and other paths before login. Only this interactive field normalizes input. Restored configuration, links and requests retain their exact binding checks.
+
 `s16-mobile-session/v1` is a native credential record, not a service auth mechanism. Canonical input is an absolute HTTPS origin, or literal-loopback HTTP for development, with no credentials/query/fragment/path beyond `/`. Its full origin, including port, determines a SHA-256 storage key. Reject opaque schemes, remote HTTP, lookalike/subdomain/cross-port substitutions and arbitrary native arguments.
 
 The native transport's only authenticated destination is that origin's existing `/api/s16/client` tree. Login is a separate exact POST to `/s14/login`, JSON `{ password }`, exact Origin, omitted native cookie jar and manual redirects. Accept only the actual 303 to the same service root, with exactly one expected session cookie (`__Host-jit_s14` for HTTPS, `jit_s14` for development), HttpOnly, Path=/, SameSite=Strict, Secure on HTTPS, no Domain, a bounded token and at most one day Max-Age. A malformed response cannot replace a valid stored credential. The password is not stored, logged or exported.
