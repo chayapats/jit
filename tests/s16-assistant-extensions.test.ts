@@ -487,3 +487,25 @@ test("a post-input frame is consumed once and an unmet goal stays partial", asyn
   expect(screenShortfall("Goal achieved: yes")).toBeUndefined();
   await tools.close();
 });
+
+test("repeated screenshots expose unchanged pixels and measured time capacity without granting extra calls", async () => {
+  let ms = 90000;
+  const port = visualTools({ tools: [], async close() {}, async cancel() {}, visual: {
+    async frame() { return frame(); }, async send() { throw Error("observation only"); },
+  } }, { mode: "observe", url: null }, "Read the working screen");
+  port.bind(() => {});
+  port.screenBudget!(8, 500000, () => ms);
+  const shot = async () => {
+    const result = await port.tools[0]!.definition.execute({action:"screenshot"},
+      { workspace:{root:"/empty",launchCwd:"/empty",extraRoots:[]}, signal:new AbortController().signal });
+    port.images();
+    return JSON.parse(result.content);
+  };
+  expect((await shot()).estimatedSteps).toBeUndefined();
+  ms = 70000;
+  expect(await shot()).toMatchObject({unchanged:true,remaining:6,secondsLeft:55,estimatedSteps:2});
+  ms = 30000;
+  expect(await shot()).toMatchObject({remaining:5,estimatedSteps:0});
+  expect(port.checks?.()).toEqual([]);
+  await port.close();
+});

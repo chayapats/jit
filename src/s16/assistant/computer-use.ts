@@ -101,7 +101,7 @@ export function visualTools(port: ConversationTools, plan: ComputerPlan, message
   let calls = 0, bytes = 0;
   let view = "", awaitingChange = "", deliveredInput = false, stale = false;
   const dispatched = new Set<string>();
-  let remainingMs = () => 0, reportMs = 0;
+  let remainingMs = () => 0, reportMs = 0, lastMs: number | undefined, stepMs = 0;
   const images: string[] = [];
   const denied = (reason = "Outside the allowed screen operations or stale frame. Inspect the latest screenshot.") => {
     if (!held && plan.mode === "control") stale = true;
@@ -139,7 +139,7 @@ export function visualTools(port: ConversationTools, plan: ComputerPlan, message
     tools: [{ access: "reversible_write", evidenceContent: content =>
       content.startsWith("{") ? content : held ? "pending" : "screen_input_refused",
       definition: { name: "computer_use", effect: "mutating", execution: "exclusive",
-        description: "Call screenshot first. Every successful action returns the next screenshot. Choose ONE action from its pixels, specifying the latest frame. Use integer image coordinates (x,y) for click, move and scroll. Scroll requires x, y and integer delta from -5 (up) to 5 (down), excluding zero. Omit unused fields. wait takes a fresh image after a short delay. Type only exact quoted owner text. No scripts or external effects. At remaining=0 report progress immediately.",
+        description: "Call screenshot first. Every successful action returns the next screenshot. Choose ONE action from its pixels, specifying the latest frame. Use integer image coordinates (x,y) for click, move and scroll. Scroll requires x, y and integer delta from -5 (up) to 5 (down), excluding zero. Omit unused fields. wait takes a fresh image after a short delay. Type only exact quoted owner text. No scripts or external effects. remaining counts tool capacity. estimatedSteps also considers observed time per step. If either is 0, report progress now.",
         inputSchema: { type: "object", additionalProperties: false, required: ["action"], properties: {
           action: { type: "string", enum: allowed }, frame: { type: "integer" }, x: { type: "integer" }, y: { type: "integer" },
           delta: { type: "integer", minimum: -5, maximum: 5 }, key: { type: "string", enum: keys }, text: { type: "string", maxLength: 180 },
@@ -190,6 +190,7 @@ export function visualTools(port: ConversationTools, plan: ComputerPlan, message
             guard();
             opened = true;
             uncertain = false;
+            const prior = view;
             view = plan.url ? Bun.CryptoHasher.hash("sha256", png, "hex") : desktopFrameKey(png);
             if (awaitingChange && awaitingChange !== view) awaitingChange = "";
             const shot = await picture(png, Math.min(21000, Math.floor((bytes - 512) * 0.74)));
@@ -197,9 +198,19 @@ export function visualTools(port: ConversationTools, plan: ComputerPlan, message
             width = shot.width; height = shot.height; observed = true;
             images.push(shot.url);
             bytes -= Buffer.byteLength(JSON.stringify(images));
-            const secondsLeft = Math.max(0, Math.floor((remainingMs() - reportMs) / 1000));
+            // Include model latency and the guarded tool round trip. This estimate
+            // informs planning only. The original time, byte and call limits still apply.
+            const now = remainingMs();
+            if (lastMs !== undefined && lastMs > now) {
+              const elapsed = lastMs - now;
+              stepMs = stepMs ? (stepMs + elapsed) / 2 : elapsed;
+            }
+            lastMs = now;
+            const secondsLeft = Math.max(0, Math.floor((now - reportMs) / 1000));
             const remaining = secondsLeft ? Math.min(calls, Math.max(0, Math.floor((bytes - 512) / 28672))) : 0;
-            const content = JSON.stringify({ action, status, changeUnconfirmed: !!awaitingChange, frame: ++frame, width, height, remaining, secondsLeft });
+            const content = JSON.stringify({ action, status, changeUnconfirmed: !!awaitingChange, frame: ++frame, width, height, remaining, secondsLeft,
+              ...(stepMs ? { estimatedSteps: Math.min(remaining, Math.floor(secondsLeft * 1000 / stepMs)) } : {}),
+              ...(prior === view ? { unchanged: true } : {}) });
             bytes -= Buffer.byteLength(content);
             return { content };
           } finally { busy = false; }
