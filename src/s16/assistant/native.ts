@@ -39,8 +39,11 @@ home='/var/lib/jit-desktop'
 os.chdir(home)
 env={'HOME':home,'DISPLAY':':0','PATH':'/usr/bin:/bin','LANG':'C.UTF-8'}
 exe={'calculator':'/usr/bin/galculator','files':'/usr/bin/pcmanfm','editor':'/usr/bin/mousepad','browser':'chrome'}[task['app']]
+deadline=time.monotonic()+10
 def run(*args):
- return sp.run(args,timeout=2,env=env,stdout=sp.PIPE,stderr=sp.DEVNULL).stdout.decode('utf8','replace')
+ remaining=deadline-time.monotonic()
+ if remaining<=0:raise sp.TimeoutExpired(args,0)
+ return sp.run(args,timeout=min(2,remaining),env=env,stdout=sp.PIPE,stderr=sp.DEVNULL).stdout.decode('utf8','replace')
 def windows(document=None):
  for row in run('wmctrl','-lp').splitlines():
   try:
@@ -50,12 +53,32 @@ def windows(document=None):
    if path==exe or exe=='chrome' and re.fullmatch(r'/opt/jit-desktop/chrome-[0-9.]+/chrome',path):
     yield int(wid,16),int(pid)
   except (OSError,ValueError,IndexError):pass
+def confirm_draft(child,document):
+ # X11 queries can stall during placement. Retry only observation, never
+ # launch or activation. A fresh XID must still match the child and document.
+ activated=False
+ seen=False
+ for _ in range(65):
+  if time.monotonic()>=deadline:break
+  time.sleep(.1)
+  if child.poll() is not None:return 'unknown'
+  try:
+   matches=[wid for wid,pid in windows(document) if pid==child.pid]
+   seen=len(matches)==1
+   if not seen:continue
+   active=run('xdotool','getactivewindow').strip()
+   if active==str(matches[0]):return 'ready'
+   if not activated:
+    activated=True
+    run('wmctrl','-ia',hex(matches[0]))
+  except sp.TimeoutExpired:continue
+ return 'draft_unfocused' if seen and child.poll() is None else 'unknown'
 def main():
  if not all(os.access('/usr/bin/'+name,os.X_OK) for name in ('wmctrl','xdotool','xprop')):return 'missing'
  app=task['app'];action=task['action'];draft=task.get('draft')
  document=None
- current=list(windows())
- window=current[-1] if current and not draft else None
+ current=[] if draft else list(windows())
+ window=current[-1] if current else None
  if not window:
   if exe=='chrome' or action!='open' or not os.access(exe,os.X_OK):return 'missing'
   args=[exe]
@@ -68,12 +91,10 @@ def main():
      args.append(f.name)
      document=os.path.basename(f.name)
   child=sp.Popen(args,env=env,start_new_session=True,stdin=sp.DEVNULL,stdout=sp.DEVNULL,stderr=sp.DEVNULL)
-  # A startup window can disappear before the document window is mapped.
-  # Bind the child and document together before activating any window.
+  if document:return confirm_draft(child,document)
   for _ in range(60):
    time.sleep(.1)
-   if child.poll() is not None:return 'unknown'
-   window=next((w for w in windows(document) if w[1]==child.pid),None)
+   window=next((w for w in windows() if w[1]==child.pid),None)
    if window:break
   if not window:return 'unknown'
  wid=hex(window[0])
@@ -83,20 +104,12 @@ def main():
  for _ in range(32):
   time.sleep(.1)
   active=run('xdotool','getactivewindow').strip()
-  if document:
-   if child.poll() is not None:return 'unknown'
-   # Placement can replace the XID. Observe the replacement without issuing
-   # another activation, launch or keystroke.
-   if any(pid==child.pid and str(xid)==active for xid,pid in windows(document)):return 'ready'
-   continue
   if active!=str(window[0]) or window not in windows():continue
   if action=='open':return 'ready'
   state=run('xprop','-id',wid,'_NET_WM_STATE')
   # Fluxbox removes the property when its last state flag is cleared.
   if action=='restore' and re.fullmatch(r'_NET_WM_STATE:\s+not found\.\s*',state):return 'ready'
   if '_NET_WM_STATE(ATOM)' in state and all((k in state)==(action=='maximize') for k in ('MAXIMIZED_VERT','MAXIMIZED_HORZ')):return 'ready'
- # Distinguish a confirmed document from a lost launch acknowledgement.
- if document and child.poll() is None and any(pid==child.pid for _,pid in windows(document)):return 'draft_unfocused'
  return 'unknown'
 print(main())
 `;
