@@ -256,6 +256,8 @@ function App() {
       readingPositions.current.set(target.current, follow.current ? null : list.scrollTop);
     }
     viewTurn.current++;
+    // A tool can resolve its chat proposal. Never replay a cached card while its fresh read is pending.
+    setBotsData(null); setConnectionsData(null);
     needsYouReturnFocus.current = null;
     setPreview(null); returnFocus.current = null;
     setWorkspace(null); setProtectedView(false); setMenu(false);
@@ -358,19 +360,19 @@ function App() {
   // BOT16-01: chat proposal cards come from the protected Bots page read, only when a row drafted one.
   const proposalRows = rows.filter(row => row.evidence.some(evidence => evidence.tool === "propose_bot")).map(row => row.requestId).join(",");
   useEffect(() => {
-    if (!proposalRows || !boot?.capabilities.bots?.available) return;
+    if (!chatView || !proposalRows || !boot?.capabilities.bots?.available) return;
     const stop = new AbortController(), epoch = privacyEpoch.current;
-    void client.bots(stop.signal).then(data => { if (epoch === privacyEpoch.current) setBotsData(data); }).catch(error => { if (!stop.signal.aborted && error instanceof JitClientError && [401, 403].includes(error.status ?? 0)) hidePrivate(error); });
+    void client.bots(stop.signal).then(data => { if (!stop.signal.aborted && epoch === privacyEpoch.current) setBotsData(data); }).catch(error => { if (!stop.signal.aborted && error instanceof JitClientError && [401, 403].includes(error.status ?? 0)) hidePrivate(error); });
     return () => stop.abort();
-  }, [proposalRows, !!boot?.capabilities.bots?.available]);
+  }, [view, proposalRows, !!boot?.capabilities.bots?.available]);
   // CONN16-01: chat connection cards come from the protected Connections read, only when a row suggested one.
   const connectionRows = rows.filter(row => row.evidence.some(evidence => evidence.tool === "propose_connection")).map(row => row.requestId).join(",");
   useEffect(() => {
-    if (!connectionRows || !boot?.capabilities.connections?.available) return;
+    if (!chatView || !connectionRows || !boot?.capabilities.connections?.available) return;
     const stop = new AbortController(), epoch = privacyEpoch.current;
-    void client.connections(stop.signal).then(data => { if (epoch === privacyEpoch.current) setConnectionsData(data); }).catch(error => { if (!stop.signal.aborted && error instanceof JitClientError && [401, 403].includes(error.status ?? 0)) hidePrivate(error); });
+    void client.connections(stop.signal).then(data => { if (!stop.signal.aborted && epoch === privacyEpoch.current) setConnectionsData(data); }).catch(error => { if (!stop.signal.aborted && error instanceof JitClientError && [401, 403].includes(error.status ?? 0)) hidePrivate(error); });
     return () => stop.abort();
-  }, [connectionRows, !!boot?.capabilities.connections?.available]);
+  }, [view, connectionRows, !!boot?.capabilities.connections?.available]);
   const menuButton = useRef<HTMLButtonElement>(null);
   const rail = useRef<HTMLElement>(null);
   useLayoutEffect(() => {
