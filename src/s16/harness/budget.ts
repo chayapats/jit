@@ -69,6 +69,21 @@ function find(root: Root, attemptId: string) {
   return attempt;
 }
 const budgetJournalId = 0x48423136;
+// Allocation moves whole turns into children. Each reservation converts
+// exactly one remaining turn into a permanent attempt. The sum never changes,
+// even across Stop, a lost ack, recovery or publication. Six attempts plus
+// six children with maximal identifiers and counters fit in 16 KiB.
+function budgetSlot(value: unknown): number {
+  const root = value as Root;
+  const turns = root.remaining.turns + root.attempts.length +
+    root.children.reduce((sum, child) => sum + child.remaining.turns, 0);
+  return turns >= 1 && turns <= 6 && root.children.length <= turns ? 16 * 1024 : 128 * 1024;
+}
+
+function budgetJournal(path: string, installationId: string, create: boolean) {
+  return new DurableJournal(path, installationId, create, budgetJournalId, undefined, undefined, budgetSlot);
+}
+
 const held = (a: Attempt) => a.state !== "settled";
 const uncertain = (a: Attempt) => a.state === "unknown" || a.publication === "claimed";
 
@@ -80,7 +95,7 @@ export function confirmDrainedChat(input: {
   hash(input.attemptId);
   nat(input.serviceStartedAt, true);
   input.assertDrained();
-  const journal = new DurableJournal(input.path, input.installationId, false, budgetJournalId);
+  const journal = budgetJournal(input.path, input.installationId, false);
   try {
     journal.tx(() => {
       const roots = journal.all<Root>().filter(r => r.attempts.some(a => a.id === input.attemptId));
@@ -105,7 +120,7 @@ export function confirmDrainedChat(input: {
  * Callers still own the WORK attempt, VM limits and protected publication path.
  */
 export function openHarnessBudget(options: Options) {
-  const journal = new DurableJournal(options.path, options.installationId, options.create, budgetJournalId);
+  const journal = budgetJournal(options.path, options.installationId, options.create);
   const publishing = new Set<string>();
   const active = new Map<string, { workId: string; stop(): void; release(): void }>();
   const clock = () => { const now = options.now(); nat(now); return now; };
@@ -133,11 +148,14 @@ export function openHarnessBudget(options: Options) {
   try {
     journal.tx(() => {
       for (const root of journal.all<Root>()) {
+        let changed = false;
         for (const attempt of root.attempts) {
-          if (held(attempt)) { attempt.state = "unknown"; attempt.fenced = true; }
-          if (attempt.publication === "claimed") attempt.fenced = true;
+          if (held(attempt) && (attempt.state !== "unknown" || !attempt.fenced)) {
+            attempt.state = "unknown"; attempt.fenced = true; changed = true;
+          }
+          if (attempt.publication === "claimed" && !attempt.fenced) { attempt.fenced = true; changed = true; }
         }
-        save(root);
+        if (changed) save(root);
       }
     });
   } catch (error) { journal.close(); throw error; }
