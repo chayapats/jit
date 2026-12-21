@@ -142,7 +142,10 @@ test("a private Markdown report recomputes unit totals and leaders from the comp
       name: "regions.txt", bytes: Buffer.byteLength(note), sha256: new Bun.CryptoHasher("sha256").update(note).digest("hex") })).json();
     const { receipt: { id, sha256 } } = await f.upload(pending.id, note);
     const text = "Read the attached notes and create a downloadable Markdown report with total units and the leading region. Cite the attachment.";
-    f.state.calls = [{ tool: "file_read", arguments: { id, offset: 0 } },
+    f.state.calls = [
+      { tool: "file_read", arguments: { id: "foreign", offset: 0 } },
+      { tool: "file_read", arguments: { offset: Buffer.byteLength(note) } },
+      { tool: "file_read", arguments: { offset: 0 } },
       { tool: "file_create", arguments: { findings: [{source: 1, quote: "East shipped 35 units."}], assessment: "East leads at 998." } }];
     expect((await f.request("conversations/conversation/messages", { contract: "s16-conversation/v2", choice, requestId: "ledger",
       conversationId: "conversation", text, continuation: null, files: [{ id, sha256 }] })).status).toBe(202);
@@ -151,6 +154,7 @@ test("a private Markdown report recomputes unit totals and leaders from the comp
     expect(row.state).toBe("done");
     const artifact = row.files.artifacts[0];
     expect(artifact.name).toBe("report.md");
+    expect(f.state.successes.slice(-4)).toEqual([false, false, true, true]);
     const body = await (await f.request("requests/ledger/artifacts/" + artifact.id)).text();
     for (const word of ["regions.txt","91","Leader: South","35","47","9"]) expect(body).toContain(word);
     expect(body).not.toContain("998");
