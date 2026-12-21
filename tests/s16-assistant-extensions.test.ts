@@ -4,7 +4,8 @@ import { campaignSource } from "../examples/report-source";
 import { trialFixture } from "./fixtures/h16-owner-trial";
 import { chatFixture } from "./fixtures/h16-chat";
 import { computerPlan } from "../src/s16/assistant/computer-plan";
-import { visualPort, visualTools } from "../src/s16/assistant/computer-use";
+import { desktopFrameKey } from "../src/s16/assistant/desktop-frame";
+import { screenShortfall, visualPort, visualTools } from "../src/s16/assistant/computer-use";
 import { assistantDelegation, assistantHelp, selectExtension } from "../src/s16/assistant/extensions";
 import { deflateSync } from "node:zlib";
 
@@ -169,7 +170,7 @@ test("direct chat can request a bounded Codex subagent with no tools, history, g
   } finally { await f.close(); }
 }, 20000);
 
-function frame(color = 0) {
+function frame(color = 0, edit?: (pixels: Buffer) => void) {
   const n = (v: number) => { const b = Buffer.alloc(4); b.writeUInt32BE(v); return b; };
   const chunk = (id: string, bytes: Buffer) => {
     const value = Buffer.concat([Buffer.from(id), bytes]);
@@ -177,6 +178,7 @@ function frame(color = 0) {
   };
   const pixels = Buffer.alloc(800 * (1 + 1280 * 3));
   pixels[1] = color;
+  edit?.(pixels);
   return Buffer.concat([Buffer.from([137,80,78,71,13,10,26,10]),
     chunk("IHDR", Buffer.concat([n(1280), n(800), Buffer.from([8,2,0,0,0])])),
     chunk("IDAT", deflateSync(pixels)), chunk("IEND", Buffer.alloc(0))]);
@@ -444,3 +446,44 @@ test("an independent check needs a published contribution and cannot spend twice
     expect(f.service.conversation.store.db.query("SELECT count(*) AS n FROM requests WHERE json_type(record_json, '$.delegation')='object'").get()).toEqual({n:1});
   } finally { await f.close(); }
 }, 20000);
+
+test("a ticking toolbar permits application input only, never evidence of progress", async () => {
+  const display = (tick: number, change = 0, clock = true) => frame(change, pixels => {
+    const green = (x: number, y: number) => y * 3841 + 2 + x * 3;
+    if (clock) for (const x of [288, 289, 311, 312])
+      for (const y of [783, 785, 789, 790, 794]) pixels[green(x, y)] = 170;
+    pixels[green(325, 788)] = tick;
+  });
+  expect(desktopFrameKey(display(1))).toBe(desktopFrameKey(display(2)));
+  expect(desktopFrameKey(display(1))).not.toBe(desktopFrameKey(display(2, 1)));
+  expect(desktopFrameKey(display(1, 0, false))).not.toBe(desktopFrameKey(display(2, 0, false)));
+  let ticks = 0, sent = 0;
+  const port = visualPort({ unavailable: async () => null, capture: async () => display(++ticks), send: async () => { sent++; } }, {
+    ticket: () => ({ current() {}, end() {} }), signal: new AbortController().signal, check() {}, input() {}, output() {},
+  });
+  await port.frame();
+  await port.send({kind:"move",x:100,y:425});
+  await port.frame();
+  expect(await port.send({kind:"move",x:324,y:788})).toBe(false);
+  expect(sent).toBe(1);
+});
+
+test("a post-input frame is consumed once and an unmet goal stays partial", async () => {
+  let frames = 0;
+  const tools = visualTools({ tools: [], async close() {}, async cancel() {}, visual: {
+    async frame() { frames++; return frame(); },
+    async send() { return { sent: true, frame: frame(40) }; },
+  } }, {mode:"control",url:null}, "Move on the desktop");
+  tools.bind(() => {});
+  tools.screenBudget!(6, 200000, () => 30000);
+  const call = (args: object) => tools.tools[0]!.definition.execute(args,
+    { workspace:{root:"/empty",launchCwd:"/empty",extraRoots:[]}, signal:new AbortController().signal });
+  await call({action:"screenshot"}); tools.images();
+  const reply = await call({action:"scroll",frame:1,x:100,y:100,delta:4});
+  expect(JSON.parse(reply.content)).toMatchObject({action:"scroll",status:"sent",frame:2,changeUnconfirmed:false});
+  expect(frames).toBe(1);
+  expect(tools.finish("Goal: No")).toEqual({text:"Goal: No",partial:true});
+  expect(tools.finish("[PARTIAL] Two moves left.")).toEqual({text:"Two moves left.",partial:true});
+  expect(screenShortfall("Goal achieved: yes")).toBeUndefined();
+  await tools.close();
+});

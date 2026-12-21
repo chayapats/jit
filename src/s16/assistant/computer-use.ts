@@ -1,4 +1,5 @@
 import { AppError } from "../../errors";
+import { desktopFrameKey } from "./desktop-frame";
 import { copy } from "../client/copy";
 import type { ComputerPlan } from "./computer-plan";
 import type { ConversationTools, ResearchTools } from "../../s15/conversation/types";
@@ -8,7 +9,7 @@ import type { ScreenAgentTicket } from "../computers/screen";
 /** A single placed display, optionally restricted to the requested working browser viewport. */
 export type VisualPort = {
   frame(): Promise<Uint8Array>;
-  send(input: VmScreenInput): Promise<void | false | "pending">;
+  send(input: VmScreenInput): Promise<void | false | "pending" | { sent: boolean; frame: Uint8Array }>;
   page?(url: string): VisualPort;
 };
 const refusal = (): never => { throw new AppError("desktop_unavailable"); };
@@ -17,7 +18,7 @@ const refusal = (): never => { throw new AppError("desktop_unavailable"); };
 export function visualPort(device: VmScreenDevice, options: {
   ticket(): ScreenAgentTicket; check(): void; input(): void; output(): void; signal: AbortSignal;
 }): VisualPort {
-  let lastFrame: string | undefined;
+  let lastFrame: { strict: string; desktop: string } | undefined;
   const fingerprint = (frame: Uint8Array) => Bun.CryptoHasher.hash("sha256", frame, "hex");
   async function operate<T>(fn: (check: () => void) => Promise<T>) {
     options.check();
@@ -36,14 +37,27 @@ export function visualPort(device: VmScreenDevice, options: {
     frame: () => operate(async check => {
       const frame = vmScreenFrame(await device.capture(options.signal));
       check(); options.output();
-      lastFrame = fingerprint(frame);
+      lastFrame = { strict: fingerprint(frame), desktop: desktopFrameKey(frame) };
       return frame;
     }),
     send: input => operate(async check => {
       const validated = vmScreenInput(input);
       const previous = lastFrame;
       lastFrame = undefined;
-      if (!previous || fingerprint(vmScreenFrame(await device.capture(options.signal))) !== previous) return false as const;
+      if (!previous) return false as const;
+      const panel = "y" in validated && validated.y >= 778;
+      const matches = async () => {
+        check();
+        const current = vmScreenFrame(await device.capture(options.signal));
+        check();
+        return fingerprint(current) === previous.strict || !panel && desktopFrameKey(current) === previous.desktop;
+      };
+      // A blinking insertion caret can hide the original pixels. Wait once for an
+      // exact match, still under the same ticket. Never retry a dispatched input.
+      if (!await matches()) {
+        await Bun.sleep(520);
+        if (!await matches()) return false as const;
+      }
       check();
       options.input(); check();
       await device.send(validated);
@@ -65,6 +79,13 @@ async function picture(png: Uint8Array, maximum: number) {
 }
 
 const navigation = ["up", "down", "left", "right", "tab", "esc", "home", "end", "pgup", "pgdn"];
+/** A provider can report a shortfall, never certify completion or grant an input. */
+export function screenShortfall(text: string): string | undefined {
+  const marker = /^\s*\[PARTIAL\]\s*/iu;
+  if (marker.test(text)) return text.replace(marker, "").trim();
+  if (/\b(?:goal|target|objective)(?: achieved| met| reached)?[?*:\s-]+(?:no\b|not (?:achieved|met|reached))|\b(?:did not|could not|couldn't|failed to) (?:achieve|complete|finish|reach)\b/iu.test(text)) return text;
+}
+
 const pointActions = ["click", "move", "scroll"];
 
 /** The model chooses each move from the latest observation. The host owns the frame, target, limits and receipts. */
@@ -115,9 +136,10 @@ export function visualTools(port: ConversationTools, plan: ComputerPlan, message
     completionHold: () => port.completionHold?.() ?? null,
     async cancel() { images.length = 0; await port.cancel(); },
     async close() { images.length = 0; await port.close(); },
-    tools: [{ access: "reversible_write", evidenceContent: () => "Working screen observation or input",
+    tools: [{ access: "reversible_write", evidenceContent: content =>
+      content.startsWith("{") ? content : held ? "pending" : "screen_input_refused",
       definition: { name: "computer_use", effect: "mutating", execution: "exclusive",
-        description: "Call screenshot first. Every successful action returns the next screenshot. Choose ONE action from its pixels, specifying the latest frame. Use image coordinates. wait takes a fresh image after a short delay. Type only exact quoted owner text. No scripts or external effects. At remaining=0 report progress immediately.",
+        description: "Call screenshot first. Every successful action returns the next screenshot. Choose ONE action from its pixels, specifying the latest frame. Use integer image coordinates (x,y) for click, move and scroll. Scroll requires x, y and integer delta from -5 (up) to 5 (down), excluding zero. Omit unused fields. wait takes a fresh image after a short delay. Type only exact quoted owner text. No scripts or external effects. At remaining=0 report progress immediately.",
         inputSchema: { type: "object", additionalProperties: false, required: ["action"], properties: {
           action: { type: "string", enum: allowed }, frame: { type: "integer" }, x: { type: "integer" }, y: { type: "integer" },
           delta: { type: "integer", minimum: -5, maximum: 5 }, key: { type: "string", enum: keys }, text: { type: "string", maxLength: 180 },
@@ -133,11 +155,12 @@ export function visualTools(port: ConversationTools, plan: ComputerPlan, message
           const observe = action === "screenshot" || action === "wait";
           if (observe && Object.keys(arg).length !== 1 || !observe && (!observed || arg.frame !== frame)) return denied();
           const input = observe ? null : parse(arg);
-          if (!observe && !input) return denied();
+          if (!observe && !input) return denied(action === "scroll" ?
+            "Use only action, frame, x, y and delta (1..5 down or -1..-5 up). No input sent." : undefined);
           busy = true;
           try {
             observed = false;
-            let status = "observed";
+            let status = "observed", next: Uint8Array | undefined;
             if (input) {
               const key = view + JSON.stringify(input);
               if (dispatched.has(key)) {
@@ -152,21 +175,22 @@ export function visualTools(port: ConversationTools, plan: ComputerPlan, message
                 held = true;
                 return { content: "Owner decision pending. Stop now." };
               }
-              stale = delivered === false;
+              if (typeof delivered === "object") next = delivered.frame;
+              stale = delivered === false || typeof delivered === "object" && !delivered.sent;
               if (!stale) {
                 dispatched.add(key);
                 if (input.kind !== "move") { awaitingChange = view; deliveredInput = true; }
               }
               status = stale ? "stale, input NOT sent" : "sent";
             }
-            if (input || action === "wait") await Bun.sleep(action === "wait" ? 850 : 320);
+            if (!next && (input || action === "wait")) await Bun.sleep(action === "wait" ? 850 : 320);
             context.signal?.throwIfAborted(); guard();
             uncertain = !opened;
-            const png = await device.frame();
+            const png = next ?? await device.frame();
             guard();
             opened = true;
             uncertain = false;
-            view = Bun.CryptoHasher.hash("sha256", png, "hex");
+            view = plan.url ? Bun.CryptoHasher.hash("sha256", png, "hex") : desktopFrameKey(png);
             if (awaitingChange && awaitingChange !== view) awaitingChange = "";
             const shot = await picture(png, Math.min(21000, Math.floor((bytes - 512) * 0.74)));
             guard();
@@ -175,7 +199,7 @@ export function visualTools(port: ConversationTools, plan: ComputerPlan, message
             bytes -= Buffer.byteLength(JSON.stringify(images));
             const secondsLeft = Math.max(0, Math.floor((remainingMs() - reportMs) / 1000));
             const remaining = secondsLeft ? Math.min(calls, Math.max(0, Math.floor((bytes - 512) / 28672))) : 0;
-            const content = JSON.stringify({ status, changeUnconfirmed: !!awaitingChange, frame: ++frame, width, height, remaining, secondsLeft });
+            const content = JSON.stringify({ action, status, changeUnconfirmed: !!awaitingChange, frame: ++frame, width, height, remaining, secondsLeft });
             bytes -= Buffer.byteLength(content);
             return { content };
           } finally { busy = false; }
@@ -186,6 +210,8 @@ export function visualTools(port: ConversationTools, plan: ComputerPlan, message
       if (uncertain) throw new AppError("reconciliation_required");
       if (held) return { text: t("s16.assistant.waiting"), partial: false };
       if (!observed || busy || !frame) throw new AppError("desktop_incomplete");
+      const shortfall = screenShortfall(text);
+      if (shortfall !== undefined) return { text: shortfall || t("s16.verify.screen"), partial: true };
       if (plan.mode === "control" && (!deliveredInput || stale || awaitingChange))
         return { text: t("s16.verify.screen"), partial: true };
       return { text, partial: false };
