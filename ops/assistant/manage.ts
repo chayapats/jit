@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { closeSync, fsyncSync, openSync, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, unlinkSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { confirmDrainedChat } from "../../src/s16/harness/budget";
 import { AssistantOperations, type AssistantHost } from "./operations";
 import { webhookOrigin } from "./webhook";
 
@@ -131,7 +132,33 @@ async function main() {
     case "doctor": return { release: selected, point: ops.state()?.point.id, phase: ops.state()?.phase ?? "unmanaged", healthy: !host.stopped() && await host.healthy(), held: existsSync(join(base, "recovery.hold")) };
     case "verify": return ops.verify(key!);
     case "backup": case "park": return ops.maintain(action);
-    case "update": release(base, key!); return ops.maintain("update", key!);
+    case "update": {
+      release(base, key!);
+      if (profiles !== undefined) {
+        const attemptId = /^--confirm-exit=([a-f0-9]{64})$/.exec(profiles)?.[1];
+        check(attemptId && process.argv.length === 6, "invalid_exit_receipt");
+        const group = "/system.slice/" + unit;
+        const start = Date.parse(show("ActiveEnterTimestamp"));
+        check(show("ControlGroup") === group && show("Delegate") === "no" &&
+          ["mixed", "control-group"].includes(show("KillMode")) && show("SendSIGKILL") === "yes" &&
+          Number.isSafeInteger(start) && start > 0, "drain_unproven");
+        // The timestamp only resolves seconds. Exclude the ambiguous first second.
+        return ops.maintain("update", key!, () => {
+          confirmDrainedChat({
+            path: join(base, "trial/runtime/harness-budget.sqlite"), installationId: read(join(base, "trial/id")),
+            attemptId: attemptId!, serviceStartedAt: start + 1000,
+            assertDrained() {
+              check(host.held() && host.stopped() && show("ActiveState") === "inactive", "drain_unproven");
+              const parent = "/sys/fs/cgroup/system.slice";
+              check(read(parent + "/cgroup.events").includes("populated ") &&
+                (!lstatSync(parent + "/" + unit, { throwIfNoEntry: false }) ||
+                 /^populated 0$/m.test(read(parent + "/" + unit + "/cgroup.events"))), "drain_unproven");
+            },
+          });
+        });
+      }
+      return ops.maintain("update", key!);
+    }
     case "recover": return ops.recover();
     case "restore": return ops.restore(key!);
     case "activate": return ops.activate(key!);

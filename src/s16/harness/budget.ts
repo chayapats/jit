@@ -68,8 +68,36 @@ function find(root: Root, attemptId: string) {
   if (!attempt) fail("attempt_context_lost");
   return attempt;
 }
+const budgetJournalId = 0x48423136;
 const held = (a: Attempt) => a.state !== "settled";
 const uncertain = (a: Attempt) => a.state === "unknown" || a.publication === "claimed";
+
+/** Offline maintenance after a verified drain of the exact service generation.
+ * Never repair missing tool or lease evidence, refund usage, or reopen publication. */
+export function confirmDrainedChat(input: {
+  path: string; installationId: string; attemptId: string; serviceStartedAt: number; assertDrained(): void;
+}) {
+  hash(input.attemptId);
+  nat(input.serviceStartedAt, true);
+  input.assertDrained();
+  const journal = new DurableJournal(input.path, input.installationId, false, budgetJournalId);
+  try {
+    journal.tx(() => {
+      const roots = journal.all<Root>().filter(r => r.attempts.some(a => a.id === input.attemptId));
+      if (roots.length !== 1) fail("attempt_context_lost");
+      const root = roots[0]!, attempt = find(root, input.attemptId);
+      if (attempt.id !== digest("h16.chat.attempt", { workId: root.id, phase: "work" }) ||
+          attempt.child !== null || attempt.state !== "unknown" || attempt.fenced !== true ||
+          !Number.isSafeInteger(attempt.startedAt) || attempt.startedAt < input.serviceStartedAt || attempt.terminal !== "completed" ||
+          attempt.publication !== "none" || attempt.observation.processExited !== false ||
+          attempt.observation.leaseReleased !== true || attempt.observation.effectsKnown !== true) fail("settlement_required");
+      input.assertDrained();
+      attempt.observation.processExited = true;
+      attempt.state = "settled";
+      journal.put(root.id, root);
+    });
+  } finally { journal.close(); }
+}
 
 /**
  * Separate unit journal under the same protected POLICY work. Claims commit before external writes.
@@ -77,7 +105,7 @@ const uncertain = (a: Attempt) => a.state === "unknown" || a.publication === "cl
  * Callers still own the WORK attempt, VM limits and protected publication path.
  */
 export function openHarnessBudget(options: Options) {
-  const journal = new DurableJournal(options.path, options.installationId, options.create, 0x48423136);
+  const journal = new DurableJournal(options.path, options.installationId, options.create, budgetJournalId);
   const publishing = new Set<string>();
   const active = new Map<string, { workId: string; stop(): void; release(): void }>();
   const clock = () => { const now = options.now(); nat(now); return now; };

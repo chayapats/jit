@@ -126,7 +126,7 @@ export async function openCodexSession(input: CodexAttempt): Promise<HarnessSess
       else stream.error(error);
     }
     // A broken child can fail to emit close even after SIGKILL. Returning from
-    // cleanup never proves exit. CHAT settles only from its independent close listener.
+    // cleanup never proves exit. CHAT checks independent process events.
     const exit = channel.close();
     if (!input.startupMs) return exit;
     return closing ??= new Promise<void>(resolve => {

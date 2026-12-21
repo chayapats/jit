@@ -12,6 +12,8 @@ The owner requested better recovery, continuity, verification, tool choice, reas
 
 Jit owns admission, the action journal, memory, the VM and publication. The same pinned Codex app-server runs ephemeral turns. The assistant records the last boundary reached on its durable request. A synchronous OS spawn refusal with EAGAIN permits one delayed launch inside the same reservation after rechecking the guard, billing route and deadline. Neither an async exit nor a missing acknowledgement proves a safe retry. The handshake and turn acknowledgement each get at most 15 seconds within the active ceiling. A cleanup timeout after two seconds does not release an unconfirmed process slot.
 
+A provider exit with a status or signal can precede stream closure. A late event from that exact child may settle its fenced charge once lease and effect evidence are complete. A missing event requires separate proof. During a protected update an operator may confirm one exact fenced parent chat from this service generation after backup and verified cgroup drain. Both paths leave usage charged and publication fenced. Pending effects still require their own reconciliation.
+
 Every read attempt needs a new guarded callback, an available tool slot and remaining time. Two failures on identical read arguments block further dispatch in this turn. A different admitted read may still succeed. Mutation deduplication is scoped to the exact canonical arguments and the live work. Changed shell commands can have equivalent effects. Unknown dispatch, interrupted decisions and unconfirmed process exit retain their existing reconciliation requirements. Use the controller for Pause, Stop, takeover and hand-back. No model reply is needed for a control transition.
 
 ## Evidence and context

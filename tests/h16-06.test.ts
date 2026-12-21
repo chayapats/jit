@@ -1,7 +1,8 @@
 import { afterEach, expect, test } from "bun:test";
 import { join } from "node:path";
 import { fixture } from "./fixtures/s15-policy";
-import { openHarnessBudget, type HarnessAdoption, type HarnessLimits } from "../src/s16/harness/budget";
+import { digest } from "../src/s15/policy/validation";
+import { confirmDrainedChat, openHarnessBudget, type HarnessAdoption, type HarnessLimits } from "../src/s16/harness/budget";
 
 const cleanup: (() => void)[] = [];
 afterEach(() => { for (const close of cleanup.splice(0).reverse()) close(); });
@@ -250,5 +251,40 @@ test("a delayed publisher cannot start a write after stop or account withdrawal"
     expect(p.events).toEqual(["start"]);
     expect(p.turn("first").publication).toBe("none");
     await expect(p.publish("first")).rejects.toThrow();
+  }
+});
+
+test("cold drain proves only exit for one fenced chat of this generation", async () => {
+  for (const proof of [full, { ...full, leaseReleased: false }, { ...full, effectsKnown: false }]) {
+    const p = setup();
+    p.ledger.admit(p.actor);
+    const key = digest("h16.chat.attempt", { workId: p.workId, phase: "work" });
+    const run = p.reserve(key);
+    await run.start(p.port(key), "test");
+    run.terminal("completed");
+    p.ledger.settle(p.workId, key, { ...proof, processExited: false }, "live");
+    run.stop();
+    const before = p.ledger.inspect(p.workId);
+    const input = {
+      path: join(p.f.dir, "h16.sqlite"), installationId: "test_installation", attemptId: key,
+      serviceStartedAt: p.turn(key).startedAt, assertDrained() {},
+    };
+    expect(() => confirmDrainedChat(input)).toThrow();
+    p.ledger.close();
+    expect(() => confirmDrainedChat({ ...input, serviceStartedAt: input.serviceStartedAt + 1 })).toThrow("settlement_required");
+    expect(() => confirmDrainedChat({ ...input, attemptId: "f".repeat(64) })).toThrow("attempt_context_lost");
+    if (proof === full) {
+      let checks = 0;
+      expect(() => confirmDrainedChat({ ...input, assertDrained() {
+        if (++checks > 1) throw new Error("service restarted");
+      } })).toThrow("service restarted");
+      confirmDrainedChat(input);
+      before.attempts[0]!.state = "settled";
+      before.attempts[0]!.observation.processExited = true;
+    }
+    expect(() => confirmDrainedChat(input)).toThrow("settlement_required");
+    p.restart();
+    expect(p.ledger.inspect(p.workId)).toEqual(before);
+    await expect(p.publish(key)).rejects.toThrow("publication_withheld");
   }
 });

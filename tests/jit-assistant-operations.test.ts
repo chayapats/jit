@@ -164,3 +164,24 @@ test("a copied parked controller alone cannot bootstrap a second writer", async 
   bindAssistantWriter(f.base, machine);
   await f.ops.activate(point);
 });
+
+test("exit confirmation runs only after cold capture and never during rollback", async () => {
+  const f = fixture();
+  let count = 0;
+  function confirm(): undefined {
+    count++;
+    expect(f.host.held() && f.host.stopped()).toBe(true);
+    expect(f.host.release()).toBe("release1");
+    expect(f.ops.state()!.point.id).not.toBe("pending");
+  }
+  await expect(f.ops.maintain("update", "release2", () => {
+    confirm();
+    throw Error("drain_unproven");
+  })).rejects.toThrow("drain_unproven");
+  expect(await f.host.healthy()).toBe(true);
+  expect(f.host.release()).toBe("release1");
+  await expect(f.ops.maintain("update", "broken", confirm)).rejects.toThrow("service_unhealthy");
+  expect(count).toBe(2);
+  expect(await f.host.healthy()).toBe(true);
+  expect(f.host.release()).toBe("release1");
+});

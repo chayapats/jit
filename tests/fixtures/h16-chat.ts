@@ -20,7 +20,7 @@ export async function chatFixture(coding?: {
   const efforts: string[] = [];
   const config = {
     computer: { mode: "other", url: null as string | null },
-    delayExit: null as Promise<void> | null,
+    delayExit: null as Promise<void> | null, exitBeforeClose: false,
     lostAck: false, launchFailure: false,
     pinMismatch: false, allowed: true, connected: true, accountId: "personal", effort: "low", revision: "00000000-0000-0000-0000-000000000001",
     intent: "answer", reply: "A concise answer.", launches: 0, exited: 0, surprise: false,
@@ -56,6 +56,7 @@ export async function chatFixture(coding?: {
           const stdin = new PassThrough(), stdout = new PassThrough(), stderr = new PassThrough();
           const child = Object.assign(new EventEmitter(), { stdin, stdout, stderr, exitCode: null, signalCode: null,
             kill() {
+              if (config.exitBeforeClose) queueMicrotask(() => child.emit("exit", null, "SIGKILL"));
               const finish = () => { config.exited++; child.emit("close"); };
               if (config.delayExit) void config.delayExit.then(finish);
               else queueMicrotask(finish);

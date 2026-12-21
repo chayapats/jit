@@ -356,6 +356,12 @@ export function openCodexChat(options: {
     if (cleanup) children.set(attemptId, cleanup.promise);
     let session: HarnessSession | undefined;
     let closed = false, exited = true;
+    let lateExit: (() => void) | undefined;
+    function providerExited() {
+      if (exited) return;
+      exited = true;
+      lateExit?.();
+    }
     try {
       guard();
       const registration = JSON.stringify(catalog ?? []);
@@ -451,7 +457,12 @@ export function openCodexChat(options: {
         child = launch(connection, !!visual);
       }
       exited = false;
-      child.once("close", () => { exited = true; });
+      child.once("close", providerExited);
+      // Bun can delay the stream close notification after reaping the child.
+      // An actual exit event also proves process termination, never tool settlement.
+      child.once("exit", (code, signal) => {
+        if (Number.isInteger(code) || signal) providerExited();
+      });
       session = await openCodexSession({ instanceId, attemptId, child, cwd: "/empty", model: route.modelId, promptBytes,
         onHandshake: () => input.stage?.("handshake"),
         ...(host.assistant ? { startupMs: Math.min(15000, limit.activeMs) } : {}),
@@ -558,6 +569,7 @@ export function openCodexChat(options: {
       const effectsKnown = tools?.research?.effectsKnown() ?? true;
       budget.settle(workId, attemptId, { processExited: exited, leaseReleased: true, effectsKnown, providerTokens: null }, "live");
       if (!effectsKnown) throw new AppError("reconciliation_required");
+      if (!exited) throw new AppError("settlement_pending");
       guard();
       if (!terminal || !result.trim()) throw new AppError("conversation_run_incomplete");
       input.stage?.("verification");
@@ -584,11 +596,17 @@ export function openCodexChat(options: {
       try {
         if (!closed) {
           await session?.close();
-          // No child or confirmed process exit releases concurrency. The turn stays charged even on failure.
-          // Never derive an external outcome from the provider exit.
-          if (exited && budget.inspect(workId).attempts.some(a => a.id === attemptId && a.state === "unknown")) {
-            budget.settle(workId, attemptId, { processExited: true, leaseReleased: true, effectsKnown: tools?.research?.effectsKnown() ?? true, providerTokens: null }, "remote_verified");
-          }
+        }
+        // Freeze effect knowledge at cleanup. A late process event can settle the
+        // exact fenced attempt only. It cannot publish, retry or infer a tool outcome.
+        if (budget.inspect(workId).attempts.some(a => a.id === attemptId && a.state === "unknown")) {
+          const effectsKnown = tools?.research?.effectsKnown() ?? true;
+          const settle = () => budget.settle(workId, attemptId,
+            { processExited: true, leaseReleased: true, effectsKnown, providerTokens: null }, "remote_verified");
+          if (exited) settle();
+          else lateExit = () => {
+            try { settle(); } catch { /* Already closed or reconciled. Never infer success. */ }
+          };
         }
       } finally {
         if (cleanup) { children.delete(attemptId); cleanup.resolve(); }

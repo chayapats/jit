@@ -76,6 +76,18 @@ release directories and inspect the service state before retrying.
 
 ## Recover without replay
 
+If the sole missing fact is provider exit, inspect the protected receipts for
+that work before updating. For one identified parent chat from the current
+service generation only, use
+`"$jit" update "$BASE" "$release" --confirm-exit="$attempt_digest"`.
+Use the new release's wrapper. The service must own its systemd cgroup.
+The command requires a verified cold backup, an inactive fenced service and
+an empty or removed cgroup. It refuses incomplete tool or lease evidence,
+publication attempts, child turns and ambiguous start times. A failure
+selects no new executable. A confirmed exit releases concurrency while
+retaining the charge, the held request and the publication fence. Never
+rerun the action to repair an acknowledgement.
+
 For a planned handoff on the same installation, choose a maintenance window:
 
 ```sh
