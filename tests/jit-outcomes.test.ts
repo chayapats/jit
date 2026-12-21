@@ -1,3 +1,4 @@
+import { outcomeReport } from "../ops/assistant/autonomy";
 import { expect, test } from "bun:test";
 import { trialFixture } from "./fixtures/h16-owner-trial";
 import { comparisonRows, verifyCitations } from "../src/s16/assistant/figures";
@@ -12,12 +13,14 @@ const rows = findings.map((f, i) => ({...f, number: i ? "13.30" : "12.10"}));
 
 test("numbers stay bound to cited observations and search summaries require page reads", () => {
   const pages = new Map<number, string[]>();
+  expect(verifyCitations("Price 12.10. [1]", sources, pages)).toBe(true);
   expect(() => verifyCitations("12.10 [2]", sources, pages)).toThrow();
   expect(() => verifyCitations("2.1 [1]", sources, pages)).toThrow();
   expect(() => verifyCitations("12.10 [1]", [{ ...sources[0]!, summary: true }], pages)).toThrow();
   pages.set(1, ["Checked 12.10 USD"]);
   verifyCitations("ราคา ๑๒.๑๐ [1]", [{...sources[0]!,summary:true}], pages);
   const evidence = sources.map(s => ({text:s.excerpt}));
+  expect(comparisonRows([{...rows[0], quote:"Price 12", number:"12"}, rows[1]], evidence)).toBeNull();
   expect(comparisonRows(rows.toReversed(), evidence)?.difference).toBe("-1.2");
   expect(comparisonRows([{...rows[0], number:"999"}, rows[1]], evidence)).toBeNull();
 });
@@ -46,6 +49,9 @@ test("an enrolled report compares two observations, corrects a bad argument and 
     await f.restart();
     expect(await (await get()).text()).toBe(text);
     expect(f.state.turns).toBe(1);
+    expect(outcomeReport(f.service.conversation.store.db, 0, Number.MAX_SAFE_INTEGER)).toMatchObject({
+      total:1, outcomes:{ observed:1, answerOnly:0 }, checks:{ artifact_readback:1, exact_quotes:1, decimal_comparison:1 },
+    });
   } finally { await f.close(); }
 }, 20000);
 
@@ -68,3 +74,31 @@ test("read retries need another callback, time, and live authority, with a hard 
   expect(reads).toBe(2);
   await tools.close();
 });
+
+test("restart preserves a lost acknowledgement as unknown and a blocked provider can be stopped without releasing its reply", async () => {
+  const {chatFixture} = await import("./fixtures/h16-chat");
+  const {f, config, hold} = await chatFixture(undefined, {tune(options) {
+    return {...options, codexChat:{...options.codexChat!, assistant:{workspaceReady:()=>true, fileResource:"computer", reader:{lookup:async()=>null}}}};
+  }});
+  const report = () => outcomeReport(f.service.conversation.store.db, 0, Number.MAX_SAFE_INTEGER);
+  try {
+    config.lostAck = true;
+    expect(await f.chat("Run a command in the VM", "lost")).toMatchObject({harnessStage:"turn_ack", result:null});
+    config.lostAck = false;
+    await f.reopen();
+    expect(config.launches).toBe(1);
+    expect(report()).toMatchObject({total:1, outcomes:{unknown:1}, interruptionStages:{turn_ack:1}});
+    const block = hold();
+    try {
+      const run = f.chat("Hello", "blocked");
+      await block.entered.promise;
+      // The fixture writes the ack before blocking. Wait for the controller to consume it.
+      for (let i = 0; i < 100 && f.service.conversation.store.request("blocked").harnessStage !== "response"; i++) await Bun.sleep(2);
+      f.service.conversation.controlWork(f.owner, "blocked", true, 0);
+      expect(f.service.conversation.store.request("blocked").control?.paused).toBe(true);
+      f.service.conversation.stop(f.owner, "blocked");
+      expect(await run).toMatchObject({state:"stopped", result:null});
+      expect(report()).toMatchObject({total:2, outcomes:{unknown:1, stopped:1}, interruptionStages:{response:1}});
+    } finally { block.release.resolve(); }
+  } finally { await f.close(); }
+}, 15000);

@@ -9,13 +9,13 @@ import type { HarnessEvent, HarnessSession } from "../src/s16/harness/session";
 
 const active = new Set<ChildProcessWithoutNullStreams>();
 afterEach(() => { for (const child of active) child.kill("SIGKILL"); });
-function open(scenario: string, timeoutMs = 5000, signal = new AbortController().signal) {
+function open(scenario: string, timeoutMs = 5000, signal = new AbortController().signal, startupMs?: number) {
   const child = spawn(process.execPath, [join(import.meta.dir, "fixtures/h16-stdio.ts"), scenario],
     { stdio: "pipe", env: {}, cwd: import.meta.dir });
   active.add(child);
   child.on("close", () => active.delete(child));
   return openCodexSession({ child, instanceId: "service", attemptId: "work", cwd: "/sandbox", userId: "user",
-    model: "fixture-model", timeoutMs, signal });
+    model: "fixture-model", timeoutMs, signal, startupMs });
 }
 async function collect(session: HarnessSession) {
   const events: HarnessEvent[] = [];
@@ -159,3 +159,13 @@ test("a burst of short Unicode deltas preserves exact message boundaries and byt
     expect(events.map(e => e.sequence)).toEqual(events.map((_, i) => i + 1));
   } finally { await session.close(); }
 });
+
+test("assistant startup deadlines independently fence stalled negotiation and a missing turn acknowledgement", async () => {
+  await expect(open("hang", 30000, undefined, 100)).rejects.toThrow("harness_unavailable");
+  const session = await open("blocked-start", 30000, undefined, 700);
+  try {
+    await expect(session.startTurn("hello")).rejects.toThrow();
+    await expect(session.startTurn("hello")).rejects.toThrow("turn_refused");
+  } finally { await session.close(); }
+  expect(active.size).toBe(0);
+}, 5000);

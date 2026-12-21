@@ -179,6 +179,7 @@ export function visualTools(port: ConversationTools, plan: ComputerPlan, message
             return { content };
           } finally { busy = false; }
         } } }],
+    checks: () => !held && deliveredInput && !stale && !awaitingChange ? ["screen_change"] : [],
     finish(text) {
       guard?.();
       if (uncertain) throw new AppError("reconciliation_required");

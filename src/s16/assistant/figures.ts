@@ -16,7 +16,8 @@ export function supportedFigures(claim: string, observed: readonly string[]): bo
 
 /** Check indexed claims before adding links. A hosted search summary is not a page observation. */
 export function verifyCitations(answer: string, sources: PublicSource[], pages: ReadonlyMap<number, string[]>) {
-  for (const line of answer.split(/\n|(?<=[.!?])\s+/u)) {
+  let checked = false;
+  for (const line of answer.split(/\n|(?<=[.!?])\s+(?!\s*\[\d+\])/u)) {
     const ids = [...line.matchAll(/\[(\d+)\]/g)].map(m => Number(m[1]));
     if (ids.some(id => !sources[id - 1])) throw new AppError("public_search_unavailable");
     const claim = line.replace(/^\s*\d+[.)]\s+/u, "").replace(/\[\d+\]|https?:\/\/\S+/gu, "");
@@ -26,7 +27,9 @@ export function verifyCitations(answer: string, sources: PublicSource[], pages: 
       return [...(row.summary ? [] : [row.title, row.excerpt]), ...(pages.get(id) ?? [])];
     });
     if (!supportedFigures(claim, evidence)) throw new AppError("public_search_unavailable");
+    checked = true;
   }
+  return checked;
 }
 
 type Row = { source: number; quote: string; number: string };
@@ -40,7 +43,8 @@ export function comparisonRows(value: unknown, evidence: readonly { text: string
         !Number.isSafeInteger(row.source) || typeof row.quote !== "string" || !row.quote.trim() ||
         Buffer.byteLength(row.quote) > 512 || !evidence[row.source - 1]?.text.includes(row.quote) ||
         typeof row.number !== "string" || !/^-?\d{1,14}(?:\.\d{1,6})?$/.test(row.number) ||
-        !supportedFigures(row.number, [row.quote])) return null;
+        !supportedFigures(row.number, [row.quote]) ||
+        !supportedFigures(row.number, [evidence[row.source - 1]!.text])) return null;
     const [whole, fraction = ""] = row.number.split(".");
     numbers.push(BigInt(whole + fraction.padEnd(6, "0")));
   }

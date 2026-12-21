@@ -11,7 +11,7 @@ import { screenOutcomeSources } from "../computers/screen-outcomes";
 import { citePublic, type PublicReader, type PublicSource } from "../assistant/web";
 import { AppError } from "../../errors";
 import type { ConversationPolicyWork } from "../../s15/conversation/policy-port";
-import type { ConversationHarness, ConversationTool } from "../../s15/conversation/types";
+import type { ConversationHarness, ConversationTool, HarnessCheck } from "../../s15/conversation/types";
 import { content } from "../../s15/conversation/validation";
 import type { ApprovedModelRegistry, ApprovedModelRoute } from "../../s15/model/types";
 import type { WorkAuthority, WorkPort } from "../../s15/policy";
@@ -290,7 +290,8 @@ export function openCodexChat(options: {
         result = tools.research.finish("").text;
       } else result = citePublic(quote!, sources!);
       content(result, authority.limits.outputBytes);
-      return { text: result, pin, async publish(write: () => undefined) {
+      const checks: HarnessCheck[] = local ? [] : ["dated_quote"];
+      return { text: result, pin, checks, async publish(write: () => undefined) {
         input.guard(result);
         check();
         write();
@@ -560,14 +561,15 @@ export function openCodexChat(options: {
       guard();
       if (!terminal || !result.trim()) throw new AppError("conversation_run_incomplete");
       input.stage?.("verification");
+      const checks: HarnessCheck[] = [];
       if (sources?.length) {
-        verifyCitations(result, sources, web?.observations ?? new Map());
+        if (verifyCitations(result, sources, web?.observations ?? new Map())) checks.push("cited_figures");
         result = citePublic(result, sources);
       } else if (web && lookupPlan(request.command.text)) throw new AppError("public_search_unavailable");
       const partial = missing || help === "requested" && !checked;
       if (partial) result = copy(/\p{Script=Thai}/u.test(request.command.text) ? "th" : "en")("s16.verify.helper");
       content(result, limit.outputBytes);
-      return { text: result, pin, partial, async publish(write: () => undefined) {
+      return { text: result, pin, partial, checks, async publish(write: () => undefined) {
         const pending = budget.inspect(workId).attempts.flatMap(other =>
           other.child && other.state === "unknown" && children.has(other.id) ? [children.get(other.id)!] : []);
         if (pending.length) await Promise.all(pending);

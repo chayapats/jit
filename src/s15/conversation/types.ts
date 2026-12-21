@@ -197,6 +197,8 @@ export interface ConversationRequest {
   /** Finite diagnostic markers only. Never record a prompt, remote identifier or provider error. */
   harnessStage?: HarnessStage;
   launchRetries?: number;
+  /** The specific observation verified by the host. Never a judgment of overall task correctness. */
+  checks?: HarnessCheck[];
   /** The research profile also depends on current DATA15 observations when file memory is off. */
   research?: { report: boolean; desktop?: true; computer?: import("../../s16/assistant/computer-plan").ComputerPlan; workspace?: "inspect" | "execute" };
   fileInputs?: FileReceipt[];
@@ -244,6 +246,8 @@ export interface ResearchTools extends ConversationTools {
   screenBudget?(calls: number, bytes: number, remainingMs: () => number): void;
   /** Only validated, selected pixels may accompany a tool response. */
   images(): readonly string[];
+  /** Only queried after finish, before the guarded publication commit. */
+  checks?(): HarnessCheck[];
   /** Host-generated results cite actual observations and distinguish held and failed effects. */
   finish(raw: string): { text: string; partial: boolean; excerptStart?: number };
   effectsKnown(): boolean;
@@ -260,6 +264,10 @@ export interface ResearchPort<WorkContext> {
   open(work: WorkContext, request: ConversationRequest, input: Parameters<ConversationToolPort<WorkContext>["open"]>[1],
     observe: (evidence: ConversationEvidence) => void): Promise<ResearchTools>;
 }
+
+/** Closed vocabulary for concrete evidence, independent of model-authored answer text. */
+export type HarnessCheck = "command_exit" | "test_exit" | "file_readback" | "artifact_readback" | "page_observed" |
+  "screen_change" | "exact_quotes" | "cited_figures" | "decimal_comparison" | "dated_quote";
 
 /** Last boundary reached before a hold, process loss or publication. */
 export type HarnessStage = "sources" | "launch" | "handshake" | "turn_ack" | "response" | "tool" | "settlement" | "verification" | "publication";
@@ -289,7 +297,7 @@ export interface ConversationHarness<WorkContext> {
     continuationSection?: string | undefined;
     screenOutcomes?: readonly import("../../s16/computers/needs-you-types").ComputerScreenOutcome[] | undefined;
     tools?: { definitions: readonly ToolDefinition[]; research?: ResearchTools; public?: import("../../s16/assistant/public-tools").PublicTools };
-  }): Promise<{ text: string; pin: string; partial?: boolean; publish(write: () => undefined): Promise<void> }>;
+  }): Promise<{ text: string; pin: string; partial?: boolean; checks?: HarnessCheck[]; publish(write: () => undefined): Promise<void> }>;
 }
 
 export interface ConversationOptions<OwnerActor, WorkContext> {

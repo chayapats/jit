@@ -1269,6 +1269,11 @@ export class ConversationApplication<OwnerActor, WorkContext> {
           current.excerptStart = findings.excerptStart;
         if (!(harness && current.delegation) && current.intent.kind !== "answer" && !evidence.some(item => !item.isError)) throw new AppError("result_unavailable");
         if (current.fileInputs) current.artifacts = this.options.files!.complete(work!, current, evidence);
+        if (harness?.assistant) {
+          const checks = [...answer?.checks ?? [], ...research?.checks?.() ?? []];
+          if (current.artifacts?.length) checks.push("artifact_readback");
+          if (checks.length) current.checks = checks;
+        }
         if (current.memory) {
           const lesson = harness?.assistant ? methodObservation(current, evidence, !!(findings?.partial || answer?.partial)) : undefined;
           const retained = this.options.memory?.complete(work!, id, output.text, lesson);

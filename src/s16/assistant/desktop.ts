@@ -105,7 +105,8 @@ export function desktopTools(port: ConversationTools, message: string, resumed: 
         // Never let text from memory, a prior message or the page become form input.
         if ((kind === "type" || kind === "select") && (typeof op.value !== "string" || !op.value || !message.includes(op.value) ||
             /[\r\n@]|\d{6}|password|token|secret|รหัส/iu.test(op.value))) return denied();
-        const key = fingerprint + JSON.stringify([kind, op.target, op.value]);
+        // Handles can be reissued across reads. Require a changed observation before the same input.
+        const key = fingerprint + JSON.stringify([kind, op.value]);
         if (input && sent.has(key)) return denied();
         uncertain = input || kind === "navigate";
         const result = await definition.execute(value, context);
@@ -155,6 +156,7 @@ export function desktopTools(port: ConversationTools, message: string, resumed: 
         return result;
       },
     } }],
+    checks: () => !held && observed && !awaitingChange ? ["page_observed"] : [],
     finish(raw) {
       guard?.();
       if (held) return { text: t(held === "pending" ? "s16.assistant.waiting" : "s16.assistant.handoff"), partial: false };

@@ -152,7 +152,7 @@ export function createResearchPort(options: Options): ResearchPort<Work> {
       let actionExpected = calendarWrite;
       const attempts = new Set<string>();
       let excerptStart: number | undefined;
-      let comparison: ReturnType<typeof comparisonRows> = null;
+      let comparison: ReturnType<typeof comparisonRows> = null, quoted = false;
       function render(value: unknown): string {
         exact(value, ["findings", "assessment"]);
         if (!Array.isArray(value.findings) || !value.findings.length || value.findings.length > 8) unavailable();
@@ -167,6 +167,7 @@ export function createResearchPort(options: Options): ResearchPort<Work> {
           } else if (finding.quote !== "") unavailable();
           return (finding.quote ? "“" + finding.quote.replace(/\s+/g, " ") + "” " : "") + "[" + finding.source + "] " + source.label;
         });
+        quoted = value.findings.every(finding => !!finding.quote);
         if (typeof value.assessment !== "string") unavailable();
         const cited = value.findings.map(f => {
           const source = evidence[f.source - 1]!;
@@ -183,7 +184,6 @@ export function createResearchPort(options: Options): ResearchPort<Work> {
         if (unsupported) {
           partial = true;
           lines.push(dictionary["s16.verify.figures"]);
-
         }
         // Service status is supplied separately by Jit. Never present a model's completion claim as a receipt.
         const statusClaim = (calendarRequested || connectors.length > 0) && claimsCompletion(value.assessment);
@@ -489,6 +489,10 @@ export function createResearchPort(options: Options): ResearchPort<Work> {
           tools, bind(check) { current = check; }, images: () => images.splice(0),
           effectsKnown: () => !uncertain && !acting,
           cancel: () => release("cancel"), close: () => release("close"),
+          checks() {
+            if (partial || !quoted || selected?.kind === "plugin") return [];
+            return comparison ? ["exact_quotes", "decimal_comparison"] : ["exact_quotes"];
+          },
           finish(raw) {
             guard();
             if (selected && selected.kind === "plugin") {

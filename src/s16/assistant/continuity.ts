@@ -5,7 +5,7 @@ const methods = {
   readback: "VM file verification used a read after writing.",
   screen: "The screen change was unconfirmed. Check the latest frame before considering another input.",
   page: "Public research used a numbered page read to check the source.",
-  recovery: "Public research recovered evidence after an unsuccessful read by searching another focus.",
+  recovery: "Public research returned evidence after an unsuccessful read.",
 };
 
 /** Computer prompts accept no free-form memory, even from a previously successful task. */
@@ -36,7 +36,7 @@ export function taskReference(row: ConversationRequest, evidence: readonly Conve
   const methods = evidence.filter(e => names.has(e.tool)).slice(-8).map(e => [e.tool, e.isError ? "error" : "returned"]);
   const artifacts = row.artifacts?.slice(-3).map(file => ({id:file.id, sha256:file.sha256}));
   const partial = row.code === "partial_result";
-  return JSON.stringify({ authority:"none", methods, artifacts, status:partial ? "partial" : "published",
+  return JSON.stringify({ authority:"none", methods, artifacts, checks:row.checks, status:partial ? "partial" : "published",
     next:partial ? "Check the outstanding result. Do not replay earlier changes." :
       "Recheck the current state before relying on previous observations. Prior decisions do not transfer." });
 }

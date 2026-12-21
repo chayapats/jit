@@ -26,7 +26,7 @@ export function workspaceTools(port: ConversationTools, mode: "inspect" | "execu
   const run = tests || /^(?:(?:please|can you|could you)\s+|ช่วย|กรุณา)*(?:run\b|execute\b|รัน|เรียกใช้)/iu.test(task);
   const changes = new Map<string, { text?: string; hunks?: string[] }>();
   const effects = new Set<string>();
-  let acted = false, ran = false, passed = false, failed = false;
+  let acted = false, ran = false, passed = false, failed = false, verifiedFile = false;
   const reads = new Set(["ls", "find", "grep", "read"]);
   const writes = new Set(["write", "edit", "bash"]);
   let current: (() => void) | undefined;
@@ -38,6 +38,13 @@ export function workspaceTools(port: ConversationTools, mode: "inspect" | "execu
   return {
     bind(guard) { current = guard; }, images: () => [],
     effectsKnown: () => !active && !uncertain,
+    checks() {
+      const checks: import("../../s15/conversation/types").HarnessCheck[] = [];
+      if (verifiedFile && !changes.size) checks.push("file_readback");
+      if (passed) checks.push("test_exit");
+      else if (ran && !failed) checks.push("command_exit");
+      return checks;
+    },
     completionHold: () => port.completionHold?.() ?? null,
     close: () => port.close(), cancel: () => port.cancel(),
     tools: tools.map(({ definition, access }) => ({
@@ -63,6 +70,11 @@ export function workspaceTools(port: ConversationTools, mode: "inspect" | "execu
           const info = result.details as { exitCode?: number; timedOut?: boolean; truncated?: boolean;
             resolvedPath?: string; startLine?: number; lineCount?: number; hunks?: { newText: string }[] } | undefined;
           const path = info?.resolvedPath;
+          if (name === "bash") {
+            // A later command invalidates earlier test proof. Never infer runner success from stdout.
+            passed = false;
+            ran = false;
+          }
           if (name === "bash" && (info?.exitCode !== 0 || info.timedOut)) {
             failed = true;
             return { isError: true, content: result.content.slice(0, 3000) + "\nCommand did not succeed. Inspect the cause before changing the approach." };
@@ -89,7 +101,10 @@ export function workspaceTools(port: ConversationTools, mode: "inspect" | "execu
               const actual = info.lineCount === 0 ? "" : result.content.split("\n").map(line => line.replace(/^ *\d+\|/, "")).join("\n");
               const expected = changes.get(path)!;
               if (expected.text !== undefined ? expected.text.replace(/\r\n/g, "\n").replace(/\n$/, "") === actual :
-                  expected.hunks?.length && expected.hunks.every(part => part && actual.includes(part))) changes.delete(path);
+                  expected.hunks?.length && expected.hunks.every(part => part && actual.includes(part))) {
+                changes.delete(path);
+                verifiedFile = true;
+              }
             }
           }
           const text = result.content;
