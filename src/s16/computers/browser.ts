@@ -163,8 +163,10 @@ export class ComputerBrowserRun {
       send: async value => {
         const row = await observe(vmScreenInput(value));
         if (row.state === "pending") return "pending";
-        if (row.state === "stale") return false;
-        if (row.state !== "ok") fail("computer_browser_unavailable");
+        if (row.state !== "ok" && row.state !== "stale") fail("computer_browser_unavailable");
+        if (!Buffer.isBuffer(row.png)) fail("vm_screen_invalid");
+        previous = row.png;
+        return { sent: row.state === "ok", frame: previous };
       },
     };
   }
@@ -224,6 +226,33 @@ export class ComputerBrowserRun {
       }
       let target = op.tab ? this.#tabs.get(op.tab) : this.#selected ?? tabs[0]?.targetId;
       if (op.tab && !target) fail("computer_browser_stale");
+      // CDP discovery order is unrelated to the foreground tab. Probe only visibility
+      // on eligible pages. Never activate a page to answer a current-tab read.
+      const currentTab = !op.tab && !this.#selected && (op.kind === "read" || op.kind === "find") && tabs.length > 1;
+      const visibility = { expression: "document.visibilityState === 'visible'", returnByValue: true };
+      if (currentTab) {
+        if (tabs.length > 16) fail("computer_browser_unavailable");
+        target = undefined;
+        for (const tab of tabs) {
+          if (this.#code(tab.url)) continue;
+          const fresh = (await send("Target.getTargetInfo", { targetId: tab.targetId })).targetInfo as Tab | undefined;
+          if (!fresh || fresh.url !== tab.url || this.#code(fresh.url)) continue;
+          const { sessionId } = await send("Target.attachToTarget", { targetId: tab.targetId, flatten: true });
+          if (typeof sessionId !== "string") fail("computer_browser_unavailable");
+          try {
+            const probe = await send("Runtime.evaluate", visibility, sessionId);
+            if ((probe.result as { value?: unknown } | undefined)?.value === true) {
+              if (target) fail("computer_browser_unavailable");
+              target = tab.targetId;
+            }
+          } finally {
+            if (!client.closed) {
+              try { await send("Target.detachFromTarget", { sessionId }); }
+              catch (error) { this.disconnect(); throw error; }
+            }
+          }
+        }
+      }
       const info = async () => {
         const r = await send("Target.getTargetInfo", { targetId: target });
         const t = r.targetInfo as Tab | undefined;
@@ -266,7 +295,7 @@ export class ComputerBrowserRun {
           const png = await viewportFrame(onPage);
           await verify();
           if (!visual.input) visualResult = { state: "observed", png };
-          else if (!visual.last?.equals(png)) visualResult = { state: "stale" };
+          else if (!visual.last?.equals(png)) visualResult = { state: "stale", png };
           else {
             const ref = await viewportInput(onPage, visual.input);
             await verify();
@@ -308,6 +337,10 @@ export class ComputerBrowserRun {
           }
         } else {
           const t = await info(); const c = this.#code(t.url); if (c) fail(c);
+          if (currentTab) {
+            const probe = await send("Runtime.evaluate", visibility, session);
+            if ((probe.result as { value?: unknown } | undefined)?.value !== true) fail("computer_browser_stale");
+          }
           const result = await send("Runtime.evaluate", { expression: computerBrowserObservation, returnByValue: true }, session);
           const observation = (result.result as { value?: Record<string, unknown> } | undefined)?.value;
           if (!observation || typeof observation.url !== "string" || typeof observation.text !== "string") fail("computer_browser_unavailable");
@@ -325,6 +358,19 @@ export class ComputerBrowserRun {
           const safe = { state: "observed", generation: ++this.#generation, tab: this.#tabId(target), url: observation.url.slice(0,4096), text: text.slice(0,12000), truncated: !!observation.truncated || text.length > 12000, elements };
           while (Buffer.byteLength(JSON.stringify(safe)) > computerBrowserSnapshotBytes) { safe.truncated = true; if (safe.text.length) safe.text = safe.text.slice(0,Math.floor(safe.text.length/2)); else safe.elements.pop(); }
           observed = safe;
+        }
+        // Keep the same target, ticket and attachment through the post-input capture.
+        // A failed readback after dispatch must never be treated as a safe retry.
+        if (visual?.input && observed.state === "ok") {
+          await Bun.sleep(250);
+          const verify = async () => {
+            const t = await info(), code = this.#code(t.url);
+            if (code) fail(code);
+            if (new URL(t.url).origin !== visual.origin) fail("computer_browser_stale");
+          };
+          await verify();
+          observed.png = await viewportFrame((method, args) => send(method, args, session));
+          await verify();
         }
       } finally { if (!client.closed) { try { await send("Target.detachFromTarget", { sessionId: session }); } catch (error) { this.disconnect(); throw error; } } }
       current(); this.disclosure?.output(); current(); this.controller.options.observedGeneration?.(this.vm, this.#generation); return observed;

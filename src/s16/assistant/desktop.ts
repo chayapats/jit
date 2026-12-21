@@ -3,7 +3,7 @@ import { ownerInstructionText } from "../../s15/conversation/intent";
 import type { ConversationTools, ResearchTools } from "../../s15/conversation/types";
 import { copy } from "../client/copy";
 import type { ComputerPlan } from "./computer-plan";
-import { visualTools } from "./computer-use";
+import { screenShortfall, visualTools } from "./computer-use";
 import { nativeTask, nativeTools, type NativeTask } from "./native";
 
 type Task = { url: string | null; inputs: string[]; native?: NativeTask };
@@ -49,7 +49,7 @@ export function desktopTools(port: ConversationTools, message: string, resumed: 
     if (resumed) throw new AppError("desktop_unavailable");
     return visualTools(port, plan, message);
   }
-  const native = plan?.mode === "app" ? nativeTask(message) : null;
+  const native = plan?.mode === "app" ? nativeTask(message, true) : null;
   if (plan?.mode === "app" && !native) throw new AppError("desktop_unavailable");
   const task: Task | null = plan ? { url: plan.url, inputs: plan.mode === "operate" ? ["click", "type", "select", "submit"] : [],
     ...(native ? { native } : {}) } : desktopTask(message);
@@ -86,7 +86,18 @@ export function desktopTools(port: ConversationTools, message: string, resumed: 
     bind(check) { guard = check; }, images: () => [], effectsKnown: () => !uncertain,
     completionHold: () => port.completionHold?.() ?? null,
     cancel: () => port.cancel(), close: () => port.close(),
-    tools: [{ ...browser, definition: { ...definition,
+    tools: [{ ...browser,
+      // Preserve short context for hand-back. Long pages and element IDs are
+      // transient; the conversation layer hashes the complete reply separately.
+      evidenceContent(content) {
+        const row = JSON.parse(content);
+        return row.state === "observed" ? JSON.stringify({
+          state: row.state, generation: row.generation, truncated: !!row.truncated,
+          controls: row.elements?.length ?? 0, bytes: Buffer.byteLength(content),
+          ...(typeof row.text === "string" && Buffer.byteLength(JSON.stringify(row.text)) <= 512 ? { text: row.text } : {}),
+        }) : content;
+      },
+      definition: { ...definition,
       inputSchema: { ...schema, properties: { ...properties, kind: { type: "string", enum: allowed } } },
       description: definition.description + " Allowed operations: " + allowed.join(", ") + ". " +
         (task.url && !resumed ? "First call state, then navigate to " + task.url : "Start with state and read the current tab.") +
@@ -162,11 +173,12 @@ export function desktopTools(port: ConversationTools, message: string, resumed: 
       if (held) return { text: t(held === "pending" ? "s16.assistant.waiting" : "s16.assistant.handoff"), partial: false };
       if (uncertain) throw new AppError("reconciliation_required");
       if (remaining.size || !observed || !lastPage) throw new AppError("desktop_incomplete");
-      if (plan?.mode === "operate" && (!resumed && !operated || awaitingChange))
+      const shortfall = screenShortfall(raw);
+      if (shortfall === undefined && plan?.mode === "operate" && (!resumed && !operated || awaitingChange))
         return { text: t("s16.verify.screen"), partial: true };
       if (home) return { text: t("s16.native.open", { app: lastPage }), partial: false };
-      const answer = raw.replace(/\[([^\]\n]*)\]\(https?:\/\/[^)\s]+\)/gi, "$1").replace(/https?:\/\/\S+/gi, "").trim();
-      return { text: (answer || t("s16.assistant.source")) + "\n\n" + lastPage, partial: false };
+      const answer = (shortfall ?? raw).replace(/\[([^\]\n]*)\]\(https?:\/\/[^)\s]+\)/gi, "$1").replace(/https?:\/\/\S+/gi, "").trim();
+      return { text: (answer || t("s16.assistant.source")) + "\n\n" + lastPage, partial: shortfall !== undefined };
     },
   };
 }

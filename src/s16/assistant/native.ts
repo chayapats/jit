@@ -12,7 +12,7 @@ export type NativeTask = {
 };
 
 /** Match the entire owner's message. Quoted or forwarded instructions cannot select an application. */
-export function nativeTask(message: string): NativeTask | null {
+export function nativeTask(message: string, reportRefusal = false): NativeTask | null {
   if (/[\u0000-\u001f\u007f]/u.test(message)) return null;
   const command = /^(?:(?:please|can you|could you)\s+|(?:ช่วย|กรุณา)\s*)?(open |show |maximize |restore |เปิด|ขยาย(?:หน้าต่าง)?|คืนขนาด(?:หน้าต่าง)?|สลับไปที่)\s*(?:the |โปรแกรม|แอป)?\s*(calculator|galculator|เครื่องคิดเลข|text editor|notepad|mousepad|จดบันทึก|แก้ไขข้อความ|โน้ต|file manager|files|pcmanfm|ตัวจัดการไฟล์|โฟลเดอร์|browser|chrome|เบราว์เซอร์)\s*(?:(?:and (?:type|write)|แล้ว(?:พิมพ์|เขียน))\s*(?:"([^"]+)"|“([^”]+)”))?\s*(?:ให้หน่อย|ให้ที|หน่อย)?(?:ครับ|ค่ะ|นะ)?[.!]?$/iu.exec(message.trim());
   if (!command) return null;
@@ -21,8 +21,12 @@ export function nativeTask(message: string): NativeTask | null {
     /file|pcmanfm|ไฟล์|โฟลเดอร์/iu.test(name!) ? "files" : /browser|chrome|เบราว์เซอร์/iu.test(name!) ? "browser" : "editor";
   const action = /maximize|ขยาย/iu.test(verb!) ? "maximize" : /restore|คืนขนาด/iu.test(verb!) ? "restore" : "open";
   const draft = plain ?? smart;
-  if (draft && (action !== "open" || app !== "editor" || Buffer.byteLength(draft) > 2048 ||
-      /password|token|secret|passcode|รหัส|otp|@|(?:\d[ .-]?){6}|[a-z0-9_-]{24}/iu.test(draft))) return null;
+  if (draft && (action !== "open" || app !== "editor" || Buffer.byteLength(draft) > 2048)) return null;
+  if (draft &&
+      /password|token|secret|passcode|รหัส|otp|@|(?:\d[ .-]?){6}|[a-z0-9_-]{24}/iu.test(draft)) {
+    if (reportRefusal) throw new AppError("credential_content_refused");
+    return null;
+  }
   return { app, action, ...(draft ? { draft } : {}) };
 }
 

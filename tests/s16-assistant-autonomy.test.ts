@@ -348,3 +348,18 @@ test("window commands accept only an exact owner instruction and hold an uncerta
   expect(() => tools.finish("success")).toThrow();
   expect(() => desktopTools(port, "Open calculator", true)).toThrow();
 });
+
+test("full browser observations reach the caller but only compact receipts enter the journal", () => {
+  const browser = desktopTools({ tools: [{ access: "reversible_write", definition: {
+    name:"computer_browser", description:"browser", inputSchema:{}, execution:"exclusive", effect:"mutating",
+    async execute() { throw Error("unexpected"); },
+  } }], async cancel() {}, async close() {} }, "Read the current tab", false);
+  const project = browser.tools[0]!.evidenceContent!;
+  const content = JSON.stringify({state:"observed",generation:3,text:"private".repeat(1900),elements:[{name:"private"}]});
+  const record = project(content);
+  expect(record).not.toContain("private");
+  expect(JSON.parse(record)).toMatchObject({state:"observed",generation:3,controls:1,bytes:Buffer.byteLength(content)});
+  expect(Buffer.byteLength(record)*16).toBeLessThan(32768);
+  expect(() => desktopTools({tools:[],async close(){},async cancel(){}},"Open text editor and type \"1 2 3 4 5 6\"",false,
+    {mode:"app",url:null})).toThrow("credential_content_refused");
+});

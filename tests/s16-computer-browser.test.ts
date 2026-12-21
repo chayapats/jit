@@ -51,7 +51,11 @@ function fixture(settings: { idleMs?: number; callMs?: number } = {}) {
           case "Target.createTarget": { const id = `new${tabs.length}`; tabs.push({ targetId: id, type: "page", url: m.params.url, title: "New" }); result = { targetId: id }; break; }
           case "Target.attachToTarget": sessions.set(`s_${m.params.targetId}`,m.params.targetId); result = { sessionId: `s_${m.params.targetId}` }; break;
           case "Page.navigate": tab().url = redirect ?? m.params.url; result = { loaderId: "loader" }; queueMicrotask(() => { if (!p.closed) p.emit(JSON.stringify({ method: "Page.loadEventFired", sessionId: m.sessionId, params: {} })+"\0"); }); break;
-          case "Runtime.evaluate": result = { result: { value: { url: observedUrl ?? tab().url, text: body, truncated: false, elements: [{ tag: "button", name: "Next", type: "button" }] } } }; break;
+          case "Runtime.evaluate":
+            if (m.params.expression.includes("document.visibilityState")) {
+              result = { result: { value: tab().title === "Visible" } }; break;
+            }
+            result = { result: { value: { url: observedUrl ?? tab().url, text: body, truncated: false, elements: [{ tag: "button", name: "Next", type: "button" }] } } }; break;
         }
         p.emit(JSON.stringify({ id: m.id, result })+"\0");
       };
@@ -330,4 +334,18 @@ test("closed desktop CDP stops publication but keeps draining SSH stdout until p
  const stream:BoxStream={stdout,exited:exit.promise,settled:exit.promise.then(()=>{}),write(){},close(){closed.resolve();}};
  const desktop=await vmDesktopCdpStream(endpoint,{spawn:()=>stream}),client=new CdpClient(desktop);
  client.close();await client.settled();expect(drained).toBe(128);
+});
+
+test("an implicit current-tab read ignores discovery order and refuses ambiguous visibility", async () => {
+  const f = fixture();
+  f.tabs.unshift({targetId:"chrome",type:"page",url:"chrome://newtab/",title:"New Tab"});
+  f.tabs.push({targetId:"private",type:"page",url:"https://sensitive.org/",title:"Visible"});
+  f.tabs.push({targetId:"active",type:"page",url:"https://public.org/demo",title:"Visible"});
+  const run = f.run();
+  expect(await run.execute({kind:"read",generation:1})).toMatchObject({url:"https://public.org/demo"});
+  expect(f.sent.filter(m=>m.method==="Target.attachToTarget").map(m=>m.params.targetId)).toEqual(["target1","active","active"]);
+  expect(f.sent.some(m=>m.method==="Page.bringToFront")).toBe(false);
+  run.close();
+  f.tabs[1]!.title="Visible";
+  await expect(f.run().execute({kind:"read",generation:1})).rejects.toMatchObject({code:"computer_browser_unavailable"});
 });

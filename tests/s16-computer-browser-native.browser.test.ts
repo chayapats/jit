@@ -74,3 +74,18 @@ nativeTest("native external label forwards while a link inside the external labe
     } finally { await page.close(); }
   }
 });
+
+nativeTest("sortable headings expose their label and keep native approval and revision checks", async () => {
+  const page = await nativePage('<table><tr><th style="cursor:pointer" onclick="this.textContent=7"><span>Due</span></th><th>Static</th><th><button>City</button></th><th tabindex="0">Delete</th></tr></table>');
+  try {
+    const { elements } = await page.evaluate(computerBrowserObservation) as {elements:{tag:string;name:string;ref:string}[]};
+    const headings = elements.filter(e => e.tag === "th");
+    expect(headings.map(e => e.name)).toEqual(["Due", "Delete"]);
+    const facts = actionFacts(await page.evaluate(inspectBrowserTarget(headings[0]!.ref)));
+    expect(humanBrowserRow(click, facts)).toBeNull();
+    expect(humanBrowserRow(click, actionFacts(await page.evaluate(inspectBrowserTarget(headings[1]!.ref))))).toBe("e");
+    const program = dispatchBrowserTarget(facts.ref, facts.revision, click);
+    expect(await page.evaluate(program)).toEqual({state:"sent"});
+    expect(await page.evaluate(program)).toEqual({code:"computer_browser_stale"});
+  } finally { await page.close(); }
+});
