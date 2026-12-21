@@ -43,6 +43,31 @@ export function desktopTask(message: string): Task | null {
   return { url, inputs: operations.filter(([, pattern]) => pattern.test(order)).map(([name]) => name) };
 }
 
+// Keep every bit of a target ID. Never substitute a stable ordinal or a page label.
+function compactTarget(id: string) {
+  return Buffer.from(id.slice(3), "hex").toString("base64url");
+}
+
+// Charge the complete serialized projection, including JSON escapes. Avoid throwing
+// away half of a long table just because a few bytes exceed the adapter ceiling.
+function fitObservation(row: { text: string; elements: unknown[]; truncated?: boolean }) {
+  const ceiling = 15000;
+  if (Buffer.byteLength(JSON.stringify(row)) <= ceiling) return;
+  row.truncated = true;
+  const original = row.text;
+  row.text = "";
+  while (row.elements.length && Buffer.byteLength(JSON.stringify(row)) > ceiling - 512) row.elements.pop();
+  const available = ceiling - Buffer.byteLength(JSON.stringify(row));
+  if (available < 0) throw new AppError("output_limit");
+  let left = 0, right = original.length;
+  while (left < right) {
+    const mid = Math.ceil((left + right) / 2);
+    if (Buffer.byteLength(JSON.stringify(original.slice(0, mid).toWellFormed())) - 2 <= available) left = mid;
+    else right = mid - 1;
+  }
+  row.text = original.slice(0, left).toWellFormed();
+}
+
 /** The desktop harness can operate only the placed desktop. Shell and file definitions never cross this boundary. */
 export function desktopTools(port: ConversationTools, message: string, resumed: boolean, plan?: ComputerPlan): ResearchTools {
   if (plan?.mode === "observe" || plan?.mode === "control") {
@@ -69,6 +94,7 @@ export function desktopTools(port: ConversationTools, message: string, resumed: 
   let opened = !task.url || resumed, uncertain = false, observed = false, lastOrigin = "";
   let lastPage = "", fingerprint = "", awaitingChange = "";
   let operated = false;
+  const targets = new Map<string, string>();
   const sent = new Set<string>();
   // Fresh input receipts must be followed by a new observation before a completion can be published.
   const remaining = new Set(resumed || plan ? [] : task.inputs);
@@ -101,7 +127,7 @@ export function desktopTools(port: ConversationTools, message: string, resumed: 
       inputSchema: { ...schema, properties: { ...properties, kind: { type: "string", enum: allowed } } },
       description: definition.description + " Allowed operations: " + allowed.join(", ") + ". " +
         (task.url && !resumed ? "First call state, then navigate to " + task.url : "Start with state and read the current tab.") +
-        " Use the latest generation. Never supply tab. Navigate already returns the observed page and current element IDs. Reuse that observation to choose a target. Use sorting when present for the page-declared column and direction. A th may handle clicks through the table, even without a button. Headers are in document order and not necessarily interactive. Read again after input. Stop at pending or yielded.",
+        " Use the latest generation. Never supply tab. Navigate returns text and current element IDs. Use elements[].id verbatim as target. Use sorting for declared order. A th may handle delegated clicks but need not be interactive. After input use read before find or another input. Stop at pending or yielded.",
       async execute(value, context) {
         if (!guard) throw new AppError("harness_fenced");
         guard();
@@ -110,6 +136,7 @@ export function desktopTools(port: ConversationTools, message: string, resumed: 
         const kind = op.kind;
         if (typeof kind !== "string" || !allowed.includes(kind) || op.tab !== undefined ||
             !opened && !["state", "navigate"].includes(kind) || kind === "navigate" && (opened || op.url !== task.url) ||
+            kind === "find" && !observed ||
             kind === "needs_you" && (!lastOrigin || op.origin !== lastOrigin)) return denied();
         const input = ["click", "type", "select", "submit"].includes(kind);
         if (input && (!observed || task.url && lastOrigin !== new URL(task.url).origin)) return denied();
@@ -119,8 +146,14 @@ export function desktopTools(port: ConversationTools, message: string, resumed: 
         // Handles can be reissued across reads. Require a changed observation before the same input.
         const key = fingerprint + JSON.stringify([kind, op.value]);
         if (input && sent.has(key)) return denied();
+        let resolved = value;
+        if (input && typeof op.target === "string") {
+          const original = targets.get(op.target);
+          if (!original) return denied();
+          resolved = { ...op, target: original };
+        }
         uncertain = input || kind === "navigate";
-        const result = await definition.execute(value, context);
+        const result = await definition.execute(resolved, context);
         guard();
         const row = JSON.parse(result.content);
         if (result.isError) {
@@ -136,9 +169,12 @@ export function desktopTools(port: ConversationTools, message: string, resumed: 
           return { content: JSON.stringify({ state: "ready", generation: row.generation }) };
         } else if (row.state === "observed") {
           const location = new URL(row.url);
-          const next = Bun.CryptoHasher.hash("sha256", JSON.stringify([row.url, row.text, row.sorting]), "hex");
-          if (awaitingChange && next !== awaitingChange) awaitingChange = "";
-          fingerprint = next;
+          // A different search filter is not a page change. Only a full observation
+          // can confirm a preceding input or establish a new deduplication key.
+          if (kind !== "find") {
+            fingerprint = Bun.CryptoHasher.hash("sha256", JSON.stringify([row.url, row.text, row.sorting]), "hex");
+            if (awaitingChange && fingerprint !== awaitingChange) awaitingChange = "";
+          }
           uncertain = false;
           lastOrigin = location.origin;
           lastPage = location.hostname;
@@ -146,16 +182,20 @@ export function desktopTools(port: ConversationTools, message: string, resumed: 
           row.url = lastOrigin;
           delete row.tab;
           if (home) return { content: JSON.stringify({ state: "observed", url: lastOrigin }) };
-          if (!task.inputs.length) row.elements = [];
-          // The adapter accepts at most 16 KiB per response, including JSON escaping.
-          while (Buffer.byteLength(JSON.stringify(row)) > 15000) {
-            row.truncated = true;
-            if (row.text.length > 512) row.text = row.text.slice(0, Math.floor(row.text.length / 2)).toWellFormed();
-            else if (row.elements.length) row.elements.pop();
-            else throw new AppError("output_limit");
+          targets.clear();
+          if (!task.inputs.length || task.url && lastOrigin !== new URL(task.url).origin) row.elements = [];
+          const originalIds: string[] = [];
+          for (const element of row.elements) {
+            if (typeof element.id !== "string" || !/^el_[0-9a-f]{32}$/.test(element.id)) throw new AppError("result_unavailable");
+            originalIds.push(element.id);
+            element.id = compactTarget(element.id);
+            if (!element.type) delete element.type;
           }
+          fitObservation(row);
+          for (const [i, element] of row.elements.entries()) targets.set(element.id, originalIds[i]!);
           return { content: JSON.stringify(row) };
         } else if (row.state === "ok" && input) {
+          targets.clear();
           sent.add(key);
           awaitingChange = fingerprint;
           operated = true;

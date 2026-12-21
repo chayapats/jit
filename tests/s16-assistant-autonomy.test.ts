@@ -363,3 +363,55 @@ test("full browser observations reach the caller but only compact receipts enter
   expect(() => desktopTools({tools:[],async close(){},async cancel(){}},"Open text editor and type \"1 2 3 4 5 6\"",false,
     {mode:"app",url:null})).toThrow("credential_content_refused");
 });
+
+test("compact browser observations retain a long table and bind inputs only to the current targets", async () => {
+  const sent: string[] = [];
+  const origin = "https://example.org/";
+  let generation = 0, url = origin;
+  const id = (g: number, i: number) => "el_" + (g * 1000 + i).toString(16).padStart(32, "0");
+  const text = "a".repeat(5000) + "important row" + "\n\"📦".repeat(900);
+  const port: ConversationTools = { async cancel() {}, async close() {}, tools: [{ access: "reversible_write", definition: {
+    name: "computer_browser", description: "browser", inputSchema: {}, execution: "exclusive", effect: "mutating",
+    async execute(value) {
+      const args = value as { target: string; kind: string; generation: number };
+      if (args.kind === "click") {
+        expect(args.generation).toBe(generation);
+        sent.push(args.target);
+        return { content: JSON.stringify({ state: "ok", generation: ++generation }) };
+      }
+      generation++;
+      return { content: JSON.stringify({ state: "observed", url, generation,
+        text: args.kind === "find" ? "important row" : text,
+        elements: Array.from({ length: 100 }, (_, i) => ({ id: id(generation, i), tag: "a", name: "Report " + i, type: "" })) }) };
+    },
+  } }] };
+  const tools = desktopTools(port, "Open https://example.org/ and click the report", false, { mode: "operate", url: origin });
+  tools.bind(() => {});
+  const run = (kind: string, more = {}) => tools.tools[0]!.definition.execute({ kind, generation, ...more },
+    { workspace: { root: "/empty", launchCwd: "/empty", extraRoots: [] }, signal: new AbortController().signal });
+  const first = await run("navigate", { url: origin });
+  expect(Buffer.byteLength(first.content)).toBeLessThanOrEqual(15000);
+  const page = JSON.parse(first.content);
+  expect(page.truncated).toBe(true);
+  expect(page.text).toContain("important row");
+  expect(page.text.isWellFormed()).toBe(true);
+  expect(page.elements).toHaveLength(100);
+  const previous = page.elements[99].id;
+  expect(previous).toHaveLength(22);
+  const current = JSON.parse((await run("read")).content).elements[99].id;
+  expect((await run("click", { target: previous })).isError).toBe(true);
+  expect((await run("click", { target: id(2, 99) })).isError).toBe(true);
+  await run("click", { target: current });
+  expect(sent).toEqual([id(2, 99)]);
+  expect((await run("find", { text: "important" })).isError).toBe(true);
+  await run("read");
+  const found = JSON.parse((await run("find", { text: "important" })).content);
+  expect((await run("click", { target: found.elements[99].id })).isError).toBe(true);
+  expect(tools.finish("done").partial).toBe(true);
+  url = "https://example.net/info";
+  const next = JSON.parse((await run("read")).content);
+  expect(next.elements).toEqual([]);
+  expect(next.text).toEqual(text);
+  expect(sent).toHaveLength(1);
+  expect(tools.finish("Observed the target").partial).toBe(false);
+});
