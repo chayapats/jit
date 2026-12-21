@@ -17,6 +17,7 @@ import { VoiceControls } from "./Voice";
 import { BrowserCard } from "./BrowserCard";
 import { Reply } from "./Reply";
 import { Action, uid, WorkControl } from "./Controls";
+import { suggestedChoice } from "../../../src/s16/client/reasoning";
 import { chatEfforts, modelName, effortName, type ChatChoice } from "../../../src/s16/client/chat-models";
 import { reportDefault } from "../../../src/s16/client/report";
 import type { Go } from "./Shell";
@@ -256,7 +257,7 @@ export function Conversation({
   files: NativeFiles;
   voice: MobileVoice;
   choice: ChatChoice | undefined;
-  setChoice(value: ChatChoice): void;
+  setChoice(value: ChatChoice | null): void;
   positions: Map<string, number>;
   go: Go;
   onFailure(error: unknown): void;
@@ -323,9 +324,11 @@ export function Conversation({
   const name = snapshot.groupName || bot?.name || t("s16.chat.title");
   const models = chat?.choices ?? [],
     selectable = chat?.textOnly || (chat?.assistant && bot?.main && !bot.pinned && !snapshot.groupName);
+  const adaptive = chat?.assistant && chat.workspace;
+  const auto = adaptive && !choice;
   const picked =
-    choice ??
-    rows.findLast((row) => row.choice)?.choice ??
+    (adaptive ? suggestedChoice(models, choice, draft.text, draft.files.length, rows.at(-1)?.state === "partial")
+      : choice ?? rows.findLast((row) => row.choice)?.choice) ??
     (models[0] ? { model: models[0].model, effort: models[0].efforts[0]! } : undefined);
   const selected = models.find((m) => m.model === picked?.model),
     valid = selected && picked && selected.efforts.includes(picked.effort);
@@ -851,7 +854,7 @@ export function Conversation({
                 <UiText ui={ui} style={[ui.styles.muted, { flexShrink: 1 }]}>
                   {web
                     ? t("s16.assistant.search")
-                    : valid && mode
+                    : auto ? t("s16.picker.auto") : valid && mode
                       ? t(`s16.start.${mode}`)
                       : models.length
                         ? t("s16.picker.unavailable")
@@ -920,12 +923,13 @@ export function Conversation({
               {chat?.assistant && !draft.files.length && (web || !draft.text) && (
                 <Item ui={ui} name="globe" label={t("s16.assistant.specific")} selected={web} onPress={() => setWeb(!web)} />
               )}
+              {adaptive && <Item ui={ui} name="bots" label={t("s16.picker.auto")} selected={!!auto} onPress={() => setChoice(null)} />}
               {selected?.efforts.map((e) => (
                 <Item
                   ui={ui}
                   key={e}
                   label={t(`s16.start.${chatEfforts.find((k) => k === e)!}`) + " · " + effortName(e)}
-                  selected={e === picked?.effort}
+                  selected={!auto && e === picked?.effort}
                   onPress={() => setChoice({ model: selected.model, effort: e })}
                 />
               ))}

@@ -5888,6 +5888,7 @@ export const en: Record<MessageKey, string> = {
   "s16.assistant.retry": "I couldn’t finish that step. Check the screen before trying again.",
   "s16.harness.webUnavailable": "I couldn’t verify a current source. Try again shortly.",
   "s16.harness.webPrivate": "This query may include private data. Remove personal details, links and access codes before searching.",
+  "s16.picker.auto": "Auto",
   "s16.picker.title": "How should Jit respond?",
   "s16.picker.model": "Model",
   "s16.picker.effort": "Thinking time",

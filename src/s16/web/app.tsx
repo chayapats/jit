@@ -1,5 +1,6 @@
 import { FeatureHeading, Inspector } from "./Feature";
 import { addressOf, destinationAt, fragmentId, type Destination } from "./navigation";
+import { suggestedChoice } from "../client/reasoning";
 import { ChatModelPicker, readChatChoice } from "./ChatModelPicker";
 import { HarnessNotice } from "./HarnessNotice";
 import { CodexSettings } from "./CodexSettings";
@@ -138,7 +139,8 @@ function App() {
   const choices = textOnly || assistant ? boot?.capabilities.harnessChat?.choices : undefined;
   const [preferredChoice, setPreferredChoice] = useState(readChatChoice);
   const picked = (draft.pending?.contract === "s16-selected-chat/v1" ? draft.pending.choice : undefined) ??
-    preferredChoice ?? rows.findLast(row => row.choice)?.choice ??
+    (assistant && workspaceReady ? suggestedChoice(choices ?? [], preferredChoice, draft.text,
+      draft.chips.length, rows.at(-1)?.state === "partial") : preferredChoice ?? rows.findLast(row => row.choice)?.choice) ??
     (choices?.[0] ? { model: choices[0].model, effort: choices[0].efforts[0]! } : undefined);
   const needsAccount = harnessChat && account?.available && account.state && account.state !== "connected";
   function openCodexSettings() { setMenu(false); setReviewWork(false); setAccountOpen(true); }
@@ -1002,7 +1004,7 @@ function App() {
           </>}
           {assistant && !selectable ? null : textOnly || assistant ? choices && picked ?
           <ChatModelPicker key={conversation} t={t} models={choices} choice={picked} disabled={sending || !!pendingId || steerMode}
-            onPick={setPreferredChoice} /> :
+            adaptive={assistant && workspaceReady} automatic={!preferredChoice} onPick={setPreferredChoice} /> :
           <button type="button" className="trial-mode" aria-haspopup="dialog" onClick={openCodexSettings}>ChatGPT <Icon name="chevron" /></button> : <><input ref={picker} type="file" className="visually-hidden" multiple accept={capabilities?.available ? capabilities.extensions.map(ext => '.' + ext).join(',') : undefined} tabIndex={-1} onChange={event => { choose(event.target.files); event.target.value = ""; }} /><button type="button" className="icon-button" aria-label={t("s16.files.attach")} disabled={!capabilities?.available || !!pendingId || !!draft.pendingSteer} title={t(capabilities?.available ? "s16.files.attach" : "s16.files.unavailable")} onClick={() => picker.current?.click()}><Icon name="clip" /></button>{boot?.capabilities.routines?.available && <button type="button" className="composer-chip" title={t("s16.chat.scheduleHint")} disabled={!!pendingId || draft.chips.length > 0} onClick={() => { const id = conversation, seed = { conversationId: id, instruction: draft.text, nonce: Date.now() }; void bindChosen(id).then(() => { if (handoffView === viewTurn.current && handoffPrivacy === privacyEpoch.current) openRoutines(null, seed); }).catch(error => hidePrivate(error)); }}><Icon name="calendar" /><span>{t("s16.chat.schedule")}</span></button>}
           <details className="composer-info"><summary className="icon-button" aria-label={t("s16.files.about")} title={t("s16.files.about")}><Icon name="info" /></summary><div className="composer-info-body"><p className="limits">{capabilities?.available ? t("s16.files.limits", { count: capabilities.limits.messageFiles, bytes: (capabilities.textBytes ?? capabilities.limits.fileBytes).toLocaleString() }) : t("s16.files.unavailable")}</p>{capabilities?.available && <>{capabilities.binary && <p className="limits">{t("s16.files.binaryLimits", { formats: capabilities.extensions.filter(ext => ["pdf", "png", "jpg", "jpeg"].includes(ext)).join(", "), bytes: capabilities.binary.limits.originalBytes.toLocaleString(), pages: capabilities.binary.limits.pages, pixels: capabilities.binary.limits.pixels.toLocaleString(), dimension: capabilities.binary.limits.dimension })}</p>}<p className="limits">{t(capabilities.memoryContract === "s16-file-memory/v1" ? "s16.files.memoryEnabled" : "s16.files.memory")}</p>{capabilities.unavailableBinary && <p className="limits">{t(capabilities.unavailableBinary === "sanitizer_unavailable" ? "s16.files.parserUnavailable" : "s16.files.imagesUnavailable")}</p>}</>}</div></details></>}
           <button className="primary send" type="submit" aria-label={t(sending ? "s16.chat.sending" : steerMode ? "s16.steer.send" : "s16.chat.send")} title={t(sending ? "s16.chat.sending" : steerMode ? "s16.steer.send" : "s16.chat.send")} disabled={!boot || sending || archivedBot || !!pendingId || draft.chips.some(chip => chip.state !== "ready") || (!draft.text.trim() && !draft.chips.length) || !!(selectable && choices && picked && !choices.some(m => m.model === picked.model && m.efforts.includes(picked.effort)))}><Icon name="send" /></button></div>

@@ -16,8 +16,8 @@ export function readChatChoice(): ChatChoice | undefined {
 }
 
 /** Apply each tap immediately. Closing the sheet never rolls back a selection or sends a message. */
-export function ChatModelPicker({ models, choice, onPick, disabled, t }: {
-  models: readonly ChatModel[]; choice: ChatChoice; onPick(value: ChatChoice): void; disabled: boolean; t: Copy;
+export function ChatModelPicker({ models, choice, onPick, disabled, t, adaptive, automatic }: {
+  models: readonly ChatModel[]; choice: ChatChoice; onPick(value: ChatChoice | undefined): void; adaptive?: boolean; automatic?: boolean; disabled: boolean; t: Copy;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [all, setAll] = useState(false);
@@ -39,15 +39,17 @@ export function ChatModelPicker({ models, choice, onPick, disabled, t }: {
   };
   const everyday = current?.efforts.slice(0, 3) ?? [];
   const advanced = current?.efforts.slice(3) ?? [];
-  const option = (effort: string) => <button key={effort} type="button" aria-pressed={choice.effort === effort}
+  const auto = adaptive && automatic;
+  const option = (effort: string) => <button key={effort} type="button" aria-pressed={!auto && choice.effort === effort}
     title={effortName(effort)} onClick={() => pick(choice.model, effort)}>{mode(effort)}</button>;
   const label = valid ? modelName(choice.model) + " · " + effortName(choice.effort) : t("s16.picker.unavailable");
+  const modeLabel = auto ? t("s16.picker.auto") : valid ? mode(choice.effort) : t("s16.picker.title");
   return <>
-    <button type="button" className="trial-mode" id="chat-model" aria-haspopup="dialog" title={label} aria-label={(valid ? mode(choice.effort) : t("s16.picker.title")) + " · " + label}
+    <button type="button" className="trial-mode" id="chat-model" aria-haspopup="dialog" title={label} aria-label={modeLabel + " · " + label}
       disabled={disabled} onClick={() => {
         setAll(!models.slice(0, 3).some(m => m.model === choice.model));
         dialog.current?.showModal();
-      }}><span>{valid ? mode(choice.effort) : label}</span><Icon name="chevron" /></button>
+      }}><span>{valid ? modeLabel : label}</span><Icon name="chevron" /></button>
     <dialog ref={dialog} className="account-sheet model-sheet" aria-labelledby="picker-heading"
       onClick={event => { if (event.target === event.currentTarget) dialog.current?.close(); }}>
       <div className="model-body">
@@ -57,6 +59,11 @@ export function ChatModelPicker({ models, choice, onPick, disabled, t }: {
         <div className="model-layout">
           <div className="model-efforts">
             <h3 id="effort-label">{t("s16.picker.effort")}</h3>
+            {adaptive && <button type="button" aria-pressed={!!auto} onClick={() => {
+              if (disabled) return;
+              onPick(undefined);
+              try { localStorage.removeItem(preferenceKey); setMemoryOnly(false); } catch { setMemoryOnly(true); }
+            }}>{t("s16.picker.auto")}</button>}
             <div role="group" aria-labelledby="effort-label">{everyday.map(option)}</div>
             <p role="status">{t(!valid ? "s16.picker.unavailable" : memoryOnly ? "s16.picker.memoryOnly" : "s16.picker.hint")}</p>
           </div>

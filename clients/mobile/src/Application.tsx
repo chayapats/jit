@@ -142,7 +142,7 @@ export default function Application() {
     [error, setError] = useState<string | null>(null),
     [licenses, setLicenses] = useState(false);
   const history = useRef<{ page: Page; conversation: string; id: string | null }[]>([]);
-  const [choice, setChoice] = useState<ChatChoice>();
+  const [choice, setChoice] = useState<ChatChoice | null>();
   const positions = useRef(new Map<string, number>());
   const pendingLink = useRef<ReturnType<typeof mobileLink>>(null),
     pendingNotice = useRef<Readonly<NativeNotice> | null>(null),
@@ -155,7 +155,7 @@ export default function Application() {
   const preferenceWrites = useRef(Promise.resolve());
   const scope = frame.bootstrap?.sessionScope;
   useEffect(() => {
-    if (!session || !scope || choice) return;
+    if (!session || !scope || choice !== undefined) return;
     let live = true;
     void (async () => {
       const key = "jit.mobile.choice.v1." + (await mobileServiceId(session.transport.origin));
@@ -168,6 +168,7 @@ export default function Application() {
         value.length > 128
       )
         return;
+      if (value === "null") { setChoice(null); return; }
       const { model, effort } = JSON.parse(value);
       if (chatModels([{ model, efforts: [effort] }])) setChoice((current) => current ?? { model, effort });
     })().catch(() => {});
@@ -175,7 +176,7 @@ export default function Application() {
       live = false;
     };
   }, [session, scope, choice]);
-  function remember(value: ChatChoice) {
+  function remember(value: ChatChoice | null) {
     if (!session || !isCurrent()) return;
     setChoice(value);
     preferenceWrites.current = preferenceWrites.current
@@ -720,7 +721,7 @@ export default function Application() {
                       onFailure={onFailure}
                       go={go}
                       positions={positions.current}
-                      choice={choice}
+                      choice={choice ?? undefined}
                       setChoice={remember}
                     />
                   ) : (
