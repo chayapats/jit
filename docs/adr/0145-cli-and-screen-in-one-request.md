@@ -31,3 +31,17 @@ Require command exit, observation and any requested screen change and file readb
 In a follow-up explicitly referring to previous data, accept a bounded numeric table and optional row-range rates from an already published owner instruction under the same owner, conversation, purpose, policy revision and VM resource. Use only exchanges included in the current memory ancestry. Never supply a transcript, previous program, file path, input lease, or model response. A new request still needs its own execution grant and work root.
 
 The optional request marker is additive. No schema, credential, network or account change is required. Update only on an idle installation after checking the current manifest. Verify the backup and service before running synthetic jobs. Roll back by selecting the last verified executable through the normal updater after active work settles. Preserve current state and never replay screen input, commands or file changes.
+
+## Python input from the current request
+
+For an explicit Python task on a single, small fenced CSV, bind its exact rows
+to the admitted guest execution tool. The model writes the calculation once
+without retyping the table or creating a staging file. Accept simple columns
+and scalar cells only. Skip ambiguous, credential-like or oversized input.
+Do not resolve files, memory, links or tool results as implicit inputs.
+
+Pass data separately from Python source. Use the same read-only guest sandbox
+on both routes, including ordinary CLI when using this shortcut. Preserve the
+existing command receipt, duplicate suppression, live grant and shared limits.
+The shortcut cannot add execution to an inspection. A successful command
+still needs separate evidence for files and requested screen changes.

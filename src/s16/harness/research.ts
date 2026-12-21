@@ -1,6 +1,7 @@
 import { comparisonRows, derivedPercentage, supportedFigures } from "../assistant/figures";
 import { assignmentSubject, assistantHelp, compactReads, selectExtension, type Extension } from "../assistant/extensions";
 import { mixedTools, mixedTask } from "../assistant/mixed";
+import { withPythonTable } from "../assistant/python-table";
 import { workspaceTask, workspaceTools } from "../assistant/workspace";
 import { desktopTask, desktopTools } from "../assistant/desktop";
 import { lookupPlan } from "../assistant/lookup";
@@ -323,6 +324,7 @@ export function createResearchPort(options: Options): ResearchPort<Work> {
           opened.push(computer);
           check();
           const workspacePort = workspaceTools(computer, input.mode, request.command.text);
+          if (input.mode === "execute") return withPythonTable(workspacePort, request.command.text, false);
           if (input.mode !== "inspect" || !options.assignments || !assistantHelp(request.command.text)) return workspacePort;
           const workers = await options.assignments.open(work, { ...input, guard: check });
           opened.push(workers);
@@ -348,7 +350,7 @@ export function createResearchPort(options: Options): ResearchPort<Work> {
           const computer = await desktop.port.open(work, { ...input, guard: check });
           opened.push(computer);
           check();
-          if (mixed) return mixedTools(computer, request.research.computer!, request.command.text);
+          if (mixed) return withPythonTable(mixedTools(computer, request.research.computer!, request.command.text), request.command.text, true);
           return desktopTools(computer, request.command.text, !!request.computerContinuation, request.research.computer);
         }
         const selected = !request.group && !request.routine && !request.delegation && !request.fileInputs &&

@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { inlineTable, withPythonTable } from "../src/s16/assistant/python-table";
 import { previousTable } from "../src/s16/assistant/continuity";
 import { mixedTask, mixedTools, vmDeliverable } from "../src/s16/assistant/mixed";
 import { screenCommand } from "../src/s16/assistant/screen-command";
@@ -100,4 +101,50 @@ test("table reuse rejects unrelated topics, nonnumeric instructions and mixed sc
   for(const source of ["R38 (1,2) (2,3)", "R39 (1,2) (delete,3)", "R39 (1,2) (2,3,4)", "R39 password (3,4) (1,2)"])
     expect(previousTable(ask,[source])).toBeUndefined();
   expect(previousTable("Start a new task",["R39 (1,2) (2,3)"])).toBeUndefined();
+});
+
+const csv = "Run Python in the VM CLI on this CSV.\n```csv\nid,value\nA,1.75\nB,-2\n```";
+
+test("inline CSV requires an explicit current Python task and a single bounded data block", () => {
+  expect(inlineTable(csv.replaceAll("\n", "\r\n"))).toEqual({
+    text: "id,value\nA,1.75\nB,-2", columns: ["id", "value"], count: 2,
+  });
+  expect(inlineTable(csv.replace("Run Python", "\u0e43\u0e0a\u0e49 Python"))?.count).toBe(2);
+  for (const invalid of [
+    "> " + csv, csv + "\nmore", csv + "\n" + csv, csv.replace("Python", "Ruby"),
+    csv.replace("Run", "Do not run"), csv.replace("Run", "Don't run"), csv.replace("id,value", "ID,id"),
+    csv.replace("value", "password"), csv.replace("-2", "$(date)"), csv.replace("-2", "=SUM(A1)"),
+    csv.replace("-2", "1,2"), csv.replace("B,-2\n", ""), csv.replace("-2", "x".repeat(65)),
+    csv.replace("B,-2", ("B," + "x".repeat(64) + "\n").repeat(86) + "B,-2"),
+    csv.replace("B,-2", "B,2\n".repeat(256) + "C,4"),
+  ]) expect(inlineTable(invalid)).toBeUndefined();
+  const f = fixture();
+  const narrow = { ...f.tools, tools: f.tools.tools.filter(t => t.definition.name !== "bash") };
+  expect(withPythonTable(narrow, csv, true)).toBe(narrow);
+});
+
+test("table Python binds the original rows outside source under the same guest fences", async () => {
+  const f = fixture();
+  const tools = withPythonTable(f.tools, csv, true);
+  const run = (args: object) => tools.tools.find(t => t.definition.name === "python_table")!.definition.execute(args, context);
+  const program = { source: "print(rows[0]['id'])" };
+  for (const bad of [{ ...program, rows: [] }, { source: "a".repeat(2049) }, { source: "a\0" }])
+    expect((await run(bad)).isError).toBe(true);
+  expect(f.counts().calls).toBe(0);
+  await run(program);
+  expect(f.last()).toContain("seccomp_load");
+  expect(f.last()).toContain("sys.argv.pop()");
+  expect(f.last()).toContain("id,value\nA,1.75\nB,-2");
+  expect(tools.checks?.()).toEqual(["command_exit"]);
+  expect((await run(program)).isError).toBe(true);
+  f.takeover();
+  await expect(run({source:"print(1)"})).rejects.toThrow("takeover");
+  expect(f.counts().calls).toBe(1);
+  const lost = fixture();
+  lost.lose();
+  const uncertain = withPythonTable(lost.tools, csv, true);
+  await expect(uncertain.tools.at(-1)!.definition.execute(program, context)).rejects.toThrow("lost");
+  expect(uncertain.effectsKnown()).toBe(false);
+  await expect(lost.run("true")).rejects.toThrow();
+  expect(lost.counts().calls).toBe(1);
 });

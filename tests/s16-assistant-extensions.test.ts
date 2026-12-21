@@ -868,3 +868,30 @@ test("an authorized CLI can compute a literal status, while unrelated file readb
     expect(block.result).toBeFalsy();
   } finally {await f.close();}
 },20000);
+
+test("current CSV rows reach one CLI command or a combined turn without changing the next offer", async () => {
+  const { f, script, offers, config, prompts, inputs } = await screenFixture();
+  const csv = "Run Python in the VM CLI to sum the n column in this CSV.\n```csv\nsku,n\nA,3\nB,9\n```";
+  const calculate = {tool:"python_table",arguments:{source:"print(sum(int(r['n']) for r in rows))"}};
+  try {
+    config.computer.mode = "control";
+    script.calls = [calculate];
+    expect(await f.chat(csv, "tablecli")).toMatchObject({
+      state:"completed", code:null, checks:["command_exit"], toolCalls:1,
+    });
+    expect(offers.at(-1)).toContain("python_table");
+    expect(offers.at(-1)).not.toContain("computer_use");
+    expect(JSON.stringify(prompts.at(-1))).toContain("bound to rows");
+    script.calls = [calculate, {tool:"computer_use",arguments:{action:"screenshot"}},
+      {tool:"computer_use",arguments:{action:"click",frame:1,x:100,y:100}}];
+    const row = await f.chat("Use CLI and Computer Use to click the working screen. " + csv, "tableboth");
+    expect([row.state, row.code, row.toolCalls]).toEqual(["completed", null, 3]);
+    expect(new Set(row.checks)).toEqual(new Set(["command_exit", "screen_change"]));
+    expect(inputs).toHaveLength(1);
+    expect(f.vmCalls.filter(op => op === "spawn")).toHaveLength(2);
+    script.calls = [{tool:"bash",arguments:{command:"printf done"}}];
+    await f.chat("Run Python in the VM CLI to compute 3 + 7", "plaincli");
+    expect(offers.at(-1)).not.toContain("python_table");
+    expect(offers.at(-1)).toContain("bash");
+  } finally { await f.close(); }
+}, 20000);
