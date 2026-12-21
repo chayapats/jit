@@ -1,7 +1,7 @@
 import { outcomeReport } from "../ops/assistant/autonomy";
 import { expect, test } from "bun:test";
 import { trialFixture } from "./fixtures/h16-owner-trial";
-import { comparisonRows, verifyCitations } from "../src/s16/assistant/figures";
+import { comparisonRows, derivedPercentage, verifyCitations } from "../src/s16/assistant/figures";
 import { publicTools } from "../src/s16/assistant/public-tools";
 
 const sources = [
@@ -124,4 +124,13 @@ test("repeated failing reads spend call receipts without dispatch and permit a d
     expect(row.checks).toContain("cited_figures");
     expect(row.result).toContain("12.10");
   } finally { await f.close(); }
+});
+
+test("derived percentages require a quoted pair for the right metric, direction, precision and denominator", () => {
+  const paired = ["Campaign saves increased from 100 to 128."];
+  expect(derivedPercentage("Saves grew by 28%.", paired)).toBe(true);
+  expect(derivedPercentage("ยอดขายลดลง 12.5%", ["ยอดขายลดลงจาก 80 เป็น 70"])).toBe(true);
+  for (const wrong of ["Saves grew by 28.1%.", "Views grew by 28%.", "Saves fell by 28%.", "Saves grew by 28%. Cost 99."])
+    expect(derivedPercentage(wrong, paired)).toBe(false);
+  expect(derivedPercentage("Clicks grew by 100%", ["Clicks increased from 0 to 5"])).toBe(false);
 });

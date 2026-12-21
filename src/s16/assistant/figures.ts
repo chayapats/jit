@@ -60,3 +60,26 @@ export function comparisonRows(value: unknown, evidence: readonly { text: string
   const difference = (delta < 0n ? "-" : "") + digits.slice(0, -6) + ("." + digits.slice(-6)).replace(/0+$/, "").replace(/\.$/, "");
   return { rows: value as [Row, Row], difference };
 }
+
+/** Verify an exact directional percentage against a quoted before/after pair for the same metric.
+ * No guesses for rounded rates, zero denominators, unrelated subjects or ambiguous series.
+ */
+export function derivedPercentage(assessment: string, quotes: readonly string[]): boolean {
+  const claim = /^([\p{L}\p{M} ]{1,64}?)\s*(grew by|increased by|fell by|decreased by|เพิ่มขึ้น|ลดลง)\s*(\d{1,12}(?:\.\d{1,6})?)%[.!]?$/iu.exec(assessment.trim());
+  if (!claim) return false;
+  const rising = /^(?:grew|increased|เพิ่ม)/iu.test(claim[2]!);
+  const metric = claim[1]!.trim().toLowerCase();
+  if (!metric) return false;
+  const fixed = (n: string) => {
+    const [whole, fraction = ""] = n.split(".");
+    return BigInt(whole + fraction.padEnd(6, "0"));
+  };
+  return quotes.some(quote => {
+    const pair = /^([\p{L}\p{M} ]{1,120}?)\s*(increased from|grew from|fell from|decreased from|เพิ่มขึ้นจาก|เพิ่มจาก|ลดลงจาก|ลดจาก)\s*(\d{1,14}(?:\.\d{1,6})?)\s*(?:to|เป็น)\s*(\d{1,14}(?:\.\d{1,6})?)[.!]?$/iu.exec(quote.trim());
+    if (!pair || !(" " + pair[1]!.trim().toLowerCase()).endsWith(" " + metric) ||
+        rising !== /^(?:grew|increased|เพิ่ม)/iu.test(pair[2]!)) return false;
+    const before = fixed(pair[3]!), after = fixed(pair[4]!);
+    const change = rising ? after - before : before - after;
+    return before > 0n && change > 0n && change * 100_000_000n === before * fixed(claim[3]!);
+  });
+}
