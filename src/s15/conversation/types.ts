@@ -199,6 +199,7 @@ export interface ConversationRequest {
   /** Finite diagnostic markers only. Never record a prompt, remote identifier or provider error. */
   harnessStage?: HarnessStage;
   /** Public scalar rows only, under this published request's memory lineage. */
+  parameters?: import("../../s16/assistant/analysis-context").ParametersState;
   publicTable?: import("../../s16/assistant/series").PublicTable;
   launchRetries?: number;
   /** The specific observation verified by the host. Never a judgment of overall task correctness. */
@@ -269,7 +270,8 @@ export interface ResearchPort<WorkContext> {
   requiresEvidence(text: string): boolean;
   guard(work: WorkContext): void;
   open(work: WorkContext, request: ConversationRequest, input: Parameters<ConversationToolPort<WorkContext>["open"]>[1],
-    observe: (evidence: ConversationEvidence) => void): Promise<ResearchTools>;
+    observe: (evidence: ConversationEvidence) => void,
+    analysis?: import("../../s16/assistant/analysis-context").AnalysisContext): Promise<ResearchTools>;
 }
 
 /** Closed vocabulary for concrete evidence, independent of model-authored answer text. */
@@ -301,6 +303,7 @@ export interface ConversationHarness<WorkContext> {
     stage?(value: HarnessStage, retry?: boolean): void;
     computerSelection?: true;
     previousPin?: string | undefined;
+    previousAnalysis?: Omit<import("../../s16/assistant/analysis-context").AnalysisContext,"table">;
     priorTable?: ReturnType<typeof import("../../s16/assistant/continuity").previousTable>;
     continuationSection?: string | undefined;
     screenOutcomes?: readonly import("../../s16/computers/needs-you-types").ComputerScreenOutcome[] | undefined;

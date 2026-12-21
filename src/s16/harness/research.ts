@@ -1,3 +1,4 @@
+import { recalculate } from "../assistant/analysis-context";
 import { comparisonRows, derivedPercentage, supportedFigures } from "../assistant/figures";
 import { assignmentSubject, assistantHelp, compactReads, selectExtension, type Extension } from "../assistant/extensions";
 import { mixedTools, mixedTask } from "../assistant/mixed";
@@ -115,7 +116,7 @@ export function createResearchPort(options: Options): ResearchPort<Work> {
       options.disclosure.lineage(work.actor);
       for (const resource of work.authority.request.resources) options.resource(work, resource.id, "read");
     },
-    async open(work, request, input, observe) {
+    async open(work, request, input, observe, previous) {
       const { resources } = work.authority.request;
       const owns = (ref: Ref | undefined) => !!ref && resources.some(r => equal(r, ref));
       const instruction = ownerInstructionText(request.interpretationRequest.text);
@@ -310,7 +311,8 @@ export function createResearchPort(options: Options): ResearchPort<Work> {
           const workspace = options.workspace;
           const task = workspaceTask(assignmentSubject(request.command.text));
           const analysis = analysisInput(request.command.text);
-          const isolated = !task && !!analysis && input.mode === "execute";
+          const reuse = !task && !analysis && previous && recalculate(request.command.text) ? previous.table : undefined;
+          const isolated = !task && !!(analysis || reuse) && input.mode === "execute";
           if (!workspace || !owns(workspace.resource) || resources.length !== 1 || request.group || request.delegation ||
               request.routine || request.intent.hold || request.fileInputs || request.research.report || request.research.desktop ||
               request.research.workspace !== input.mode || (!isolated && task !== input.mode) ||
@@ -329,6 +331,15 @@ export function createResearchPort(options: Options): ResearchPort<Work> {
           check();
           const workspacePort = workspaceTools(computer, input.mode, request.command.text);
           if (input.mode === "execute") {
+            if (reuse) {
+              const port = withPythonTable(workspacePort,request.command.text,false,{
+                isolated:true, columns:reuse.columns, description:"the requested historical snapshot, already loaded. No live lookup",
+                async load() { check(); return reuse; },
+              });
+              if (port.tools.length !== 1 || port.tools[0]!.definition.name !== "python_table")
+                throw new AppError("tool_unavailable");
+              return port;
+            }
             if (analysis && (isolated || analysis !== "inline" && options.reader?.series)) {
               const inline = analysis === "inline" ? csvBlock(request.command.text) : undefined;
               const port = withPythonTable(workspacePort, request.command.text, false, {

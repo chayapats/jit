@@ -1,3 +1,4 @@
+import { analysisParameters, freshTopic, previousAnalysis, recalculate, type AnalysisContext } from "../../s16/assistant/analysis-context";
 import { analysisInput } from "../../s16/assistant/series";
 import { assignmentSubject, assistantDelegation, assistantHelp, joinTools } from "../../s16/assistant/extensions";
 import { previousTable, compactReference, methodObservation, taskReference } from "../../s16/assistant/continuity";
@@ -581,6 +582,7 @@ export class ConversationApplication<OwnerActor, WorkContext> {
     request.actions = currentActions(this, request);
     const projected = structuredClone(request);
     delete projected.publicTable;
+    delete projected.parameters;
     let slips: ActionSlip[] = [];
     try {
       if (request.actions.length) this.guardResearchActions(request);
@@ -942,6 +944,9 @@ export class ConversationApplication<OwnerActor, WorkContext> {
       const historyOrigin = new Map<object, string>();
       let historySent = false;
       let previousPin: string | undefined;
+      let previous: AnalysisContext | undefined;
+      let previousId: string | undefined;
+      let omitMemory = false;
       if (harness) {
         const queued = this.store.request(id);
         if (queued.computerContinuation && !queued.research?.desktop || queued.fileInputs && !this.options.research) throw new AppError("tool_unavailable");
@@ -975,7 +980,9 @@ export class ConversationApplication<OwnerActor, WorkContext> {
         current.group!.dependencies = shared.dependencies;
         this.store.save(current);
       });
-      const interpretationContext = shared ? { messages: shared.messages, fragments: [] } : this.options.useMemory?.(request.receipt.conversationId) === false
+      const reset = harness?.assistant && !request.group && !request.routine && !request.delegation && freshTopic(request.command.text);
+      omitMemory = !!reset;
+      const interpretationContext = shared ? { messages: shared.messages, fragments: [] } : reset || this.options.useMemory?.(request.receipt.conversationId) === false
         ? { messages: [], fragments: [] } : this.interpretationContext(request, work!, historyOrigin);
       // The personal assistant can answer directly, without an intent-model round trip or any
       // external action capability. Explicit integrations and artifacts still require separate admission.
@@ -1003,8 +1010,11 @@ export class ConversationApplication<OwnerActor, WorkContext> {
       const routing = eligible && harness?.computerRouting && harness.workspaceReady?.();
       const inTaskChoice = literalChoice || request.intent.hold === "conditional" && gameContinuation(request.command.text);
       const guest = eligible && !request.intent.hold ? workspaceTask(assignmentSubject(request.command.text)) : null;
+      const reuse = eligible && !guest && !mixed && !request.intent.hold && harness?.workspaceReady?.() &&
+        recalculate(request.command.text) && "predecessor" in interpretationContext && interpretationContext.predecessor;
       const analysis = eligible && harness?.workspaceReady?.() && !request.intent.hold && !guest && !mixed &&
-        analysisInput(request.command.text);
+        (analysisInput(request.command.text) || reuse);
+      if (reuse && !analysisInput(request.command.text)) previousId = reuse;
       // A grounded data calculation has its own narrow port. A structured
       // quote or public read needs no speculative screen classifier either.
       const preferCli = !mixed && (analysis || guest && cliOnly(request.command.text));
@@ -1178,6 +1188,13 @@ export class ConversationApplication<OwnerActor, WorkContext> {
         this.store.transaction(() => { const current = this.store.request(id); current.memory = { retained: memory.retained }; this.store.save(current); });
         request = this.store.request(id); guard("model");
       }
+      if (previousId) {
+        const row = prior.find(item => item.receipt.rootRequestId === previousId);
+        if (!row || !memory || !this.options.memory?.canCarry) throw new AppError("context_lost");
+        this.publication(row);
+        previous = previousAnalysis(request,row,this.clock.now());
+        if (!previous) throw new AppError("context_lost");
+      }
       const observeInput = (evidence: import("./types").ConversationEvidence) => this.store.transaction(() => {
         guard("model"); canonical(evidence); content(evidence.content, 4096); const current = this.store.request(id);
         if (!current.fileInputs || evidence.kind !== "input" || evidence.isError) throw new AppError("outside_scope");
@@ -1213,7 +1230,7 @@ export class ConversationApplication<OwnerActor, WorkContext> {
           current.actions.push(structuredClone(action)); this.store.save(current);
         }) };
         if (request.research) {
-          research = await this.options.research!.open(work!, request, toolInput, observeInput);
+          research = await this.options.research!.open(work!, request, toolInput, observeInput, previous);
           tools = research;
         } else tools = request.fileInputs ? await this.options.files!.open(work!, request, toolInput) : await this.options.tools.open(work!, toolInput);
         if (abort.signal.aborted) cancelTools();
@@ -1294,7 +1311,7 @@ export class ConversationApplication<OwnerActor, WorkContext> {
       });
       // Only history already included by MEM can contribute data. Recheck
       // publication and require the same protected placement resource and owner.
-      const priorTable = memory && harness?.assistant && this.options.memory?.canCarry &&
+      const priorTable = !previous && memory && harness?.assistant && this.options.memory?.canCarry &&
           (request.research?.workspace || request.research?.mixed) && !request.computerContinuation ?
         previousTable(ownerInstructionText(request.command.text), prior.flatMap(row => {
           if (!row.memory || !row.authority || !row.result || row.state !== "completed" || row.code ||
@@ -1304,7 +1321,8 @@ export class ConversationApplication<OwnerActor, WorkContext> {
               canonical(row.authority.resources) !== canonical(request.authority!.resources)) return [];
           try { this.publication(row); return [ownerInstructionText(row.command.text)]; } catch { return []; }
         })) : undefined;
-      const answer = harness ? await harness.run({ stage, work: work!, request, history, priorTable, memory: memory?.section,
+      const answer = harness ? await harness.run({ stage, work: work!, request, history, priorTable, memory: omitMemory ? undefined : memory?.section,
+        ...(previous ? { previousAnalysis: {parameters:previous.parameters, observed:previous.observed} } : {}),
         ...(publicTools ? { tools: { definitions, public: publicTools } } : research ? { tools: { definitions, research } } : (coordinate || borrowed?.length) && definitions.length ? { tools: { definitions } } : {}),
         signal: abort.signal, previousPin, continuationSection, screenOutcomes, guard: () => guard("model") }) : null;
       stage("verification");
@@ -1339,7 +1357,10 @@ export class ConversationApplication<OwnerActor, WorkContext> {
           if (checks.length) current.checks = checks;
           if (current.memory && !findings?.partial && !answer?.partial) {
             const table = research?.snapshot?.();
-            if (table) current.publicTable = table;
+            if (table) {
+              current.publicTable = table;
+              current.parameters = analysisParameters(current.command.text, previous?.parameters);
+            }
           }
         }
         if (current.memory) {
@@ -1403,15 +1424,18 @@ export class ConversationApplication<OwnerActor, WorkContext> {
     this.options.beforeCommit?.();
     return current;
   }
-  private interpretationContext(request: ConversationRequest, work: WorkContext, origin: Map<object, string>): { messages: { role: "owner" | "assistant"; text: string }[]; fragments: { id: string; text: string }[] } {
+  private interpretationContext(request: ConversationRequest, work: WorkContext, origin: Map<object, string>): { messages: { role: "owner" | "assistant"; text: string }[]; fragments: { id: string; text: string }[]; predecessor?: string } {
     const context: { role: "owner" | "assistant"; text: string }[] = []; let bytes = 0;
     const fragments: { id: string; text: string }[] = [];
     if (request.interpretationRequest.requestId !== request.command.requestId) context.push({ role: "owner", text: request.command.text });
     const cutoff = request.contextSequence ?? this.store.db.query<{ sequence: number }, [string]>("SELECT min(sequence) AS sequence FROM events WHERE request_id=? AND kind='received'").get(request.receipt.rootRequestId)!.sequence;
     const prior = this.store.db.query<{ id: string; command_json: string }, [string, string, string]>(`SELECT r.id,c.command_json FROM commands c JOIN requests r ON r.id=c.root_id
       WHERE json_type(r.record_json,'$.computerContinuation') IS NULL AND r.conversation_id=? AND c.rowid<(SELECT rowid FROM commands WHERE id=?) AND r.id<>? ORDER BY c.rowid DESC LIMIT 8`).all(request.receipt.conversationId, request.interpretationRequest.requestId, request.receipt.rootRequestId);
+    let predecessor: string | undefined, boundary = false;
     for (const row of prior) {
+      if (boundary) break;
       const value = this.store.request(row.id);
+      boundary = !!this.options.harness?.assistant && freshTopic(value.command.text);
       if (value.owner.id !== request.owner.id || value.owner.generation !== request.owner.generation) continue;
       // Older file commands keep their frozen memory/history fence. New file-aware history is admitted
       // only with an existing current packet, precise ancestry and a final per-send disclosure check.
@@ -1444,6 +1468,7 @@ export class ConversationApplication<OwnerActor, WorkContext> {
           this.publication(value);
           // Keep detailed observations inside the original resource boundary.
           // A follow-up can refer to the delivered artifact, never open or re-send it from history.
+          if (row === prior[0] && value.research.workspace === "execute") predecessor = row.id;
           const summary = taskReference(value, this.store.evidence(row.id));
           next.push({role:"assistant", text:summary});
         } catch { continue; }
@@ -1456,7 +1481,7 @@ export class ConversationApplication<OwnerActor, WorkContext> {
       for (const item of next) origin.set(item, row.id);
       if (value.memory && this.options.memory?.guardHistory) fragments.push({ id: row.id, text: ownerCommand.text });
     }
-    return { messages: context, fragments };
+    return { messages: context, fragments, ...(predecessor && fragments[0]?.id === predecessor ? {predecessor} : {}) };
   }
   /** Graceful stop fences late publication and waits before closing the protected store. */
   async shutdown(): Promise<void> {

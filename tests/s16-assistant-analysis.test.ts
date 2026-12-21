@@ -1,3 +1,4 @@
+import { previousAnalysis, recalculate } from "../src/s16/assistant/analysis-context";
 import { expect, test } from "bun:test";
 import { analysisInput, loadSeries } from "../src/s16/assistant/series";
 import { publicReader } from "../src/s16/assistant/web";
@@ -40,17 +41,23 @@ test("catalog discovery checks the exact link, freshness, payload and guard betw
 
 async function setup() {
   const urls:string[] = [];
-  const reader = publicReader(async (url,init) => {
+  const data = publicReader(async (url,init) => {
     expect([init.redirect,init.credentials]).toEqual(["error","omit"]);
     urls.push(url);
     return new Response(url === feed ? csv : '<a href="summary/4.5_week.csv">');
   },()=>time);
+  const reader = {...data, async series(...args:Parameters<NonNullable<typeof data.series>>) {
+    const result = await data.series!(...args);
+    if (result) result.source.retrieved = 1000;
+    return result;
+  }};
   const fixture = await chatFixture(undefined,{tune(o){
     const parent={turns:1,activeMs:30000,inputBytes:100000,outputBytes:16384,tools:10};
     return {...o, computers:{idleStopMs:1800000,sweepMs:0},screen:{},codexChat:{...o.codexChat!,
       assistant:{reader,fileResource:"computer",workspaceReady:()=>true},delegation:{parent,child:parent},screenImages:()=>true}};
   }});
   fixture.script.calls = [{tool:"python_table", arguments:{source:"print(len(rows))"}}];
+
   return {...fixture,urls};
 }
 
@@ -68,5 +75,70 @@ test("natural computation opens exactly one sealed tool and skips visual classif
     script.calls=[];
     expect((await f.chat(task,"missing")).code).toBe("result_unavailable");
     expect(urls).toHaveLength(2);
+  } finally {await f.close()}
+},15000);
+
+test("one private snapshot survives restart and a correction reuses only parameters and data", async()=>{
+  const {f,urls,prompts,offers,script}=await setup();
+  try {
+    expect((await f.chat(task,"nearest")).code).toBeNull();
+    expect(f.service.conversation.store.request("nearest").publicTable?.count).toBe(1);
+    await f.reopen();
+    const change = "ใช้ชุดเดิม เปลี่ยนเป็นเชียงใหม่ เพิ่มเป็นสิบอันดับ แล้วเทียบกับรอบก่อน";
+    const result = await f.chat(change,"more");
+    expect([result.state,result.code]).toEqual(["completed",null]);
+    expect(offers.at(-1)).toEqual(["python_table"]);
+    expect(prompts.at(-1)).toMatchObject({history:[],data:{previousAnalysis:{authority:"none",
+      parameters:{location:"Bangkok",limit:5,goal:["nearest"]}}}});
+    expect(JSON.stringify(prompts.at(-1))).not.toContain("us1234");
+    expect((await f.chat("Compare the same dataset with the top three in Tokyo","again")).code).toBeNull();
+    expect(prompts.at(-1)).toMatchObject({data:{previousAnalysis:{parameters:{location:"Chiang Mai",limit:10}}}});
+    expect(urls.length).toBe(2);
+    script.calls=[];
+    await f.chat("New topic. Do not reuse previous data. What is two plus two?", "forgettopic");
+    expect(prompts.at(-1)?.history).toEqual([]);
+    await f.chat(change, "afterchange");
+    expect(offers.at(-1)).not.toContain("python_table");
+    expect(JSON.stringify(prompts.at(-1))).not.toContain("Bangkok");
+  } finally {await f.close()}
+},20000);
+
+test("no authority can be borrowed across a stale observation, member, revision or unverified turn",async()=>{
+  const {f}=await setup();
+  try {
+    await f.chat(task,"one");
+    const row=f.service.conversation.store.request("one");
+    const current={...row,command:{...row.command,text:"Compare the top ten using the same dataset"}};
+    expect(previousAnalysis(current,row,f.now)?.table.count).toBe(1);
+    expect(previousAnalysis(current,row,f.now+86400001)).toBeUndefined();
+    for(const invalid of [{...row,owner:{...row.owner,generation:row.owner.generation+1}},
+      {...row,authority:{...row.authority!,policyRevision:row.authority!.policyRevision+1}},
+      {...row,receipt:{...row.receipt,conversationId:"other"}}, {...row,checks:[]},
+      {...row,code:"partial_result"}, {...row,authority:{...row.authority!,resources:[]}}])
+      expect(previousAnalysis(current,invalid,f.now)).toBeUndefined();
+    for(const text of ["Do not reuse the same dataset, compare the top ten", "Compare the latest data with the same dataset",
+      "Save the same dataset and compare", "If ready compare the same dataset", "Compare the same dataset on the screen"])
+      expect(recalculate(text)).toBe(false);
+  } finally {await f.close()}
+});
+
+test("a mid-run correction reaches a new bounded work turn after settlement only once", async()=>{
+  const {f,hold,offers,urls,prompts}=await setup();
+  try {
+    const gate=hold();
+    const running=f.chat(task,"inflight");
+    await gate.entered.promise;
+    const correction={contract:"s16-conversation-steer/v1",requestId:"correction",conversationId:"conversation",
+      target:"inflight",text:"Actually, change to Tokyo instead. Compare the top ten using the same dataset."};
+    expect(f.service.conversation.steer(f.owner,correction).state).toBe("queued");
+    gate.release.resolve();
+    await running;
+    await f.service.conversation.drain();
+    const receipt=f.service.conversation.steer(f.owner,correction);
+    expect(receipt.state).toBe("resubmitted");
+    expect(f.service.conversation.view(f.owner,receipt.followUp!).code).toBeNull();
+    expect(offers).toEqual([["python_table"],["python_table"]]);
+    expect(prompts.at(-1)?.data).toHaveProperty("previousAnalysis");
+    expect(urls.length).toBe(2);
   } finally {await f.close()}
 },15000);

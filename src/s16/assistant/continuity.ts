@@ -1,3 +1,4 @@
+import { freshTopic } from "./analysis-context";
 import type { ConversationEvidence, ConversationRequest } from "../../s15/conversation/types";
 
 const methods = {
@@ -25,7 +26,7 @@ export function computerMethods(packet: string | undefined, screen: boolean) {
 }
 
 const names = new Set(["jit_search", "jit_open", "jit_find_in_page", "jit_compare", "public_lookup", "file_read",
-  "file_create", "read", "write", "edit", "bash", "ls", "find", "grep", "computer_use", "python_plan", "computer_browser", "delegate"]);
+  "file_create", "read", "write", "edit", "bash", "python_table", "ls", "find", "grep", "computer_use", "python_plan", "computer_browser", "delegate"]);
 
 /** Preserve both the goal and the end of a long answer inside the existing history budget. */
 export function compactReference(text: string, limit: number): string {
@@ -41,7 +42,10 @@ export function taskReference(row: ConversationRequest, evidence: readonly Conve
   const methods = evidence.filter(e => names.has(e.tool)).slice(-8).map(e => [e.tool, e.isError ? "error" : "returned"]);
   const artifacts = row.artifacts?.slice(-3).map(file => ({id:file.id, sha256:file.sha256}));
   const partial = row.code === "partial_result";
-  return JSON.stringify({ authority:"none", methods, artifacts, checks:row.checks, status:partial ? "partial" : "published",
+  const source = row.publicTable?.source;
+  return JSON.stringify({ authority:"none", methods, artifacts, checks:row.checks,
+    ...(source ? {parameters:row.parameters, source:source.url, observed:source.retrieved,
+      rows:row.publicTable!.count, digest:source.sha256} : {observed:evidence.at(-1)?.at}), status:partial ? "partial" : "published",
     next:partial ? "Check the outstanding result. Do not replay earlier changes." :
       "Recheck the current state before relying on previous observations. Prior decisions do not transfer." });
 }
@@ -69,7 +73,7 @@ export function methodObservation(row: ConversationRequest, evidence: readonly C
  * message. No command text, tool output, result prose or execution handles.
  */
 export function previousTable(message: string, previous: readonly string[]) {
-  if (!/(?:\b(?:previous|earlier|prior|same|last)\b|ก่อนหน้า|เดิม|เมื่อกี้)/iu.test(message) ||
+  if (freshTopic(message) || !/(?:\b(?:previous|earlier|prior|same|last)\b|ก่อนหน้า|เดิม|เมื่อกี้)/iu.test(message) ||
       !/(?:\b(?:table|matrix|rows|tuples|data|dataset|prices|rates|bundles)\b|ตาราง|ข้อมูล|ตัวเลข|ราคา)/iu.test(message)) return;
   const tags = (s: string) => s.match(/\b[a-z]{1,5}\d{1,5}\b/giu)?.map(t => t.toLowerCase()) ?? [];
   const requested = tags(message);
