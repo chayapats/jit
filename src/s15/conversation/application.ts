@@ -921,6 +921,16 @@ export class ConversationApplication<OwnerActor, WorkContext> {
     try {
       let request: ConversationRequest;
       const harness = this.options.harness;
+      const stage = (value: import("./types").HarnessStage, retry = false) => {
+        if (!harness?.assistant) return;
+        this.store.transaction(() => {
+          const current = this.store.request(id);
+          if (current.state !== "running" || current.harnessStage === value && !retry) return;
+          current.harnessStage = value;
+          if (retry) current.launchRetries = (current.launchRetries ?? 0) + 1;
+          this.store.save(current);
+        });
+      };
       let history: readonly { role: "owner" | "assistant"; text: string }[] = [];
       let prior: ConversationRequest[] = [];
       let previousPin: string | undefined;
@@ -977,7 +987,7 @@ export class ConversationApplication<OwnerActor, WorkContext> {
       if (chooseComputer && ownerInstructionText(request.command.text)) {
         // Isolate the choice from history, memory, page content and tools. Only the controller
         // can resolve a workspace, request policy admission and bind the actual computer below.
-        const selection = await harness.run({ work: work!, request, signal: abort.signal,
+        const selection = await harness.run({ stage, work: work!, request, signal: abort.signal,
           computerSelection: true, history: [], guard: payload => {
             guard("model");
             if (!this.options.guardInterpretation) throw new AppError("disclosure_changed");
@@ -1017,7 +1027,7 @@ export class ConversationApplication<OwnerActor, WorkContext> {
         if (extension || selectedWorkspace || direct || request.intent.kind === "answer" && !request.intent.subject && purposes.length === 1 && !request.fileInputs && !request.githubTarget) {
           interpreted = { text: JSON.stringify({ intent: "answer", purposeId: purposes[0], resourceIds: [], access: "read", subject: null }) };
         } else {
-          const result = await harness.run({ work: work!, request, signal: abort.signal, history, guard: payload => {
+          const result = await harness.run({ stage, work: work!, request, signal: abort.signal, history, guard: payload => {
             guard("model");
             const files = this.options.memory?.guardHistory?.(work!, interpretationContext.fragments) ?? [];
             const data = this.options.memory?.guardDataHistory?.(work!, interpretationContext.fragments) ?? [];
@@ -1222,9 +1232,10 @@ export class ConversationApplication<OwnerActor, WorkContext> {
         if (current.modelCalls >= current.authority!.limits.modelCalls) throw new AppError("budget_exhausted");
         current.modelCalls++; this.store.save(current);
       });
-      const answer = harness ? await harness.run({ work: work!, request, history, memory: memory?.section,
+      const answer = harness ? await harness.run({ stage, work: work!, request, history, memory: memory?.section,
         ...(publicTools ? { tools: { definitions, public: publicTools } } : research ? { tools: { definitions, research } } : (coordinate || borrowed?.length) && definitions.length ? { tools: { definitions } } : {}),
         signal: abort.signal, previousPin, continuationSection, screenOutcomes, guard: () => guard("model") }) : null;
+      stage("verification");
       const findings = research?.finish(answer!.text);
       const output = harness ? { text: findings?.text ?? answer!.text, usage: null } : this.options.runWork ? await this.options.runWork({ work: work!, request, definitions, memorySection: memory?.section, continuationSection, screenOutcomes, signal: abort.signal, guard: () => guard("model"), countModelCall, observeInput, steering }) : await runConversation({ directory: this.options.nativeDirectory, request, definitions, memorySection: memory?.section, continuationSection, screenOutcomes, signal: abort.signal, clock: this.clock, scripted: this.options.model, steering, ...(this.options.routeAuth ? { routeAuth: this.options.routeAuth } : {}),
         guard: () => guard("model"),
@@ -1239,6 +1250,7 @@ export class ConversationApplication<OwnerActor, WorkContext> {
           this.store.db.query("INSERT INTO native_sessions VALUES (?,?,?,?)").run(id, "work", sessionId, branchId);
         } });
       if (this.isWorkPaused(this.store.request(id))) await this.#checkpoint(id, abort.signal);
+      stage("publication");
       const publish = (): undefined => this.store.transaction(() => {
         guard("publication"); const current = this.store.request(id), evidence = this.store.evidence(id);
         if (current.code) throw new AppError(current.code);

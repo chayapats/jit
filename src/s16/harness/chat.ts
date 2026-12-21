@@ -235,6 +235,7 @@ export function openCodexChat(options: {
       if (result && !result.length && (!web || lookupPlan(request.command.text)?.kind === "gold")) throw new AppError("public_search_unavailable");
       return result;
     };
+    if (direct) input.stage?.("sources");
     const sources = direct ? (await readPublic() ?? (web ? [] : null)) : null;
     const quote = help !== "requested" && help !== "ongoing" && sources?.[0] ? quoteAnswer(request.command.text, sources[0]) : null;
     const local = request.research?.desktop && tools?.research?.localDesktop;
@@ -409,10 +410,27 @@ export function openCodexChat(options: {
           guard();
         }, turn.signal, { remainingMs: () => deadline - options.now(), searchMs: host.delegation?.child.activeMs ?? 0 });
       }
-      const child = launch(connection, !!visual);
+      input.stage?.("launch");
+      let child;
+      try { child = launch(connection, !!visual); }
+      catch (error) {
+        // Only a synchronous OS spawn refusal proves there is neither a child nor a turn.
+        // An asynchronous exit, malformed handshake or missing ack can never take this path.
+        const failure = error as NodeJS.ErrnoException;
+        if (!host.assistant || !(error instanceof Error) || failure.code !== "EAGAIN" ||
+            !/^spawn(?: |$)/.test(failure.syscall ?? "") || deadline - options.now() < 1500) throw error;
+        await Bun.sleep(75);
+        turn.signal.throwIfAborted();
+        guard();
+        if (deadline - options.now() < 1000 || !current(work.authority)) throw new AppError("harness_fenced");
+        input.stage?.("launch", true);
+        child = launch(connection, !!visual);
+      }
       exited = false;
       child.once("close", () => { exited = true; });
       session = await openCodexSession({ instanceId, attemptId, child, cwd: "/empty", model: route.modelId, promptBytes,
+        onHandshake: () => input.stage?.("handshake"),
+        ...(host.assistant ? { startupMs: Math.min(15000, limit.activeMs) } : {}),
         ...(host.assistant && request.routine && request.phase === "interpretation" ? { routineInterpretation: true } : {}),
         ...(input.computerSelection ? { computerSelection: true } : {}),
         ...(host.verifyUsage ? { verifyUsage: (snapshot, rolling) => host.verifyUsage!(connection, snapshot, rolling) } : {}),
@@ -422,7 +440,9 @@ export function openCodexChat(options: {
           options.disclose(work, route, registration);
         } } : {}),
         timeoutMs: limit.activeMs, signal: turn.signal });
+      input.stage?.("turn_ack");
       await turn.start(session, text);
+      input.stage?.("response");
       let terminal = false, result = "", item: string | undefined, readRequests = 0;
       for await (const event of session.events) {
         if (event.type === "request") throw new AppError("harness_permission_blocked");
@@ -443,6 +463,7 @@ export function openCodexChat(options: {
             session.toolResult(event.call, notice, false);
             continue;
           }
+          input.stage?.("tool");
           const reply = await turn.tool(async () => {
             const key = request.receipt.rootRequestId;
             const delegate = definition.name === "delegate";
@@ -481,6 +502,7 @@ export function openCodexChat(options: {
             turn.toolInput(JSON.stringify(images));
           }
           options.disclose(work, route, reply.content);
+          input.stage?.("response");
           session.toolResult(event.call, reply.content, !reply.isError, images);
         }
         if (event.type === "text") {
@@ -494,6 +516,7 @@ export function openCodexChat(options: {
           terminal = event.status === "completed";
         }
       }
+      input.stage?.("settlement");
       await session.close();
       closed = true;
       // POLICY owns effects. An uncertain dispatch remains charged even after a clean process exit.
@@ -502,6 +525,7 @@ export function openCodexChat(options: {
       if (!effectsKnown) throw new AppError("reconciliation_required");
       guard();
       if (!terminal || !result.trim()) throw new AppError("conversation_run_incomplete");
+      input.stage?.("verification");
       if (sources?.length) result = citePublic(result, sources);
       content(result, limit.outputBytes);
       return { text: result, pin, async publish(write: () => undefined) {
@@ -512,6 +536,7 @@ export function openCodexChat(options: {
       } };
     } catch (error) {
       turn.stop();
+      if (tools?.research && !tools.research.effectsKnown()) throw new AppError("reconciliation_required");
       if (error instanceof AppError || error instanceof PolicyError) throw error;
       throw new AppError("harness_unavailable");
     } finally {

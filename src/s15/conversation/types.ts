@@ -194,6 +194,9 @@ export interface ConversationRequest {
   screenOutcomeCards?: string[];
   /** CONT16-01: fresh request/attempt under the original work authority, affinity and charged allowance. */
   computerContinuation?: ConversationComputerContinuation;
+  /** Finite diagnostic markers only. Never record a prompt, remote identifier or provider error. */
+  harnessStage?: HarnessStage;
+  launchRetries?: number;
   /** The research profile also depends on current DATA15 observations when file memory is off. */
   research?: { report: boolean; desktop?: true; computer?: import("../../s16/assistant/computer-plan").ComputerPlan; workspace?: "inspect" | "execute" };
   fileInputs?: FileReceipt[];
@@ -258,6 +261,9 @@ export interface ResearchPort<WorkContext> {
     observe: (evidence: ConversationEvidence) => void): Promise<ResearchTools>;
 }
 
+/** Last boundary reached before a hold, process loss or publication. */
+export type HarnessStage = "sources" | "launch" | "handshake" | "turn_ack" | "response" | "tool" | "settlement" | "verification" | "publication";
+
 /** Separately admitted interpretation and work on the protected provider. */
 export interface ConversationHarness<WorkContext> {
   readonly selectable?: boolean;
@@ -277,6 +283,7 @@ export interface ConversationHarness<WorkContext> {
     history: readonly { role: "owner" | "assistant"; text: string }[];
     memory?: string | undefined;
     guard(payload: string): void;
+    stage?(value: HarnessStage, retry?: boolean): void;
     computerSelection?: true;
     previousPin?: string | undefined;
     continuationSection?: string | undefined;

@@ -73,6 +73,9 @@ export interface CodexAttempt extends HarnessScope {
   readonly connection?: { accountId: string; plan: string; home: string; effort: string };
   readonly cwd: string;
   readonly timeoutMs: number;
+  /** Independent startup/acknowledgement deadline, always inside the admitted attempt. */
+  readonly startupMs?: number;
+  readonly onHandshake?: () => void;
   readonly signal: AbortSignal;
 }
 
@@ -101,13 +104,16 @@ export async function openCodexSession(input: CodexAttempt): Promise<HarnessSess
     cancel() { return stop(false); },
   }, { highWaterMark: 64 });
   const channel = childLines(input.child, receive, fail);
+  let startup = input.startupMs ? setTimeout(fail, input.startupMs) : undefined;
   const timer = setTimeout(fail, timeoutMs > 0 && timeoutMs <= 3_600_000 ? timeoutMs : 1);
   signal.addEventListener("abort", fail, { once: true });
 
+  let closing: Promise<void> | undefined;
   function stop(complete: boolean) {
     if (!closed) {
       closed = true;
       clearTimeout(timer);
+      clearTimeout(startup);
       clearTimeout(flushTimer);
       pendingText = undefined;
       signal.removeEventListener("abort", fail);
@@ -119,7 +125,14 @@ export async function openCodexSession(input: CodexAttempt): Promise<HarnessSess
       if (complete) stream.close();
       else stream.error(error);
     }
-    return channel.close();
+    // A broken child can fail to emit close even after SIGKILL. Returning from
+    // cleanup never proves exit. CHAT settles only from its independent close listener.
+    const exit = channel.close();
+    if (!input.startupMs) return exit;
+    return closing ??= new Promise<void>(resolve => {
+      const wait = setTimeout(resolve, 2000);
+      void exit.then(() => { clearTimeout(wait); resolve(); });
+    });
   }
   function fail() { void stop(false); }
   function send(frame: unknown) {
@@ -342,6 +355,7 @@ export async function openCodexSession(input: CodexAttempt): Promise<HarnessSess
         !cwd.startsWith("/") || cwd.includes("\0") || !Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 3_600_000) {
       throw new Error("invalid_attempt");
     }
+    input.onHandshake?.();
     await call(1, "initialize", codexInitialization());
     send({ method: "initialized" });
     await call(2, "account/read", { refreshToken: false });
@@ -357,6 +371,7 @@ export async function openCodexSession(input: CodexAttempt): Promise<HarnessSess
       ...(input.connection ? { config: { ...profile.config, model_reasoning_effort: input.connection.effort } } : {}) });
     if (input.verifyUsage) await call(6, "account/rateLimits/read", {});
     if (closed) throw new Error("harness_unavailable");
+    clearTimeout(startup);
   } catch {
     await stop(false);
     throw new Error("harness_unavailable");
@@ -371,12 +386,14 @@ export async function openCodexSession(input: CodexAttempt): Promise<HarnessSess
         throw new Error("turn_refused");
       }
       dispatched = true;
+      if (input.startupMs) startup = setTimeout(fail, input.startupMs);
       await call(4, "turn/start", { threadId, environments: codexEnvironments("interpret"),
         ...(input.routineInterpretation ? { outputSchema: interpretationSchema } : {}),
         ...(input.computerSelection ? { outputSchema: { type: "object", additionalProperties: false, required: ["mode", "url"],
           properties: { mode: { type: "string", enum: ["other", "observe", "control", "browse", "operate", "app"] },
             url: { type: ["string", "null"] } } } } : {}),
         input: [{ type: "text", text, text_elements: [] }] });
+      clearTimeout(startup);
     },
     toolResult(call, text, success, images = []) {
       if (closed || interrupted || signal.aborted || awaiting[0]?.call !== call ||
