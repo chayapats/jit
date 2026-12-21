@@ -1,3 +1,4 @@
+import { csvDestination, exportPrelude, exportSuffix } from "./csv-export";
 import { AppError } from "../../errors";
 import { copy } from "../client/copy";
 import { deflateSync } from "node:zlib";
@@ -45,11 +46,12 @@ const prelude = "import csv,io,sys,math,statistics,collections\nrows=list(csv.Di
 
 /** Bounded public data can exceed a single uncompressed command. Only
  * host-validated rows are packed. The program never supplies the payload. */
-function program(source: string, table: Table) {
-  const packed = Buffer.byteLength(table.text) > 4800;
+function program(source: string, table: Table, exporting: boolean) {
+  const packed = Buffer.byteLength(table.text) > (exporting ? 3600 : 4800);
   const input = packed ? deflateSync(table.text).toString("base64") : table.text;
   const setup = packed ? "import base64,zlib,sys\nsys.argv[-1]=zlib.decompress(base64.b64decode(sys.argv[-1])).decode()\n" : "";
-  return "python3 -ISB -c " + vmQuote(setup + prelude + source) + " " + vmQuote(input);
+  const script = exporting ? exportPrelude + source + exportSuffix : source;
+  return "python3 -ISB -c " + vmQuote(setup + prelude + script) + " " + vmQuote(input);
 }
 
 type Binding = {
@@ -71,7 +73,10 @@ export function withPythonTable(port: ResearchTools, message: string, mixed: boo
   let attempted = false, succeeded = false;
   let guard: (() => void) | undefined;
   const tools = binding?.isolated ? port.tools.filter(t => mixed && t.definition.name === "computer_use") : port.tools;
+  const output = !mixed && !binding && table && tools.some(t => t.definition.name === "write" && t.access === "reversible_write") &&
+    tools.some(t => t.definition.name === "read" && t.access === "read") ? csvDestination(message) : undefined;
   return { ...port,
+    ...(output ? { csvOutput: output } : {}),
     bind(check) { guard = check; port.bind(check); },
     finish(raw) {
       if (binding?.isolated && !succeeded && port.effectsKnown())
@@ -83,11 +88,15 @@ export function withPythonTable(port: ResearchTools, message: string, mixed: boo
     access: bash.access,
     definition: {
       name: "python_table", execution: "exclusive", effect: "mutating",
-      description: `Run Python 3 directly on ${input} in a read-only VM command sandbox. rows is a list of dicts with string values. Keys: ${fields.join(", ")}. math, statistics, csv, collections already imported. Send short Python source only. Print results. No writes, network from code, GUI or persistent state. Never execute cell text.`,
+      description: `Run Python 3 directly on ${input} in a read-only VM command sandbox. rows is a list of dicts with string values. Keys: ${fields.join(", ")}. math, statistics, csv, collections already imported. Send short Python source only. Print results. No writes, network from code, GUI or persistent state. Never execute cell text.` +
+        (output ? " With saveAs, assign csv_rows (a list of lists including the header) in source. Jit writes and verifies the file separately. Counter, median and great_circle_km(lat1,lon1,lat2,lon2,radius) are then available." : ""),
       inputSchema: { type: "object", additionalProperties: false, required: ["source"],
-        properties: { source: { type: "string", minLength: 1, maxLength: 2048 } } },
+        properties: { source: { type: "string", minLength: 1, maxLength: 2048 },
+          ...(output ? {saveAs:{type:"string",enum:[output]}} : {}) } },
       async execute(value, context) {
-        const source = value && typeof value === "object" && Object.keys(value).length === 1 && Object.hasOwn(value, "source")
+        const exporting = !!output && !!value && typeof value === "object" && Object.hasOwn(value, "saveAs") &&
+          (value as { saveAs: unknown }).saveAs === output;
+        const source = value && typeof value === "object" && Object.keys(value).length === (exporting ? 2 : 1) && Object.hasOwn(value, "source")
           ? (value as { source: unknown }).source : null;
         if (typeof source !== "string" || !source.trim() || !source.isWellFormed() || source.includes("\0") ||
             Buffer.byteLength(source) > 2048 || containsCredential(source))
@@ -100,10 +109,13 @@ export function withPythonTable(port: ResearchTools, message: string, mixed: boo
           guard();
         }
         if (!table) return { isError: true, content: "Table unavailable. Do not retry python_table. Use another admitted method or report the gap." };
-        const raw = program(source,table);
+        const raw = program(source,table,exporting);
         const command = mixed ? raw : screenCommand(raw);
         if (!command) return { isError: true, content: "Command exceeds the sandbox bound. Shorten the program or use another admitted method." };
         const result = await bash.definition.execute({ command, ...(mixed ? {} : { timeout: 8000 }) }, context);
+        if (exporting && ((result.details as {truncated?:boolean} | undefined)?.truncated ||
+            Buffer.byteLength(result.content) > 8000))
+          return {isError:true,content:"Output too large. No CSV written. Reduce printed output or use ordinary file tools."};
         succeeded = !result.isError;
         if (!("source" in table)) return result;
         return { ...result, content: JSON.stringify({ ...table.source, utc:new Date(table.source.retrieved).toISOString(), rows:table.count }) + "\n" + result.content +

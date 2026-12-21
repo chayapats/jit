@@ -256,6 +256,8 @@ export interface ResearchTools extends ConversationTools {
   images(): readonly string[];
   /** Only queried after finish, before the guarded publication commit. */
   checks?(): HarnessCheck[];
+  /** Optional owner-named target for the already admitted write and read tools. */
+  csvOutput?: string;
   snapshot?(): import("../../s16/assistant/series").PublicTable | undefined;
   /** Host-generated results cite actual observations and distinguish held and failed effects. */
   finish(raw: string): { text: string; partial: boolean; excerptStart?: number };
