@@ -13,6 +13,7 @@ import { composeS15, type S15CompositionOptions } from "../../src/s15/compositio
 import { ConnectionVault } from "../../src/exec/connections";
 import { s15DefaultCatalog, s15SubscriptionModels } from "../../src/s15/policy/defaults";
 import { s15InstallerConfig } from "../package/installer/s15";
+import { entryPage, entryPath, entrySheet } from "../../src/s16/web/entry";
 import { openAssistant, assistantDisclosure, assistantRoutes } from "../../src/s16/assistant/account";
 import { publicReader } from "../../src/s16/assistant/web";
 import { binaryFileRuntime, validateBinaryFileConfig } from "../../src/s16/files/runtime";
@@ -219,7 +220,9 @@ const server = Bun.serve({
       const url = new URL(request.url),
         p = url.pathname;
       if (url.origin !== origin || request.headers.get("host") !== url.host) return new Response(null, { status: 403 });
-      if (p === "/s14/login" || p === "/owner/setup" || p === "/s14/logout" || lookupS14Asset(p)) return auth(request);
+      if (request.method === "GET" && p === entryPath && !url.search) return entrySheet();
+      if (lookupS14Asset(p)) return auth(request);
+      if (p === "/s14/login" || p === "/owner/setup" || p === "/s14/logout") return entryPage(await auth(request));
       const oldChat = /^\/chats\/([A-Za-z0-9_-]{1,128})$/.exec(p);
       if (request.method === "GET" && (oldChat || ["/", "/setup", "/work", "/needs"].includes(p))) {
         const s = await service.fetch(new Request(origin + "/api/s16/client/session", { headers: request.headers }));
@@ -245,7 +248,7 @@ const server = Bun.serve({
           p.startsWith("/s16")
         )
           return redirect("/s14/login");
-        return response;
+        return p === "/rules" || p.startsWith("/s15/forms/rules/") ? entryPage(response) : response;
       }
       return new Response(null, { status: 404 });
     } catch {
