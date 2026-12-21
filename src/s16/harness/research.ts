@@ -347,6 +347,11 @@ export function createResearchPort(options: Options): ResearchPort<Work> {
           !request.intent.hold && !request.research?.report && options.workspace ? extension(request.command.text) : null;
         if (selected && (!owns(selected.resource) || selected.dependencies.some(ref => !owns(ref)) ||
             selected.run !== (input.mode === "execute"))) throw new AppError("outside_scope");
+        if (request.research?.report && options.workspace && connectors.length) {
+          const named = extension(request.command.text);
+          if (named && (named.kind !== "mcp" || named.run || connectors.length !== 1 ||
+              !equal(connectors[0]!.resource, named.resource) || !owns(options.workspace.resource))) throw new AppError("outside_scope");
+        }
         for (const source of connectors) options.disclosure.read(work.actor, source.fence);
         let loaded = false, ran = false;
         if (selected && selected.kind === "plugin") {

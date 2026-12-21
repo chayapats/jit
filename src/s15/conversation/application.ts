@@ -981,6 +981,9 @@ export class ConversationApplication<OwnerActor, WorkContext> {
       const workspaceRequest = !extension && personal && !("web" in request.command) && !request.group;
       const attached = workspaceRequest && !!request.fileInputs?.length && !request.routine && !request.intent.hold && !request.clarifications;
       const reportRequested = !!this.options.research?.report(request.command.text, attached);
+      // The exact named connector supplies reads only. A separately requested private
+      // deliverable adds the reviewed file resource, never a connected write.
+      const connectedReport = extension?.kind === "mcp" && !extension.run && reportRequested;
       const eligible = workspaceRequest && !request.fileInputs && !request.clarifications && !reportRequested;
       const chooseComputer = eligible && !request.intent.hold && harness?.computerRouting && harness.workspaceReady?.();
       let computer: ComputerPlan | null = null;
@@ -1013,7 +1016,7 @@ export class ConversationApplication<OwnerActor, WorkContext> {
       if (extension) {
         const bound = harness?.workspaceReady?.() && harness.workspaceScope?.(work!);
         if (!bound) throw new AppError("tool_unavailable");
-        if (extension.run) extensionResources.push(bound.resource);
+        if (extension.run || connectedReport) extensionResources.push(bound.resource);
         if (extensionResources.some(id => !request.interpretation!.resources.includes(id))) throw new AppError("outside_scope");
         previousPin = bound.pin;
       }
@@ -1060,8 +1063,8 @@ export class ConversationApplication<OwnerActor, WorkContext> {
         const resources = pin ? current.interpretation!.resources.filter(resource => pin.resourceIds.includes(resource)) : current.interpretation!.resources;
         if (pin && (!purposes.length || !resources.length || selectedWorkspace && !resources.includes(selectedWorkspace.resource))) throw new AppError("outside_scope");
         current.intent = extension ? {
-          kind: extension.run ? "execute" : "inspect", instruction: current.command.text, subject: null,
-          scope: { purposeId: purposes[0]!, resourceIds: [...new Set(extensionResources)], access: extension.run ? "reversible_write" : "read" },
+          kind: extension.run || connectedReport ? "execute" : "inspect", instruction: current.command.text, subject: null,
+          scope: { purposeId: purposes[0]!, resourceIds: [...new Set(extensionResources)], access: extension.run || connectedReport ? "reversible_write" : "read" },
         } : selectedWorkspace ? {
           kind: reportRequested || desktop || workspace === "execute" ? "execute" : "inspect", instruction: current.command.text, subject: null,
           scope: { purposeId: purposes[0]!, resourceIds: [selectedWorkspace.resource], access: reportRequested || desktop || workspace === "execute" ? "reversible_write" : "read" },
@@ -1088,11 +1091,15 @@ export class ConversationApplication<OwnerActor, WorkContext> {
             current.authority = admitted; current.phase = "work";
             if (harness && current.intent.kind !== "answer" && !current.githubTarget && !current.intent.subject) {
               if (!this.options.research) throw new AppError("tool_unavailable");
-              const report = !extension && current.intent.kind === "execute" && this.options.research.report(current.interpretationRequest.text, attached && !!selectedWorkspace);
+              const report = (!extension || connectedReport) && current.intent.kind === "execute" && this.options.research.report(current.interpretationRequest.text, attached && !!selectedWorkspace);
               if (report && !current.fileInputs) {
                 if (!this.options.files) throw new AppError("tool_unavailable");
                 this.store.requireFileContract();
                 current.fileInputs = []; current.artifacts = [];
+                if (harness.assistant && this.options.memory?.fileContract) {
+                  this.store.requireFileContract(4);
+                  current.fileMemory = this.options.memory.fileContract;
+                }
               }
               this.store.requireResearchContract();
               current.research = { report, ...(desktop ? { desktop: true as const } : {}), ...(computer ? { computer } : {}), ...(workspace ? { workspace } : {}) };

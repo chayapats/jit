@@ -56,12 +56,19 @@ test("the report example reaches chat only through a reviewed read and loses acc
     expect(row.result.text).toContain("128");
     expect(row.result.text).toContain("Campaign");
     expect(reads).toEqual([{ name: "campaign_week", arguments: { week: 2 } }]);
+    f.state.calls.push({tool:"file_create", arguments:{findings:[{source:1,quote:"128"}],assessment:"Week 2 had 128 saves."}});
+    const report = await f.message("Use MCP Campaign to read week 2 and create a report", "read_report", choice);
+    expect(report.state).toBe("done");
+    expect(f.state.offers.at(-1)?.toSorted()).toEqual([tool, "file_create"].sort());
+    const artifact = "requests/read_report/artifacts/" + report.files.artifacts[0].id;
+    expect(await (await f.request(artifact)).text()).toContain("128");
     const removed = await command({ kind: "source.remove", sourceId: source.id, expectedRevision: reviewed.source.revision });
     expect(removed.policy).toBe("installed");
     await f.restart();
     expect((await (await f.request("requests/read_week")).json()).row.result).toBeNull();
     expect((await f.message(text, "withdrawn", choice)).result).toBeNull();
-    expect(reads).toHaveLength(1);
+    expect((await f.request(artifact)).ok).toBe(false);
+    expect(reads).toHaveLength(2);
   } finally { await f.close(); }
 }, 30000);
 
