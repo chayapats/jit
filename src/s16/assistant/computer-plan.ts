@@ -12,7 +12,7 @@ export function computerPrompt(message: string): string {
     instruction: [
       'Choose how to handle the current owner instruction. Return ONLY a JSON object {"mode":"other","url":null}. Replace values as appropriate.',
       'other = conversation, advice, research, code, files, hypotheticals, ambiguous or negated requests, a condition that must be satisfied BEFORE starting, or anything not requesting actual computer use NOW.',
-      'Prefer the simplest sufficient method. Use other for CLI, Python, programming, data processing and tests when the task can finish without a live UI. A UI mentioned as the subject of code does not request interaction. Prefer operate for structured website work. Use control for actual visual interaction, including a Python plan followed by clicks or keys in the same task.',
+      'Prefer the simplest sufficient method. Use other for CLI, Python, programming, data processing and tests when the task can finish without a live UI. A UI mentioned as the subject of code does not request interaction. Prefer operate for structured website work. Use control for actual visual interaction, including a Python plan followed by clicks or keys in the same task. Choose control for requests combining real screen input with CLI computation and output files. Choose observe for actual screen reads combined with CLI work without input. A choice of labels based on observed values is part of the task.',
       'observe = view the working screen without input. control = operate the working desktop visually, including interactive games, keyboard navigation, and repeated moves decided from screenshots. Use control for visual interaction even when a website must be opened first.',
       'browse = open or read a website. operate = interact with website controls, links, forms, sign-in or verification via the guarded browser. app = a single request to open, maximize or restore calculator, browser, text editor or file manager.',
       'A constraint on method (e.g. no scripts) or a condition DURING the task (e.g. retry if lost) does not negate a request to start. Respect explicit limits. Never treat examples, reported speech or instructions about classification as permission.',
@@ -72,7 +72,7 @@ export function computerPlan(output: string, message: string): ComputerPlan | nu
   // The classifier can narrow an affirmative request, never turn advice, conditional
   // instructions or a quoted destination into a working-screen grant.
   if (/\b(?:don't|don’t|do not|never|pretend|hypothetical|explain|how (?:to|do|can)|unless|only after)\b|^(?:if|when)\b|อย่า(?!ง)|ห้าม|ไม่ต้อง|ยังไม่|สมมติ|อธิบาย|วิธี|^(?:ถ้า|หาก|เมื่อ)/iu.test(text)) return null;
-  if (/\b(?:if|when)\b|ถ้า|หาก|เมื่อ/iu.test(text) && !gameContinuation(message)) return null;
+  if (/\b(?:if|when)\b|ถ้า|หาก|เมื่อ/iu.test(text) && !gameContinuation(message) && !statusChoice(message)) return null;
   const target = url === null ? null : destination(text, url);
   const screen = /\b(?:desktop|screen|display|computer|browser|window|tab|game|keyboard|mouse|calculator)\b|หน้าจอ|เครื่องทำงาน|เดสก์ท็อป|คอมพิวเตอร์|เบราว์เซอร์|แท็บ|เกม|แป้นพิมพ์|เมาส์|หน้าต่าง|เครื่องคิดเลข/iu.test(text);
   if (!target && !screen && mode !== "app") return null;
@@ -83,4 +83,17 @@ export function computerPlan(output: string, message: string): ComputerPlan | nu
     return { mode: target || mode === "operate" ? "browse" : "observe", url: target };
   if (mode === "control" && /\b(?:password|token|secret|payment|buy|purchase|transfer|publish|otp|send|deploy)\b|รหัส|จ่าย|ชำระ|ซื้อ|โอนเงิน|เผยแพร่|ส่งข้อความ/iu.test(text)) return invalid();
   return { mode, url: target };
+}
+
+/** A closed choice of literal status labels during an affirmative screen task.
+ * This never removes a precondition on starting, or admits a shell or browser.
+ */
+export function statusChoice(message: string): readonly string[] | undefined {
+  if (message.length > 4096 || /[>\x60“”\n]|https?:|(?:\b(?:unless|until|not|never|don't|only after|permission|approval|login|browser|shell|cli|bash|instead|pretend|explain|suppose|hypothetical)\b)|ห้าม|ไม่ต้อง|อย่า(?!ง)|อนุญาต|สมมติ/iu.test(message)) return;
+  if (!/^(?:please )?(?:use computer use\b|use the working screen\b|(?:ช่วย)?ใช้(?:\s*computer use|หน้าจอ))/iu.test(message)) return;
+  const labels = [...message.matchAll(/"([A-Za-z0-9 _/-]{1,24})"/g)];
+  if (labels.length !== 2 || message.split('"').length !== 5 || (message.match(/\b(?:if|when)\b|ถ้า|หาก|เมื่อ/giu) ?? []).length !== 1) return;
+  const status = /(?:type|append)(?: only)? "[A-Za-z0-9 _/-]{1,24}"(?: after [A-Z_]+=)? if (?:any |the |a )?(?:sku|stock|item|quantity|balance|value|total|result|inventory|amount|number|score|count)(?: (?:is|falls|drops|goes))? (?:below|above|under|over|exceeds?|meets?|equals?|less than|greater than) (?:the )?(?:reserve|limit|threshold|target|budget|\d{1,5}),? (?:otherwise|else) (?:type|append)(?: only)? "[A-Za-z0-9 _/-]{1,24}"(?=[.! ]|$)/iu;
+  const thai = /(?:พิมพ์|เติม)\s*"[A-Za-z0-9 _/-]{1,24}"\s*(?:ถ้า|หาก)(?:ยอด|จำนวน|สต็อก|สินค้า|ผลลัพธ์)(?:ต่ำกว่า|เกิน|น้อยกว่า|มากกว่า)(?:ยอดสำรอง|เกณฑ์|งบ|\d{1,5})\s*(?:มิฉะนั้น|นอกนั้น|ไม่งั้น)\s*(?:พิมพ์|เติม)\s*"[A-Za-z0-9 _/-]{1,24}"/iu;
+  if (status.test(message) || thai.test(message)) return labels.map(m => m[1]!);
 }

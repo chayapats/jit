@@ -202,7 +202,7 @@ export interface ConversationRequest {
   /** The specific observation verified by the host. Never a judgment of overall task correctness. */
   checks?: HarnessCheck[];
   /** The research profile also depends on current DATA15 observations when file memory is off. */
-  research?: { report: boolean; desktop?: true; computer?: import("../../s16/assistant/computer-plan").ComputerPlan; workspace?: "inspect" | "execute" };
+  research?: { report: boolean; desktop?: true; mixed?: true; computer?: import("../../s16/assistant/computer-plan").ComputerPlan; workspace?: "inspect" | "execute" };
   fileInputs?: FileReceipt[];
   /** Frozen ingress semantics; enabling memory later never promotes previously accepted file work. */
   fileMemory?: "s16-file-memory/v1";
@@ -298,6 +298,7 @@ export interface ConversationHarness<WorkContext> {
     stage?(value: HarnessStage, retry?: boolean): void;
     computerSelection?: true;
     previousPin?: string | undefined;
+    priorTable?: ReturnType<typeof import("../../s16/assistant/continuity").previousTable>;
     continuationSection?: string | undefined;
     screenOutcomes?: readonly import("../../s16/computers/needs-you-types").ComputerScreenOutcome[] | undefined;
     tools?: { definitions: readonly ToolDefinition[]; research?: ResearchTools; public?: import("../../s16/assistant/public-tools").PublicTools };

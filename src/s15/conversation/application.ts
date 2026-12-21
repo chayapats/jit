@@ -1,7 +1,8 @@
 import { assignmentSubject, assistantDelegation, assistantHelp, joinTools } from "../../s16/assistant/extensions";
-import { compactReference, methodObservation, taskReference } from "../../s16/assistant/continuity";
+import { previousTable, compactReference, methodObservation, taskReference } from "../../s16/assistant/continuity";
 import { cliOnly, requiresDisplay, workspaceTask } from "../../s16/assistant/workspace";
-import { gameContinuation, computerPlan, type ComputerPlan } from "../../s16/assistant/computer-plan";
+import { mixedTask, vmDeliverable } from "../../s16/assistant/mixed";
+import { statusChoice, gameContinuation, computerPlan, type ComputerPlan } from "../../s16/assistant/computer-plan";
 import { referencesWorkingView } from "../../s16/assistant/lookup";
 import { nativeTask } from "../../s16/assistant/native";
 import { desktopTask } from "../../s16/assistant/desktop";
@@ -985,7 +986,10 @@ export class ConversationApplication<OwnerActor, WorkContext> {
         request.interpretation!.purposes.length === 1 && !this.options.research?.connected?.(request.command.text);
       const workspaceRequest = !extension && personal && !("web" in request.command) && !request.group;
       const attached = workspaceRequest && !!request.fileInputs?.length && !request.routine && !request.intent.hold && !request.clarifications;
-      const reportRequested = !!this.options.research?.report(request.command.text, attached);
+      const mixed = workspaceRequest && harness?.computerRouting && harness.workspaceReady?.() && !request.intent.hold && !request.fileInputs && !request.clarifications && mixedTask(request.command.text);
+      const vmOutput = workspaceRequest && harness?.workspaceReady?.() && !request.fileInputs && !request.clarifications &&
+        !request.intent.hold && (mixed || vmDeliverable(request.command.text) && workspaceTask(request.command.text) === "execute");
+      const reportRequested = !vmOutput && !!this.options.research?.report(request.command.text, attached);
       // The exact named connector supplies reads only. A separately requested private
       // deliverable adds the reviewed file resource, never a connected write.
       const connectedReport = extension?.kind === "mcp" && !extension.run && reportRequested;
@@ -993,10 +997,10 @@ export class ConversationApplication<OwnerActor, WorkContext> {
       // Keep action-free greetings and fully bound desktop commands out of the classifier.
       // They need no model decision. Any other control still requires a separate tool-free selection.
       const routing = eligible && harness?.computerRouting && harness.workspaceReady?.();
-      const game = request.intent.hold === "conditional" && gameContinuation(request.command.text);
+      const inTaskChoice = request.intent.hold === "conditional" && (gameContinuation(request.command.text) || !!statusChoice(request.command.text));
       const guest = eligible && !request.intent.hold ? workspaceTask(assignmentSubject(request.command.text)) : null;
-      const preferCli = guest && cliOnly(request.command.text);
-      const chooseComputer = routing && !preferCli && (!request.intent.hold || game) && !nativeTask(request.command.text) &&
+      const preferCli = !mixed && guest && cliOnly(request.command.text);
+      const chooseComputer = routing && !preferCli && (!request.intent.hold || inTaskChoice) && !nativeTask(request.command.text) &&
         !/^(?:hi|hello|thanks|thank you|สวัสดี|ขอบคุณ)(?:ครับ|ค่ะ)?[!. ]*$/iu.test(request.command.text.trim());
       let computer: ComputerPlan | null = null;
       if (chooseComputer && ownerInstructionText(request.command.text)) {
@@ -1011,8 +1015,10 @@ export class ConversationApplication<OwnerActor, WorkContext> {
         guard("model");
         previousPin = selection.pin;
         computer = computerPlan(selection.text, request.command.text);
-        if (game && computer?.mode !== "control") computer = null;
+        if (inTaskChoice && computer?.mode !== "control") computer = null;
       }
+      if (mixed && (!computer || computer.url || !["control","observe"].includes(computer.mode)))
+        throw new AppError("material_ambiguity");
       const desktop = chooseComputer ? !!computer : !preferCli && eligible && !request.intent.hold && !!desktopTask(request.command.text);
       if (routing && !desktop && guest && requiresDisplay(request.command.text)) throw new AppError("material_ambiguity");
       const workspace = desktop ? null : guest;
@@ -1109,7 +1115,7 @@ export class ConversationApplication<OwnerActor, WorkContext> {
             current.authority = admitted; current.phase = "work";
             if (harness && current.intent.kind !== "answer" && !current.githubTarget && !current.intent.subject) {
               if (!this.options.research) throw new AppError("tool_unavailable");
-              const report = (!extension || connectedReport) && current.intent.kind === "execute" && this.options.research.report(current.interpretationRequest.text, attached && !!selectedWorkspace);
+              const report = !vmOutput && (!extension || connectedReport) && current.intent.kind === "execute" && this.options.research.report(current.interpretationRequest.text, attached && !!selectedWorkspace);
               if (report && !current.fileInputs) {
                 if (!this.options.files) throw new AppError("tool_unavailable");
                 this.store.requireFileContract();
@@ -1120,7 +1126,7 @@ export class ConversationApplication<OwnerActor, WorkContext> {
                 }
               }
               this.store.requireResearchContract();
-              current.research = { report, ...(desktop ? { desktop: true as const } : {}), ...(computer ? { computer } : {}), ...(workspace ? { workspace } : {}) };
+              current.research = { report, ...(mixed ? { mixed: true as const } : {}), ...(desktop ? { desktop: true as const } : {}), ...(computer ? { computer } : {}), ...(workspace ? { workspace } : {}) };
             }
           }
         }
@@ -1277,7 +1283,19 @@ export class ConversationApplication<OwnerActor, WorkContext> {
         if (current.modelCalls >= current.authority!.limits.modelCalls) throw new AppError("budget_exhausted");
         current.modelCalls++; this.store.save(current);
       });
-      const answer = harness ? await harness.run({ stage, work: work!, request, history, memory: memory?.section,
+      // Only history already included by MEM can contribute data. Recheck
+      // publication and require the same protected placement resource and owner.
+      const priorTable = memory && harness?.assistant && this.options.memory?.canCarry &&
+          (request.research?.workspace || request.research?.mixed) && !request.computerContinuation ?
+        previousTable(ownerInstructionText(request.command.text), prior.flatMap(row => {
+          if (!row.memory || !row.authority || !row.result || row.state !== "completed" || row.code ||
+              !(row.research?.workspace || row.research?.mixed) || row.fileInputs || row.group || row.routine || row.delegation ||
+              row.actions.length || row.clarifications || row.skillUses?.length || row.githubTarget ||
+              row.authority.policyRevision !== request.authority!.policyRevision || row.authority.purposeId !== request.authority!.purposeId ||
+              canonical(row.authority.resources) !== canonical(request.authority!.resources)) return [];
+          try { this.publication(row); return [ownerInstructionText(row.command.text)]; } catch { return []; }
+        })) : undefined;
+      const answer = harness ? await harness.run({ stage, work: work!, request, history, priorTable, memory: memory?.section,
         ...(publicTools ? { tools: { definitions, public: publicTools } } : research ? { tools: { definitions, research } } : (coordinate || borrowed?.length) && definitions.length ? { tools: { definitions } } : {}),
         signal: abort.signal, previousPin, continuationSection, screenOutcomes, guard: () => guard("model") }) : null;
       stage("verification");

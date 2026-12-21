@@ -64,3 +64,30 @@ export function methodObservation(row: ConversationRequest, evidence: readonly C
   if (last === "jit_search" && evidence.slice(0,-1).some(e => e.isError && e.tool.startsWith("jit_")))
     return methods.recovery;
 }
+
+/** An explicit reference may recover one numeric table from an admitted owner
+ * message. No command text, tool output, result prose or execution handles.
+ */
+export function previousTable(message: string, previous: readonly string[]) {
+  if (!/(?:\b(?:previous|earlier|prior|same|last)\b|ก่อนหน้า|เดิม|เมื่อกี้)/iu.test(message) ||
+      !/(?:\b(?:table|matrix|rows|tuples|data|dataset|prices|rates|bundles)\b|ตาราง|ข้อมูล|ตัวเลข|ราคา)/iu.test(message)) return;
+  const tags = (s: string) => s.match(/\b[a-z]{1,5}\d{1,5}\b/giu)?.map(t => t.toLowerCase()) ?? [];
+  const requested = tags(message);
+  for (const source of previous) {
+    if (requested.length && !requested.some(tag => tags(source).includes(tag))) continue;
+    if (/(?:@|:\/\/|\b(?:token|passport|password|otp|pin|credential|secret|phone|account)\b|รหัส|บัญชี|เบอร์โทร)/iu.test(source)) continue;
+    const groups = [...source.matchAll(/(?:\(\s*-?\d{1,8}(?:\.\d{1,6})?(?:\s*,\s*-?\d{1,8}(?:\.\d{1,6})?){1,15}\s*\)[ \t,;\n]*){2,}/gu)];
+    if (groups.length !== 1) continue;
+    const table = groups[0]![0];
+    const rows = [...table.matchAll(/\(([^)]+)\)/g)].map(m => m[1]!.split(",").map(v => Number(v)));
+    if (rows.length > 40 || rows.some(r => r.length !== rows[0]!.length)) continue;
+    const header = /\(([a-z ,]{3,128})\)[^()]{0,40}$/iu.exec(source.slice(0,groups[0]!.index))?.[1]?.split(",").map(x=>x.trim());
+    const columns = header?.length === rows[0]!.length && header.every(v=>/^(?:[A-Z]|unit cost|cost|revenue|margin|volume|price|weight|size|quantity|max count|max qty|limit|capacity|hours|deadline|value|stock|reserve)$/i.test(v)) ? header : undefined;
+    const rates = [...source.matchAll(/\b(\d{1,6}(?:\.\d{1,4})?) for (?:rows? )?(\d{1,2})[-–](\d{1,2})\b/giu)]
+      .map(m=>({ amount:Number(m[1]), firstRow:Number(m[2]), lastRow:Number(m[3]) }));
+    if (rates.length > 12 || rates.some(r=>r.firstRow < 1 || r.lastRow < r.firstRow || r.lastRow > rows.length)) continue;
+    const result = { authority:"none", rows, columns, rates,
+      perUsedGroup: /\bone.time (?:freight|fee|charge|cost) per used (?:group|supplier|vendor)\b/iu.test(source) };
+    if (Buffer.byteLength(JSON.stringify(result)) <= 2048) return result;
+  }
+}

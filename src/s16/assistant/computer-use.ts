@@ -2,7 +2,7 @@ import { AppError } from "../../errors";
 import { planningMode, planningCommand, computePlan } from "./python-plan";
 import { desktopFrameKey } from "./desktop-frame";
 import { copy } from "../client/copy";
-import type { ComputerPlan } from "./computer-plan";
+import { statusChoice, type ComputerPlan } from "./computer-plan";
 import type { ConversationTools, ResearchTools } from "../../s15/conversation/types";
 import { vmScreenFrame, vmScreenInput, type VmScreenDevice, type VmScreenInput } from "../../s15/vm/screen";
 import type { ScreenAgentTicket } from "../computers/screen";
@@ -108,19 +108,22 @@ export function screenShortfall(text: string): string | undefined {
 const pointActions = ["click", "move", "scroll"];
 
 /** The model chooses each move from the latest observation. The host owns the frame, target, limits and receipts. */
-export function visualTools(port: ConversationTools, plan: ComputerPlan, message: string): ResearchTools {
+export function visualTools(port: ConversationTools, plan: ComputerPlan, message: string, mixed = false): ResearchTools & { inputHeld(): boolean } {
   const device = plan.url ? port.visual?.page?.(plan.url) : port.visual;
   if (!device || !["observe", "control"].includes(plan.mode)) return refusal();
   const t = copy(/\p{Script=Thai}/u.test(message) ? "th" : "en");
-  const keys = plan.url ? navigation : [...navigation, "backspace", "spc"];
+  const choice = statusChoice(message);
+  let labelled = false;
+  const keys = choice ? ["end"] : plan.url ? navigation : [...navigation, "backspace", "spc"];
   const allowed = ["screenshot", "wait"];
-  if (plan.mode === "control") allowed.push(...pointActions, "key", ...(!plan.url ? ["type", "double_click", "right_click"] : []));
+  if (choice && plan.mode === "control") allowed.push("key", "type");
+  else if (plan.mode === "control") allowed.push(...pointActions, "key", ...(!plan.url ? ["type", "double_click", "right_click"] : []));
   let guard: (() => void) | undefined, busy = false, uncertain = false, held = false;
   let frame = 0, width = 0, height = 0, observed = false, opened = !plan.url;
   let calls = 0, bytes = 0;
   let view = "", awaitingChange = "", deliveredInput = false, stale = false;
   const dispatched = new Set<string>();
-  const planning = plan.mode === "control" ? planningMode(message) : null;
+  const planning = !mixed && plan.mode === "control" ? planningMode(message) : null;
   const guest = planning && port.tools.find(tool => tool.definition.name === "bash" && tool.access === "reversible_write");
   if (planning === "required" && !guest) return refusal();
   const attempts = new Set<string>();
@@ -135,6 +138,8 @@ export function visualTools(port: ConversationTools, plan: ComputerPlan, message
   };
   function parse(arg: Record<string, unknown>): VmScreenInput | null {
     const { action, x, y, delta, key, text } = arg;
+    if (choice && labelled) return null;
+    if (choice && !(action === "key" && key === "end" || action === "type" && typeof text === "string" && choice.includes(text))) return null;
     const shape = (...fields: string[]) => Object.keys(arg).sort().join() === ["action", "frame", ...fields].sort().join();
     if (action === "key" && shape("key") && typeof key === "string" && keys.includes(key)) return { kind: "key", keys: [key] };
     // Only insert a literal the owner supplied. Never interpret it as a shortcut or command.
@@ -192,6 +197,7 @@ export function visualTools(port: ConversationTools, plan: ComputerPlan, message
     },
   }];
   return {
+    inputHeld: () => held,
     screenBudget(count, remaining, timeLeft) {
       calls = count; bytes = remaining; remainingMs = timeLeft;
       reportMs = Math.min(15000, Math.floor(timeLeft() / 5));
@@ -204,7 +210,7 @@ export function visualTools(port: ConversationTools, plan: ComputerPlan, message
     tools: [{ access: "reversible_write", evidenceContent: content =>
       content.startsWith("{") ? content : held ? "pending" : "screen_input_refused",
       definition: { name: "computer_use", effect: "mutating", execution: "exclusive",
-        description: "Call screenshot first. Every successful action returns the next screenshot. Choose ONE action from its pixels, specifying the latest frame. For click or move supply exactly action, frame, x, y. Use integer coordinates within the returned image width and height. Scroll requires x, y and integer delta from -5 (up) to 5 (down), excluding zero. Omit unused fields. wait takes a fresh image after a short delay. Type only exact quoted owner text. Never drive the screen from a script or perform external effects. remaining counts tool capacity. estimatedSteps also considers observed time per step. If either is 0, report progress now.",
+        description: "Call screenshot first. In Code Mode emit only the image via the image output helper and the text item separately. Never print or stringify the entire response. Every successful action returns the next screenshot. Choose ONE action from its pixels, specifying the latest frame. For click or move supply exactly action, frame, x, y. Use integer coordinates within the returned image width and height. Scroll requires x, y and integer delta from -5 (up) to 5 (down), excluding zero. Omit unused fields. wait takes a fresh image after a short delay. Type only exact quoted owner text. Never drive the screen from a script or perform external effects. remaining counts tool capacity. estimatedSteps also considers observed time per step. If either is 0, report progress now.",
         inputSchema: { type: "object", additionalProperties: false, required: ["action"], properties: {
           action: { type: "string", enum: allowed }, frame: { type: "integer" }, x: { type: "integer" }, y: { type: "integer" },
           delta: { type: "integer", minimum: -5, maximum: 5 }, key: { type: "string", enum: keys }, text: { type: "string", maxLength: 180 },
@@ -247,8 +253,9 @@ export function visualTools(port: ConversationTools, plan: ComputerPlan, message
               if (typeof delivered === "object") next = delivered.frame;
               stale = delivered === false || typeof delivered === "object" && !delivered.sent;
               if (!stale) {
+                if (choice && input.kind === "text") labelled = true;
                 dispatched.add(key);
-                if (input.kind !== "move") { awaitingChange = view; deliveredInput = true; }
+                if (input.kind !== "move" && (!choice || labelled)) { awaitingChange = view; deliveredInput = true; }
               }
               status = stale ? "stale, input NOT sent" : "sent";
             }
