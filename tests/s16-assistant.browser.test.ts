@@ -185,6 +185,12 @@ for (const [name, engine, executablePath] of [
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth &&
           document.querySelector("button.send")!.getBoundingClientRect().right <= innerWidth)).toBe(true);
       }
+      expect(await model.innerText()).toContain(th["s16.picker.auto"]);
+      await draft.fill("Review the architecture and verify risks in depth");
+      await page.locator('#chat-model[title*="Astra"][title*="XHigh"]').waitFor();
+      await draft.fill("Hello");
+      await page.locator('#chat-model[title*="Sol"][title*="Low"]').waitFor();
+      expect(f.state.turns).toBe(0);
       await model.click();
       const panel = page.locator(".model-sheet");
       await panel.getByRole("button", {name:th["s16.start.medium"], exact:true}).click();
@@ -192,7 +198,16 @@ for (const [name, engine, executablePath] of [
       await page.reload();
       expect(await model.innerText()).toContain(th["s16.start.medium"]);
       expect(await model.getAttribute("title")).toContain("Medium");
+      await draft.fill("Review the architecture and verify risks in depth");
+      expect(await model.getAttribute("title")).toContain("Medium");
+      await model.click();
+      await panel.getByRole("button", {name:th["s16.picker.auto"], exact:true}).click();
+      await page.locator('#chat-model[title*="Astra"][title*="XHigh"]').waitFor();
+      await panel.getByRole("button", {name:th["s16.common.close"],exact:true}).click();
       await draft.fill("private-marker");
+      await model.click();
+      await panel.getByRole("button", {name:th["s16.start.medium"],exact:true}).click();
+      await panel.getByRole("button", {name:th["s16.common.close"],exact:true}).click();
       await page.locator("button.send").click();
       await page.locator(".result").first().waitFor();
       expect(destinations).toEqual([]);
