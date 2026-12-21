@@ -412,3 +412,21 @@ test("a classifier cannot upgrade observation, authorize an unrelated task or pe
   expect(computerPlan(control, "Sign in on the working browser")?.mode).toBe("browse");
   expect(computerPlan(control, "Play the game on the desktop")?.mode).toBe("control");
 });
+
+test("an independent check needs a published contribution and cannot spend twice on a duplicate assignment", async () => {
+  const f = await enrolled();
+  try {
+    const task = "Use a subagent to check 137 times 13 offline";
+    f.state.calls = [];
+    await f.message(task, "omitted", choice);
+    const request = (id: string) => f.service.conversation.store.request(id);
+    expect(request("omitted").code).toBe("partial_result");
+    expect(request("omitted").result).not.toContain("Synthetic answer");
+    const assignment = worker.arguments.assignments[0]!;
+    f.state.calls = [worker, {tool:"delegate", arguments:{assignments:[{...assignment,task:assignment.task + " "}]}}];
+    await f.message(task, "twice", choice);
+    expect(request("twice").code).toBe("partial_result");
+    expect(f.state.turns).toBe(3);
+    expect(f.service.conversation.store.db.query("SELECT count(*) AS n FROM requests WHERE json_type(record_json, '$.delegation')='object'").get()).toEqual({n:1});
+  } finally { await f.close(); }
+}, 20000);

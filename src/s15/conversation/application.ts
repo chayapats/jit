@@ -1270,12 +1270,12 @@ export class ConversationApplication<OwnerActor, WorkContext> {
         if (!(harness && current.delegation) && current.intent.kind !== "answer" && !evidence.some(item => !item.isError)) throw new AppError("result_unavailable");
         if (current.fileInputs) current.artifacts = this.options.files!.complete(work!, current, evidence);
         if (current.memory) {
-          const lesson = harness?.assistant ? methodObservation(current, evidence, !!findings?.partial) : undefined;
+          const lesson = harness?.assistant ? methodObservation(current, evidence, !!(findings?.partial || answer?.partial)) : undefined;
           const retained = this.options.memory?.complete(work!, id, output.text, lesson);
           if (retained?.length) current.memory.retained.push(...retained);
         }
         if (current.memory && current.artifacts?.length) this.options.memory?.artifacts?.(work!, id, current.artifacts);
-        current.state = "completed"; current.code = current.intent.hold ? "owner_start_required" : findings?.partial ? "partial_result" : null; current.result = output.text; current.usage = output.usage; current.revision++;
+        current.state = "completed"; current.code = current.intent.hold ? "owner_start_required" : findings?.partial || answer?.partial ? "partial_result" : null; current.result = output.text; current.usage = output.usage; current.revision++;
         this.store.save(current); this.options.screenOutcomes?.delivered(current); this.store.event(current, "result", this.clock.now());
         if (current.code) this.store.event(current, "needs_me", this.clock.now(), current.code);
         this.options.beforeCommit?.();

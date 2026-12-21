@@ -289,7 +289,7 @@ export interface ConversationHarness<WorkContext> {
     continuationSection?: string | undefined;
     screenOutcomes?: readonly import("../../s16/computers/needs-you-types").ComputerScreenOutcome[] | undefined;
     tools?: { definitions: readonly ToolDefinition[]; research?: ResearchTools; public?: import("../../s16/assistant/public-tools").PublicTools };
-  }): Promise<{ text: string; pin: string; publish(write: () => undefined): Promise<void> }>;
+  }): Promise<{ text: string; pin: string; partial?: boolean; publish(write: () => undefined): Promise<void> }>;
 }
 
 export interface ConversationOptions<OwnerActor, WorkContext> {

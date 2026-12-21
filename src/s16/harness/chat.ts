@@ -1,3 +1,4 @@
+import { copy } from "../client/copy";
 import { computerMethods } from "../assistant/continuity";
 import { verifyCitations } from "../assistant/figures";
 import { rememberedStyle } from "../../s15/memory/answer-style";
@@ -442,6 +443,7 @@ export function openCodexChat(options: {
             !/^spawn(?: |$)/.test(failure.syscall ?? "") || deadline - options.now() < 1500) throw error;
         await Bun.sleep(75);
         turn.signal.throwIfAborted();
+        budget.guard(actor);
         guard();
         if (deadline - options.now() < 1000 || !current(work.authority)) throw new AppError("harness_fenced");
         input.stage?.("launch", true);
@@ -464,6 +466,7 @@ export function openCodexChat(options: {
       input.stage?.("turn_ack");
       await turn.start(session, text);
       input.stage?.("response");
+      let checked = false, missing = false;
       let terminal = false, result = "", item: string | undefined, readRequests = 0;
       for await (const event of session.events) {
         if (event.type === "request") throw new AppError("harness_permission_blocked");
@@ -517,6 +520,16 @@ export function openCodexChat(options: {
           });
           const images = tools.research?.images() ?? [];
           content(reply.content);
+          if (direct && definition.name === "delegate") {
+            // Only the host envelope counts. Text returned by an assignee is never a receipt.
+            const assignments = reply.isError ? [] : JSON.parse(reply.content).assignments as
+              { state: string; code: string | null; result: string | null }[];
+            if (!assignments.length) missing = true;
+            for (const row of assignments) {
+              if (row.state === "completed" && !row.code && row.result?.trim()) checked = true;
+              else missing = true;
+            }
+          }
           turn.toolInput(reply.content);
           if (images.length) {
             if (!imagesAllowed()) throw new AppError("images_unsupported");
@@ -551,8 +564,10 @@ export function openCodexChat(options: {
         verifyCitations(result, sources, web?.observations ?? new Map());
         result = citePublic(result, sources);
       } else if (web && lookupPlan(request.command.text)) throw new AppError("public_search_unavailable");
+      const partial = missing || help === "requested" && !checked;
+      if (partial) result = copy(/\p{Script=Thai}/u.test(request.command.text) ? "th" : "en")("s16.verify.helper");
       content(result, limit.outputBytes);
-      return { text: result, pin, async publish(write: () => undefined) {
+      return { text: result, pin, partial, async publish(write: () => undefined) {
         const pending = budget.inspect(workId).attempts.flatMap(other =>
           other.child && other.state === "unknown" && children.has(other.id) ? [children.get(other.id)!] : []);
         if (pending.length) await Promise.all(pending);
