@@ -17,7 +17,11 @@ export function suggestedChoice(models: readonly ChatModel[], manual: ChatChoice
   const repair = priorPartial && /\b(?:continue|retry|fix|again|recheck)\b|ทำต่อ|อีกครั้ง|ตรวจใหม่|แก้ต่อ/iu.test(text);
   const depth = /\b(?:thoroughly|in depth|carefully|deeply)\b|ละเอียด|เชิงลึก|รอบคอบ/iu.test(text);
   const short = /\b(?:quickly|briefly|quick answer)\b|ตอบเร็ว|คร่าวๆ|สั้นๆ/iu.test(text);
-  const score = Number(compare) + Number(output) + Number(files > 1) + 2 * Number(engineering) +
+  // A computational plan with live visual feedback needs both spatial and algorithmic reasoning.
+  const visualPlan = /\b(?:screen|desktop|computer use|puzzle|game)\b|หน้าจอ|เกม|ปริศนา/iu.test(text) &&
+    /\b(?:plan|solve|shortest|fewest|optimi[sz]e)\b|วางแผน|สั้นที่สุด|น้อยที่สุด/iu.test(text) &&
+    /\b(?:click|press|play|moves|tiles|computer use)\b|คลิก|กดปุ่ม|เล่น|ขยับ/iu.test(text);
+  const score = 3 * Number(visualPlan) + Number(compare) + Number(output) + Number(files > 1) + 2 * Number(engineering) +
     Number(verification) + Number(repair) + Number(depth) + Number(text.length > 2000);
   const level = short ? 0 : Math.min(score, 3);
   const heavy = models.find(item => item.model.endsWith("-astra"));

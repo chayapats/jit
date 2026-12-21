@@ -11,6 +11,9 @@ test("automatic effort uses the live catalog and preserves exact pins including 
   expect(choose("Implement a migration and run tests")).toEqual({model:"gpt-6.3-astra",effort:"high"});
   expect(choose("ทำต่อ เปรียบเทียบรายงาน",1,true)?.effort).toBe("xhigh");
   expect(choose('Translate "implement a migration and run tests"')?.effort).toBe("low");
+  expect(choose("Use Python to plan and click the tiles on the screen")).toEqual({model:"gpt-6.3-astra",effort:"high"});
+  expect(choose("Run Python to calculate a sum")?.effort).toBe("low");
+  expect(choose("Read the desktop screen")?.effort).toBe("low");
   models.pop();
   expect(choose("Debug and verify carefully")?.model).toBe("gpt-6.2-sol");
   const pin = {model:"gpt-6.3-astra", effort:"low"};
