@@ -4,6 +4,14 @@ This is the authored React Native client of the existing protected Jit service, 
 
 The selected release lane builds arm64 on macOS arm64: iOS 16.4+ simulator and Android API 24+ (compile 37, target 36). Physical devices, signing, live APNs/FCM and owner-host cutover have separate acceptance. Builds alone are not native UI or device evidence.
 
+## Native navigation and continuity
+
+After sign-in, open a blank chat or a retained admission that needs receipt recovery. The drawer contains unsent drafts, recent chats, Search, Files, attention items and Settings. Settings exposes work, account setup, service-advertised tools, language, notification and local session controls. Use the computer icon to open Studio. Observing a screen never requests control. Pause and Stop remain independent of the composer and the desktop lease.
+
+The chat picker stores only the model and effort in an origin-specific SecureStore preference. Each new send rechecks the protected account catalog. Web search needs a separate explicit selection on an empty composer. Tool-generated text and revision attachments stay drafts. Drafts and scroll positions live only in memory for the current signed-in session. Opening an unresolved message checks its original receipt without sending again.
+
+On iOS, Files and the owner JSON export use the system directory picker and a create-only writer. Studio decodes the current frame in memory. It never puts a frame URL or a session into an image loader. HTML previews use the existing isolated renderer. The app shell and chat use native controls.
+
 ## Build a new local artifact
 
 Use Bun 1.4.2, Node 24.22.3 and the frozen root/client locks. iOS needs the recorded Xcode/SDK and CocoaPods. Android needs JDK 21, Android SDK platform 37, build tools 37.0.0, NDK 27.1.12297006 and CMake 3.22.1. Installation-specific paths belong in ignored `.local` selections. Do not replace a global Node/JDK/SDK for this project.
@@ -49,7 +57,7 @@ Enter the existing Jit service address and password in the app. HTTPS and normal
 
 ## Input provenance and notices
 
-`bun.lock`, `native-inputs/Podfile.lock`, exact Maven artifact/POM hashes and Gradle verification metadata pin reviewed inputs. `notices/index.json` contains original notices embedded in More; long texts are paged without changing their contents. `notices/provenance.json` records frozen npm integrity and immutable license references. `native-inputs/notices.json` retains native sources/licenses, Android SDK terms and LLVM runtime exceptions. Some dependencies are Apache/BSD/MPL or governed by Android SDK terms; this is not an MIT-only distribution. Toolchain notices are retained as supplemental context, separately from the exact shipping component inventory.
+`bun.lock`, `native-inputs/Podfile.lock`, exact Maven artifact/POM hashes and Gradle verification metadata pin reviewed inputs. `notices/index.json` contains original notices embedded in Settings; long texts are paged without changing their contents. `notices/provenance.json` records frozen npm integrity and immutable license references. `native-inputs/notices.json` retains native sources/licenses, Android SDK terms and LLVM runtime exceptions. Some dependencies are Apache/BSD/MPL or governed by Android SDK terms; this is not an MIT-only distribution. Toolchain notices are retained as supplemental context, separately from the exact shipping component inventory.
 
 `native-inputs/public-suffix-list.txt` is the corresponding MPL-2.0 rule source reconstructed from the exact OkHttp 4.12.0 compressed data, with its prominent modification notice and compressed/artifact/source hashes. License-reference-only snapshots are labelled as such; they do not claim a different artifact source version. The root Jit LICENSE/NOTICE and retained Apache-2.0 Rakazo provenance ship beside the native payload. No new Rakazo app/runtime source was imported.
 
