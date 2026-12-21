@@ -391,8 +391,8 @@ export class JitClient {
     return data as unknown as NativeNotificationDevice;
   }
   /** Send one revision-bound work control, without retrying an ambiguous acknowledgement. */
-  async controlWork(requestId: string, paused: boolean, version: number): Promise<void> {
-    const result = await this.call(`/requests/${id(requestId)}/${paused ? "pause" : "resume"}`, "POST", { version }, undefined, requestId);
+  async controlWork(requestId: string, paused: boolean, version: number, signal?: AbortSignal): Promise<void> {
+    const result = await this.call(`/requests/${id(requestId)}/${paused ? "pause" : "resume"}`, "POST", { version }, signal, requestId);
     if (!record(result) || result.version !== version + 1 || !(paused ? ["paused", "settling"].includes(String(result.state)) : result.state === "available")) invalid();
   }
   /** Hide or restore a settled conversation in navigation, bound to the current last request. */
@@ -782,6 +782,11 @@ export class JitClient {
    * hand-back). The bytes stay in memory for display only; nothing is cached or stored.
    */
   async screenFrame(vmId: string, generation: number, signal?: AbortSignal): Promise<Blob> {
+    const bytes = await this.screenBytes(vmId, generation, signal);
+    return new Blob([bytes], { type: "image/png" });
+  }
+  /** A bounded native screen frame, without requiring Blob support for binary buffers. */
+  async screenBytes(vmId: string, generation: number, signal?: AbortSignal): Promise<Uint8Array<ArrayBuffer>> {
     if (!identifier(vmId) || !count(generation)) throw new JitClientError("invalid_screen_command", null, "not_sent");
     const session = this.#sessionGeneration;
     let response: Response;
@@ -791,10 +796,10 @@ export class JitClient {
     if (response.status === 401 || response.status === 403) this.clear();
     if (!response.ok) { let code = "screen_unavailable"; try { const data = await this.json(response, "GET", null); code = safeCode(record(data) ? data.error : null); } catch { /* The status alone decides. */ } throw new JitClientError(code, response.status, "response"); }
     if (response.redirected || response.headers.get("content-type") !== "image/png") { await response.body?.cancel().catch(() => {}); return invalid(); }
-    const blob = await response.blob();
+    const bytes = new Uint8Array(await response.arrayBuffer());
     if (session !== this.#sessionGeneration) throw new JitClientError("client_response_stale", response.status, "response");
-    if (blob.size < 33 || blob.size > 8 * 1_048_576) return invalid();
-    return new Blob([blob], { type: "image/png" });
+    if (bytes.length < 33 || bytes.length > 8 * 1_048_576) return invalid();
+    return bytes;
   }
   /**
    * One exact screen command. It never retries: after an unknown outcome resend the same command (same
