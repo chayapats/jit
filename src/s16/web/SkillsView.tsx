@@ -40,7 +40,7 @@ export function SkillsView({ client, t, available, onFailure }: { client: JitCli
   }, [detail?.record.id, detail?.record.revision, pkg?.pin, bindingKey]);
   useEffect(() => { if (pending && pending.state !== "sending") notice.current?.focus(); }, [pending?.state]);
   useEffect(() => { if (revoke) revokePanel.current?.querySelector<HTMLButtonElement>("button")?.focus(); }, [revoke]);
-  function remember(id: string) { history.replaceState(null, "", `/s16/connections#skill-command=${id}`); }
+  function remember(id: string) { history.replaceState(history.state, "", `/s16/connections#skill-command=${id}`); }
   function received(receipt: SkillReceipt) { setPending({ id: receipt.requestId, state: "done", receipt }); setSelected(receipt.skillId); setReload(value => value + 1); setRevoke(false); }
   async function run(command: SkillCommand) {
     const turn = epoch.current; remember(command.requestId); setPending({ id: command.requestId, state: "sending" }); setError(null); setPreview(null);
@@ -87,7 +87,7 @@ export function SkillsView({ client, t, available, onFailure }: { client: JitCli
     {error && <p role="alert" className="notice">{t("s16.skills.failed", { reason: error })} <button type="button" onClick={() => setReload(value => value + 1)}>{t("s16.connections.retry")}</button></p>}
     {pending && <div className="notice" ref={notice} tabIndex={-1} role="status" aria-live="polite">
       <p>{t(pending.state === "sending" ? "s16.skills.working" : pending.state === "done" ? "s16.skills.saved" : pending.state === "error" ? "s16.skills.commandFailed" : pending.state === "checked" ? "s16.skills.interrupted" : "s16.skills.unknown", { reason: pending.state === "error" ? pending.code ?? "" : "" })}</p><code>{pending.id}</code>
-      {pending.state === "done" && pending.receipt.policy === "review_required" && <p>{t("s16.connections.policyReview")} <a href="/rules">{t("s16.connections.reviewRules")}</a></p>}
+      {pending.state === "done" && pending.receipt.policy === "review_required" && <p>{t("s16.connections.policyReview")} <a href="/rules" target="_blank" rel="noopener noreferrer">{t("s16.connections.reviewRules")}</a></p>}
       {!sending && <button type="button" onClick={() => void check(pending.id)}>{t("s16.skills.checkStatus")}</button>}
       {pending.state === "checked" && pending.status.state === "interrupted" && <button type="button" onClick={() => void check(pending.id, true)}>{t("s16.skills.resume")}</button>}
       {pending.state === "done" && pending.receipt.policy === "review_required" && <button type="button" onClick={() => void check(pending.id, true)}>{t("s16.skills.reconcile")}</button>}

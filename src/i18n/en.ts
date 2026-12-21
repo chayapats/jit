@@ -6215,6 +6215,7 @@ export const en: Record<MessageKey, string> = {
   "s16.common.error": "Unable to load. Sign in again or refresh to check current access.",
   "s16.common.details": "Details",
   "s16.common.close": "Close",
+  "s16.common.collapse": "Collapse navigation",
   "s16.common.menu": "Open navigation",
   "s16.common.language": "Language",
   "s16.common.keyboard": "Enter to send · Shift+Enter for a new line",

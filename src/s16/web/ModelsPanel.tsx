@@ -4,7 +4,7 @@ import type { ClientModelsView, ClientModelStep } from "../client/contracts";
 import type { Copy } from "./copy";
 
 /** Current protected configuration and budget facts; never discovers or enables a provider. */
-export function ModelsPanel({ client, t, onFailure }: { client: JitClient; t: Copy; onFailure(error: unknown): void }) {
+export function ModelsPanel({ client, t, onFailure, onAccount }: { client: JitClient; t: Copy; onAccount?: (() => void) | undefined; onFailure(error: unknown): void }) {
   const [data, setData] = useState<ClientModelsView | null>(null), [failed, setFailed] = useState(false), [reload, setReload] = useState(0);
   useEffect(() => {
     const stop = new AbortController(); setData(null); setFailed(false);
@@ -19,7 +19,7 @@ export function ModelsPanel({ client, t, onFailure }: { client: JitClient; t: Co
   return <details className="model-settings"><summary>{t("s16.models.title")}</summary>
     {!data && !failed && <p role="status">{t("s16.common.loading")}</p>}
     {failed && <p role="alert">{t("s16.models.loadFailed")} <button type="button" onClick={() => setReload(v => v + 1)}>{t("s16.bots.retry")}</button></p>}
-    {data && <><p>{t("s16.models.configuredHint")}</p><a href="/settings/provider">{t("s16.models.signIn")}</a>
+    {data && <><p>{t("s16.models.configuredHint")}</p>{onAccount ? <button type="button" className="memory-link" onClick={onAccount}>{t("s16.models.signIn")}</button> : <a href="/settings/provider">{t("s16.models.signIn")}</a>}
       {!data.routes.length && <p>{t("s16.models.empty")}</p>}
       <ul>{data.routes.map((route, index) => <li key={index}><strong>{route.provider} · {route.modelId} · {route.selection.effort}</strong>
         <p className="limits">{t(route.holdCode ? "s16.models.held" : "s16.models.available")}{route.holdCode && <> · <code>{route.holdCode}</code></>}</p>

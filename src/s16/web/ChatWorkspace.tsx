@@ -1,4 +1,5 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useResponsiveDialog } from "./Feature";
+import { useEffect, useRef, useState } from "react";
 import { JitClientError, type JitClient } from "../client";
 import type { ClientRequest } from "../client/contracts";
 import type { ComputersView } from "../computers/service";
@@ -113,7 +114,7 @@ function StopRequest({ row, t, onStop, onControl }: { row: ClientRequest["row"];
  * Stopping an explicitly named chat request never releases control of the selected computer. */
 export function ChatWorkspace(props: Props) {
   const { target, client, t, onClose, onFailure, active, onStop } = props;
-  const dialog = useRef<HTMLDialogElement>(null);
+  const dialog = useResponsiveDialog();
   const [stopRequested, setStopRequested] = useState(false);
   async function stop(id: string) {
     setStopRequested(false);
@@ -121,20 +122,6 @@ export function ChatWorkspace(props: Props) {
     if (acknowledged) setStopRequested(true);
     return acknowledged;
   }
-  useLayoutEffect(() => {
-    const panel = dialog.current!;
-    const narrow = matchMedia("(max-width: 900px)");
-    const present = () => {
-      const focus = document.activeElement;
-      panel.close();
-      if (narrow.matches) panel.showModal(); else panel.show();
-      if (focus instanceof HTMLElement && panel.contains(focus)) focus.focus({ preventScroll: true });
-      else panel.querySelector("h2")?.focus({ preventScroll: true });
-    };
-    present();
-    narrow.addEventListener("change", present);
-    return () => { narrow.removeEventListener("change", present); panel.close(); };
-  }, []);
   return <dialog ref={dialog} className="chat-workspace" id="chat-workspace" aria-labelledby="workspace-title"
     onCancel={event => { event.preventDefault(); onClose(); }}
     onKeyDown={event => {

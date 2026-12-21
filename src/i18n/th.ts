@@ -6219,6 +6219,7 @@ export const th = {
   "s16.common.error": "โหลดไม่สำเร็จ เข้าสู่ระบบอีกครั้งหรือโหลดใหม่เพื่อตรวจสอบสิทธิ์",
   "s16.common.details": "รายละเอียด",
   "s16.common.close": "ปิด",
+  "s16.common.collapse": "ย่อแถบนำทาง",
   "s16.common.menu": "เปิดเมนู",
   "s16.common.language": "ภาษา",
   "s16.common.keyboard": "Enter เพื่อส่ง · Shift+Enter เพื่อขึ้นบรรทัดใหม่",

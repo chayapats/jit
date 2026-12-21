@@ -1,3 +1,4 @@
+import { FeatureHeading } from "./Feature";
 import { SkillsView } from "./SkillsView";
 import { useEffect, useRef, useState } from "react";
 import { nativeOwnerLink } from "../client/owner-link";
@@ -39,7 +40,17 @@ const authInput = (c: Credentials) => c.kind === "bearer" ? { kind: "bearer" as 
  */
 export function ConnectionsView({ client, t, locale, available, skillsAvailable = false, seed, oauth, onFailure, onOpenConversation }: ConnectionsViewProps) {
   const [data, setData] = useState<ClientConnectionsView | null>(null), [loadError, setLoadError] = useState<string | null>(null), [reload, setReload] = useState(0);
-  const [tab, setTab] = useState<"apps" | "sources" | "skills">(/^#skill-command=/.test(location.hash) || !available && skillsAvailable ? "skills" : seed?.kind === "github" ? "apps" : "sources");
+  const [tab, setTab] = useState<"apps" | "sources" | "skills">(() => {
+    if (skillsAvailable && (!available || location.hash === "#skills" || location.hash.startsWith("#skill-command="))) return "skills";
+    return available && (seed?.kind === "github" || location.hash === "#apps") ? "apps" : "sources";
+  });
+  function selectTab(next: typeof tab) {
+    setTab(next);
+    // Leave pending command receipts and OAuth return values intact.
+    if (location.pathname === "/s16/connections" && ["", "#apps", "#skills"].includes(location.hash)) {
+      history.replaceState(history.state, "", location.pathname + (next === "sources" ? "" : "#" + next));
+    }
+  }
   const [pending, setPending] = useState<Pending | null>(null), [confirm, setConfirm] = useState<{ kind: "github" } | { kind: "source"; source: ClientSource } | null>(null);
   const [reviewing, setReviewing] = useState<string | null>(null), [choices, setChoices] = useState<Record<string, ClientToolClass>>({});
   const [token, setToken] = useState(""), [repos, setRepos] = useState<string[] | null>(null), [replacing, setReplacing] = useState(false);
@@ -69,7 +80,7 @@ export function ConnectionsView({ client, t, locale, available, skillsAvailable 
   useEffect(() => {
     if (!data || !oauth || finishing.current) return;
     finishing.current = true;
-    history.replaceState(null, "", "/s16/connections");
+    history.replaceState(history.state, "", "/s16/connections");
     if (oauth.error || !oauth.sourceId) { setTab("sources"); setProblem(oauth.error ?? "source_oauth_stale"); return; }
     const source = data.sources.find(item => item.id === oauth.sourceId);
     setTab("sources"); if (source?.origin) setReturnTo(source.origin.conversationId);
@@ -108,12 +119,12 @@ export function ConnectionsView({ client, t, locale, available, skillsAvailable 
 
   const status = pending && <div ref={notice} tabIndex={-1} role={pending.state === "error" ? "alert" : "status"} className={`notice ${pending.state === "done" ? "ok" : ""}`} aria-live="polite">
     {pending.state === "pending" && <p>{t("s16.connections.working")}</p>}
-    {pending.state === "done" && <><p>{t(pending.message)}</p>{pending.policy === "review_required" && <p>{t("s16.connections.policyReview")} <a href="/rules">{t("s16.connections.reviewRules")}</a></p>}</>}
+    {pending.state === "done" && <><p>{t(pending.message)}</p>{pending.policy === "review_required" && <p>{t("s16.connections.policyReview")} <a href="/rules" target="_blank" rel="noopener noreferrer">{t("s16.connections.reviewRules")}</a></p>}</>}
     {pending.state === "unknown" && <p>{t("s16.connections.unknown")} <button type="button" onClick={() => void run(pending.command, pending.message)}>{t("s16.connections.checkAgain")}</button></p>}
     {pending.state === "error" && <p>{t(pending.code === "source_oauth_stale" ? "s16.connections.oauthFailed" : "s16.connections.failed", { reason: pending.code ?? "" })}</p>}
   </div>;
   const local = problem && <div role="alert" className="notice"><p>{t(problem === "source_oauth_stale" ? "s16.connections.oauthFailed" : "s16.connections.failed", { reason: problem })}</p></div>;
-  if (!available && !skillsAvailable) return <section className="connections" aria-labelledby="connections-title"><h1 id="connections-title">{t("s16.connections.title")}</h1><p>{t("s16.connections.unavailable")}</p><p><a href="/resources">{t("s16.nav.connections")}</a></p></section>;
+  if (!available && !skillsAvailable) return <section className="connections" aria-labelledby="connections-title"><FeatureHeading id="connections-title" title={t("s16.connections.title")} /><p>{t("s16.connections.unavailable")}</p><p><a href="/resources">{t("s16.nav.connections")}</a></p></section>;
 
   const github = data?.github ?? null;
   const selected = repos ?? github?.selected ?? [];
@@ -125,7 +136,7 @@ export function ConnectionsView({ client, t, locale, available, skillsAvailable 
     }}>{t("s16.connections.github.create")}</a></p>
     <div className="actions"><button type="submit" className="primary" disabled={busy || !token.trim()}>{t(submit)}</button></div>
   </form>;
-  const policyLine = (value: "installed" | "review_required" | "not_needed") => value === "installed" ? <span className="pill ok">{t("s16.connections.policyInstalled")}</span> : value === "review_required" ? <span>{t("s16.connections.policyReview")} <a href="/rules">{t("s16.connections.reviewRules")}</a></span> : null;
+  const policyLine = (value: "installed" | "review_required" | "not_needed") => value === "installed" ? <span className="pill ok">{t("s16.connections.policyInstalled")}</span> : value === "review_required" ? <span>{t("s16.connections.policyReview")} <a href="/rules" target="_blank" rel="noopener noreferrer">{t("s16.connections.reviewRules")}</a></span> : null;
   const sourceCard = (source: ClientSource) => {
     const allowed = source.bots.filter(bot => bot.allowed).map(bot => bot.name || t("s16.bots.mainName")), denied = source.bots.filter(bot => !bot.allowed).map(bot => bot.name || t("s16.bots.mainName"));
     return <li key={source.id} className="computer-card connection-card">
@@ -182,8 +193,7 @@ export function ConnectionsView({ client, t, locale, available, skillsAvailable 
   }
 
   return <section className="computers connections" aria-labelledby="connections-title">
-    <h1 id="connections-title">{t("s16.connections.title")}</h1>
-    <p className="lead">{t("s16.connections.lead")}</p>
+    <FeatureHeading id="connections-title" title={t("s16.connections.title")} lead={<>{t("s16.connections.lead")}</>} />
     {returnTo && <p className="notice">{t("s16.connections.fromChat")} <button type="button" className="memory-link" onClick={() => onOpenConversation(returnTo)}>{t("s16.connections.back")}</button></p>}
     {available && !data && !loadError && <p role="status">{t("s16.common.loading")}</p>}
     {loadError && <p role="alert">{t("s16.connections.loadFailed", { reason: loadError })} <button type="button" onClick={() => setReload(value => value + 1)}>{t("s16.connections.retry")}</button></p>}
@@ -193,9 +203,9 @@ export function ConnectionsView({ client, t, locale, available, skillsAvailable 
       <button type="button" onClick={() => setConfirm(null)}>{t("s16.connections.cancel")}</button></div>}
     {(data || skillsAvailable) && <>
       <div role="tablist" aria-label={t("s16.connections.title")} className="tabs" onKeyDown={event => { if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return; const tabs = [...event.currentTarget.querySelectorAll<HTMLButtonElement>("button:not(:disabled)")], index = tabs.indexOf(globalThis.document.activeElement as HTMLButtonElement), next = event.key === "Home" ? 0 : event.key === "End" ? tabs.length - 1 : (index + (event.key === "ArrowRight" ? 1 : -1) + tabs.length) % tabs.length; event.preventDefault(); tabs[next]?.click(); tabs[next]?.focus(); }}>
-        <button type="button" disabled={!available} tabIndex={tab === "sources" ? 0 : -1} role="tab" id="tab-sources" aria-controls="panel-sources" aria-selected={tab === "sources"} onClick={() => setTab("sources")}>{t("s16.connections.tabSources")} ({data?.sources.length ?? 0})</button>
-        <button type="button" disabled={!available} tabIndex={tab === "apps" ? 0 : -1} role="tab" id="tab-apps" aria-controls="panel-apps" aria-selected={tab === "apps"} onClick={() => setTab("apps")}>{t("s16.connections.tabApps")}</button>
-        {skillsAvailable && <button type="button" role="tab" id="tab-skills" aria-controls="panel-skills" aria-selected={tab === "skills"} tabIndex={tab === "skills" ? 0 : -1} onClick={() => setTab("skills")}>{t("s16.skills.title")}</button>}
+        <button type="button" disabled={!available} tabIndex={tab === "sources" ? 0 : -1} role="tab" id="tab-sources" aria-controls="panel-sources" aria-selected={tab === "sources"} onClick={() => selectTab("sources")}>{t("s16.connections.tabSources")} ({data?.sources.length ?? 0})</button>
+        <button type="button" disabled={!available} tabIndex={tab === "apps" ? 0 : -1} role="tab" id="tab-apps" aria-controls="panel-apps" aria-selected={tab === "apps"} onClick={() => selectTab("apps")}>{t("s16.connections.tabApps")}</button>
+        {skillsAvailable && <button type="button" role="tab" id="tab-skills" aria-controls="panel-skills" aria-selected={tab === "skills"} tabIndex={tab === "skills" ? 0 : -1} onClick={() => selectTab("skills")}>{t("s16.skills.title")}</button>}
       </div>
       {tab === "skills" ? <div role="tabpanel" id="panel-skills" aria-labelledby="tab-skills"><SkillsView client={client} t={t} available={skillsAvailable} onFailure={onFailure} /></div> : data && <>
       {tab === "apps" && <div role="tabpanel" id="panel-apps" aria-labelledby="tab-apps">

@@ -11,9 +11,10 @@ const uid = () => crypto.randomUUID().replaceAll("-", "");
 type Phase = { state: "idle" } | { state: "sending"; decision: "approve" | "deny" } | { state: "done"; decision: "approve" | "deny" } | { state: "stale" } | { state: "failed"; decision: "approve" | "deny"; code: string };
 
 /** One held action, inline in the conversation. `onDecided` refreshes the snapshot so the row shows the outcome. */
-export function ActionCard({ slip, conversationId, client, t, onDecided }: { slip: ActionSlip; conversationId: string; client: JitClient; t: Copy; onDecided(): void }) {
+export function ActionCard({ slip, conversationId, client, t, onDecided, inlineReview }: { inlineReview?: boolean; slip: ActionSlip; conversationId: string; client: JitClient; t: Copy; onDecided(): void }) {
   const facts = cardFacts(slip), a = slip.action, [phase, setPhase] = useState<Phase>({ state: "idle" });
   // One request ID per decision of this exact revision, kept for a retry after a lost response.
+  const payload = useRef<HTMLDetailsElement>(null);
   const ids = useRef<Record<string, string>>({});
   async function decide(decision: "approve" | "deny") {
     const requestId = ids.current[decision] ??= uid();
@@ -41,9 +42,14 @@ export function ActionCard({ slip, conversationId, client, t, onDecided }: { sli
     {!!facts.requestFields.length && <dl className="card-facts card-request-fields">{facts.requestFields.map(({ source, name, value }, index) => <div key={index} className="card-row"><dt>{t(source === "query" ? "s16.card.queryField" : "s16.card.formField", { field: name })}</dt><dd>{value}</dd></div>)}</dl>}
     {facts.body !== null && facts.body !== "" && <pre className="card-body" tabIndex={0} aria-label={t("s16.card.body")}>{facts.body}</pre>}
     {/* The complete exact payload is always available; an action shape without its own rows shows it open. */}
-    {facts.payloadText && <details className="card-payload" open={!facts.known}><summary>{t("s16.card.allFields")}</summary><pre className="card-body" tabIndex={0}>{facts.payloadText}</pre></details>}
+    {facts.payloadText && <details ref={payload} className="card-payload" open={!facts.known}><summary>{t("s16.card.allFields")}</summary><pre className="card-body" tabIndex={0}>{facts.payloadText}</pre></details>}
     {!!facts.firstShare.length && <p className="card-note">{t("s16.card.remembered")}</p>}
-    <p className="card-note">{t("s16.card.once")} <a href={`/actions/${encodeURIComponent(a.id)}?r=${a.revision}`}>{t("s16.card.fullReview")}</a></p>
+    <p className="card-note">{t("s16.card.once")}
+      {inlineReview ? facts.payloadText && <button className="memory-link" type="button" onClick={() => {
+        if (!payload.current) return;
+        payload.current.open = true;
+        payload.current.querySelector("pre")?.focus();
+      }}>{t("s16.card.fullReview")}</button> : <a href={`/actions/${encodeURIComponent(a.id)}?r=${a.revision}`}>{t("s16.card.fullReview")}</a>}</p>
     <div className="card-actions" role="group" aria-label={t(`s16.card.title.${facts.kind}`)}>
       {slip.canApprove ? <button type="button" className="primary" disabled={busy} onClick={() => void decide("approve")}>{phase.state === "sending" && phase.decision === "approve" ? t("s16.card.working") : t(facts.kind === "harness" ? "s16.card.approveOnce" : "s16.card.approve")}</button> : <p className="card-note">{t("s16.card.cannotApprove")}</p>}
       <button type="button" disabled={busy} onClick={() => void decide("deny")}>{phase.state === "sending" && phase.decision === "deny" ? t("s16.card.working") : t("s16.card.decline")}</button>

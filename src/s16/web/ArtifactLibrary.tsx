@@ -1,3 +1,4 @@
+import { FeatureHeading, Inspector } from "./Feature";
 import { TaskArt } from "./Illustrations";
 import { useEffect, useRef, useState } from "react";
 import type { Locale } from "../../i18n";
@@ -39,7 +40,7 @@ export function ArtifactLibrary({ client, t, locale, revisions, html, initialArt
   const [items, setItems] = useState<ClientArtifactItem[] | null>(null), [next, setNext] = useState<string | null>(null), [listState, setListState] = useState<Load>("loading"), [listError, setListError] = useState<string | null>(null), [more, setMore] = useState(false);
   const [selected, setSelected] = useState<string | null>(initialArtifact), [detail, setDetail] = useState<ClientArtifactDetail | null>(null), [detailState, setDetailState] = useState<Load | "gone">("loading");
   const [reload, setReload] = useState(0), [action, setAction] = useState<{ state: "pending" | "error"; code?: string } | null>(null);
-  const inspector = useRef<HTMLElement>(null), heading = useRef<HTMLHeadingElement>(null), returnFocus = useRef<HTMLElement | null>(null), listTurn = useRef(0);
+  const returnFocus = useRef<HTMLElement | null>(null), listTurn = useRef(0);
   const date = (value: number) => new Intl.DateTimeFormat(locale === "th" ? "th-TH" : "en-GB", { dateStyle: "medium", timeStyle: "short" }).format(value);
   const fail = (error: unknown) => { if (code(error) === "client_response_stale") return true; if (privateFailure(error)) { onFailure(error); return true; } return false; };
 
@@ -56,19 +57,8 @@ export function ArtifactLibrary({ client, t, locale, revisions, html, initialArt
     const stop = new AbortController(); setDetailState("loading"); setDetail(null);
     client.artifact(selected, stop.signal).then(data => { if (!stop.signal.aborted) { setDetail(data); setDetailState("ready"); } })
       .catch(error => { if (stop.signal.aborted || fail(error)) return; setDetailState(code(error) === "artifact_unavailable" ? "gone" : "error"); });
-    requestAnimationFrame(() => heading.current?.focus());
     return () => stop.abort();
   }, [selected, reload, refresh]);
-  useEffect(() => {
-    if (!selected) return;
-    const key = (event: KeyboardEvent) => {
-      if (event.key === "Escape") { event.preventDefault(); close(); return; }
-      if (event.key !== "Tab" || !matchMedia("(max-width: 900px)").matches) return;
-      const controls = [...(inspector.current?.querySelectorAll<HTMLElement>("button:not(:disabled),a[href],iframe,[tabindex='-1']") ?? [])], first = controls[0], last = controls.at(-1);
-      if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last?.focus(); } else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus(); }
-    };
-    document.addEventListener("keydown", key); return () => document.removeEventListener("keydown", key);
-  }, [selected]);
 
   /** Appends the next page from the last returned position; the server refilters under current access. */
   async function loadMore() {
@@ -89,7 +79,7 @@ export function ArtifactLibrary({ client, t, locale, revisions, html, initialArt
   const filtered = !!(query.q || query.type !== "all");
   const item = detail?.item;
   return <section className={`memory library ${selected ? "memory-has-detail" : ""}`} aria-labelledby="library-title">
-    <header className="memory-header"><h2 id="library-title">{t("s16.artifact.library")}</h2><p>{t("s16.artifact.libraryLead")}</p></header>
+    <FeatureHeading id="library-title" title={t("s16.artifact.library")} lead={t("s16.artifact.libraryLead")} />
     <form className="memory-search" role="search" onSubmit={event => { event.preventDefault(); setQuery(current => ({ ...current, q: text.trim() })); }}>
       <label htmlFor="library-q">{t("s16.artifact.search")}</label>
       <input id="library-q" type="search" maxLength={128} value={text} placeholder={t("s16.artifact.searchPlaceholder")} onChange={event => setText(event.target.value)} />
@@ -114,8 +104,7 @@ export function ArtifactLibrary({ client, t, locale, revisions, html, initialArt
         {next && <nav className="memory-pages"><button type="button" disabled={more} onClick={() => void loadMore()}>{t(more ? "s16.common.loading" : "s16.artifact.loadMore")}</button></nav>}
       </>)}
     </div>
-    {selected && <aside ref={inspector} className="inspector memory-detail" role="dialog" aria-modal={matchMedia("(max-width: 900px)").matches} aria-labelledby="library-detail-title">
-      <header><h2 id="library-detail-title" ref={heading} tabIndex={-1}>{item?.artifact.name ?? t("s16.artifact.detail")}</h2><button type="button" aria-label={t("s16.common.close")} onClick={close}>×</button></header>
+    {selected && <Inspector key={selected} t={t} id="library-detail-title" title={item?.artifact.name ?? t("s16.artifact.detail")} className="memory-detail" onClose={close}>
       {detailState === "loading" && <p role="status">{t("s16.common.loading")}</p>}
       {detailState === "gone" && <div className="notice" role="alert"><p>{t("s16.artifact.gone")}</p></div>}
       {detailState === "error" && <div className="notice" role="alert"><p>{t("s16.common.error")}</p><button type="button" onClick={() => setReload(value => value + 1)}>{t("s16.common.refresh")}</button></div>}
@@ -136,6 +125,6 @@ export function ArtifactLibrary({ client, t, locale, revisions, html, initialArt
         <ol className="memory-chain">{detail.revisions.map(entry => <li key={entry.artifact.id}>{entry.artifact.id === item.artifact.id ? <strong aria-current="true">{t("s16.artifact.revision", { n: entry.revision })} · {entry.artifact.name} · {t("s16.artifact.viewing")}</strong> : <button type="button" className="memory-link" onClick={() => open(entry.artifact.id, null)}>{t("s16.artifact.revision", { n: entry.revision })} · {entry.artifact.name} · {date(entry.artifact.createdAt)}</button>}</li>)}</ol>
         <details className="memory-files"><summary>{t("s16.common.details")}</summary><p>{t("s16.artifact.immutable")}</p><code>{item.artifact.sha256}</code></details>
       </>}
-    </aside>}
+    </Inspector>}
   </section>;
 }

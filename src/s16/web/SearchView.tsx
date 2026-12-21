@@ -1,3 +1,4 @@
+import { FeatureHeading } from "./Feature";
 import { TaskArt } from "./Illustrations";
 import { useEffect, useRef, useState } from 'react';
 import type { Locale, MessageKey } from '../../i18n';
@@ -54,7 +55,7 @@ export function SearchView(props: { client: JitClient; t: Copy; locale: Locale; 
   }
   const locked = busy || !!pending;
   return <section className="search-page" onKeyDown={event => { if (event.key === 'Escape') { event.preventDefault(); if (editing) setEditing(null); else if (!locked) props.onClose(); } }} aria-labelledby="search-heading">
-    <header className="search-heading"><div><h2 id="search-heading">{t('s16.search.title')}</h2><p>{t('s16.search.lead')}</p></div><button type="button" disabled={locked} onClick={() => { setEditing(null); setRefresh(value => value + 1); }}>{t('s16.common.refresh')}</button></header>
+    <FeatureHeading id="search-heading" title={t('s16.search.title')} lead={t('s16.search.lead')}><button type="button" disabled={locked} onClick={() => { setEditing(null); setRefresh(value => value + 1); }}>{t('s16.common.refresh')}</button></FeatureHeading>
     <form className="search-form" role="search" onSubmit={event => { event.preventDefault(); if (!locked) replace(); }}>
       <label className="search-query" htmlFor="installation-query">{t('s16.search.query')}<input ref={input} id="installation-query" type="search" maxLength={256} value={text} disabled={locked} placeholder={t('s16.search.placeholder')} onChange={event => setText(event.target.value)} /></label>
       <button className="primary" type="submit" disabled={locked}>{t('s16.search.submit')}</button>
