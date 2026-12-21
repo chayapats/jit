@@ -882,10 +882,15 @@ test("current CSV rows reach one CLI command or a combined turn without changing
     expect(offers.at(-1)).toContain("python_table");
     expect(offers.at(-1)).not.toContain("computer_use");
     expect(JSON.stringify(prompts.at(-1))).toContain("bound to rows");
+    expect(JSON.stringify(prompts.at(-1))).toContain("Use python_table first");
     script.calls = [calculate, {tool:"computer_use",arguments:{action:"screenshot"}},
       {tool:"computer_use",arguments:{action:"click",frame:1,x:100,y:100}}];
     const row = await f.chat("Use CLI and Computer Use to click the working screen. " + csv, "tableboth");
     expect([row.state, row.code, row.toolCalls]).toEqual(["completed", null, 3]);
+    const instructions = JSON.stringify(prompts.at(-1));
+    expect(instructions).toContain("read those values before computing");
+    expect(instructions).toContain("unless the owner specified another order");
+    expect(instructions).not.toContain("Use python_table first");
     expect(new Set(row.checks)).toEqual(new Set(["command_exit", "screen_change"]));
     expect(inputs).toHaveLength(1);
     expect(f.vmCalls.filter(op => op === "spawn")).toHaveLength(2);
