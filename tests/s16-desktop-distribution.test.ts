@@ -12,7 +12,7 @@ test("actual native bundles/dependency/notices install, update and roll back wit
   const parent = realpathSync(mkdtempSync(join(tmpdir(), "jit-desktop-distribution-"))), source = join(parent, "source"), repository = resolve(import.meta.dir, "..");
   mkdirSync(source, { mode: 0o755 });
   try {
-    for (const path of ["src/s16/desktop", "src/i18n", "src/web-assets/icons", "third_party", "package.json", "bun.lock", "LICENSE", "NOTICE"]) {
+    for (const path of ["src/s16/desktop", "src/s16/client/paper.ts", "src/i18n", "src/web-assets/icons", "third_party", "package.json", "bun.lock", "LICENSE", "NOTICE"]) {
       const target = join(source, path); mkdirSync(join(target, ".."), { recursive: true }); cpSync(join(repository, path), target, { recursive: true });
     }
     // Input uses the existing frozen installation. Output must contain ordinary dependency files, never this link.

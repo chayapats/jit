@@ -167,7 +167,9 @@ function App() {
     setTerms(""); webSheet.current?.close();
     setAccountOpen(false); setExportOpen(false); setSnapshot(null); setBotsData(null); setCreatedHelper(null); setConnectionsData(null); setRoutineAttention(null);
     setProtectedView(false); setMenu(false); readingPositions.current.clear(); origins.current.clear(); returnFocus.current = null;
-    preferences.current?.close(); inbox.current?.close();
+    // The public desktop status and reconnect button stay reachable during revalidation.
+    // Authentication failure still dismisses settings in hidePrivate.
+    inbox.current?.close();
     // Detail selection can change inside a feature. Re-read only its current address,
     // never the original selection or a private form seed, when remounting.
     setView(current => current.kind === "chat" ? current : destinationAt(location, uid));
@@ -849,7 +851,7 @@ function App() {
           setLocale(next);
           try { localStorage.setItem(languageKey, next); } catch { /* The current page still updates. */ }
         }}><option value="th">ไทย</option><option value="en">English</option></select></label>
-        {!textOnly && !assistant && <a className="rail-item" href="/rules" target="_blank" rel="noopener noreferrer"><Icon name="settings" /><span className="rail-label">{t("s16.start.rules")}</span></a>}{boot?.capabilities.dataExport?.available && <button type="button" className="rail-item export-entry" onClick={() => { preferences.current?.close(); setMenu(false); setExportOpen(true); }}><Icon name="download" /><span className="rail-label">{t('s16.export.title')}</span></button>}
+        {boot && !textOnly && !assistant && <a className="rail-item" href="/rules" target="_blank" rel="noopener noreferrer"><Icon name="settings" /><span className="rail-label">{t("s16.start.rules")}</span></a>}{boot?.capabilities.dataExport?.available && <button type="button" className="rail-item export-entry" onClick={() => { preferences.current?.close(); setMenu(false); setExportOpen(true); }}><Icon name="download" /><span className="rail-label">{t('s16.export.title')}</span></button>}
         {account?.available && <button type="button" className="rail-item account-entry" onClick={() => { preferences.current?.close(); openCodexSettings(); }} aria-haspopup="dialog">
           <Icon name="plug" /><span className="rail-label">{t(account.state === "connected" ? "s16.codex.ready" : "s16.codex.title")}</span>{account.state === "connected" && <Icon name="check" />}
         </button>}
