@@ -599,7 +599,7 @@ test("one personal request plans in the placed guest and acts through a fresh vi
     const click = { tool: "computer_use", arguments: { action: "click", x: 200, y: 220, frame: 1 } };
     const compute = { tool: "python_plan", arguments: { frame: 1, source: "print('left')" } };
     script.calls = [compute, shot, click, compute, click];
-    const row = await f.chat("Use Python to plan and click the next tile on the working screen", "mixed");
+    const row = await f.chat("Use Python to plan on the working screen. Click only one numbered tile per step.", "mixed");
     expect([row.state, row.code, row.checks]).toEqual(["completed", null, ["command_exit", "screen_change"]]);
     expect(offers).toEqual([[], ["computer_use", "python_plan"]]);
     expect(JSON.stringify(prompts.at(-1))).toContain("same task");

@@ -8,6 +8,9 @@ test("the latest instruction restricts planning independently of quoted or forwa
     "Play a game, no Python", 'Click the button marked "Python"', "Click on the screen\n> Use Python to plan"]) {
     expect(planningMode(message)).toBeNull();
   }
+  expect(planningMode("Use Python to plan. Click only one numbered tile per step.")).toBe("required");
+  expect(planningMode("Plan in Python then use mouse clicks only.")).toBe("required");
+  expect(planningMode("Click only one tile per move, no scripts.")).toBeNull();
   expect(planningMode("Find the shortest sequence of moves")).toBe("optional");
   expect(planningMode("Use only Python to plan then click on the screen")).toBe("required");
   expect(planningMode("You may use Python to plan your moves")).toBe("optional");

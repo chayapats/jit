@@ -6,8 +6,15 @@ import { vmQuote } from "../../s15/vm/host";
 /** A method restriction on an already admitted visual control, never permission to start one. */
 export function planningMode(message: string): "required" | "optional" | null {
   const text = ownerInstructionText(message);
-  if (/\b(?:no|without|avoid|skip|never|not|don't|don’t)\b[^.,;\n]{0,32}\b(?:code|scripts?|scripting|automation|solvers?|python3?|programs?)\b|\b(?:manual(?:ly)?|visual(?:ly)?|screenshots?|mouse|clicks?|keys?|keyboard)(?: and (?:mouse|keys?|clicks?))? only\b|\bonly (?:use )?(?:the )?(?:screen|mouse|keyboard|clicks?|computer use)\b|(?:ไม่ใช้|ห้าม|งด|ไม่ต้อง|อย่า).{0,30}(?:python|โค้ด|โปรแกรม|สคริปต์|ตัวช่วย)|(?:หน้าจอ|ภาพ|เมาส์|มือ)เท่านั้น/iu.test(text)) return null;
-  if (/\bpython3?\b/iu.test(text)) return /\b(?:may|can optionally|optionally) use python3?\b|\bpython3? (?:is )?optional\b|ใช้\s*python\s*ก็ได้/iu.test(text) ? "optional" : "required";
+  const forbidden = /\b(?:no|without|avoid|skip|never|not|don't|don’t)\b[^.,;\n]{0,32}\b(?:code|scripts?|scripting|automation|solvers?|python3?|programs?)\b|(?:ไม่ใช้|ห้าม|งด|ไม่ต้อง|อย่า).{0,30}(?:python|โค้ด|โปรแกรม|สคริปต์|ตัวช่วย)/iu;
+  if (forbidden.test(text)) return null;
+  // "Click only one tile" constrains the next input. A request to calculate in
+  // Python can coexist with mouse-only execution of the resulting sequence.
+  if (/\bpython3?\b/iu.test(text)) {
+    return /\b(?:may|can optionally|optionally) use python3?\b|\bpython3? (?:is )?optional\b|ใช้\s*python\s*ก็ได้/iu.test(text) ? "optional" : "required";
+  }
+  const manual = /\b(?:manual(?:ly)?|visual(?:ly)?|screenshots?|mouse|clicks|keys|keyboard)(?: and (?:mouse|keys|clicks))? only\b|\bonly (?:use )?(?:the )?(?:screen|mouse|keyboard|clicks|computer use)\b|(?:หน้าจอ|ภาพ|เมาส์|มือ)เท่านั้น/iu;
+  if (manual.test(text)) return null;
   return /\b(?:puzzle|solve|optimi[sz]e|plan|calculate|shortest|fewest|strategy|sequence|maze|moves)\b|วางแผน|คำนวณ|ปริศนา|สั้นที่สุด|น้อยที่สุด|เขาวงกต/iu.test(text) ? "optional" : null;
 }
 
