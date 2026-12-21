@@ -21,6 +21,9 @@ test("numbers stay bound to cited observations and search summaries require page
   verifyCitations("ราคา ๑๒.๑๐ [1]", [{...sources[0]!,summary:true}], pages);
   const evidence = sources.map(s => ({text:s.excerpt}));
   expect(comparisonRows([{...rows[0], quote:"Price 12", number:"12"}, rows[1]], evidence)).toBeNull();
+  expect(comparisonRows([rows[0], rows[0]], evidence)).toBeNull();
+  const euros = "Price 13.30 EUR";
+  expect(comparisonRows([rows[0], {...rows[1], quote:euros}], [evidence[0]!, {text:euros}])).toBeNull();
   expect(comparisonRows(rows.toReversed(), evidence)?.difference).toBe("-1.2");
   expect(comparisonRows([{...rows[0], number:"999"}, rows[1]], evidence)).toBeNull();
 });

@@ -83,6 +83,7 @@ export function visualTools(port: ConversationTools, plan: ComputerPlan, message
   let remainingMs = () => 0, reportMs = 0;
   const images: string[] = [];
   const denied = (reason = "Outside the allowed screen operations or stale frame. Inspect the latest screenshot.") => {
+    if (!held && plan.mode === "control") stale = true;
     bytes -= Buffer.byteLength(reason);
     return { content: reason, isError: true };
   };

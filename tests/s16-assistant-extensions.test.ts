@@ -198,12 +198,13 @@ test("computer use sees transient images and accepts one in-bounds action per cu
     script.calls = [click, shot, { ...click, arguments: { ...click.arguments, x: 10000 } }, click, click, shot,
       { ...click, arguments: { ...click.arguments, frame: 2 } }];
     const row = await f.chat("Look at the working screen and click the button", "picture");
-    expect([row.state, row.code, offers]).toEqual(["completed", null, [[], ["computer_use"]]]);
+    // A rejected final action cannot inherit the earlier successful click as its own proof.
+    expect([row.state, row.code, offers]).toEqual(["completed", "partial_result", [[], ["computer_use"]]]);
     expect(inputs).toEqual([{kind:"click", x:548, y:342, button:"left", double:false}]);
     expect(replies.map(r=>r.success)).toEqual([false,true,false,true,false,true,false]);
     expect(replies[1]!.contentItems[1]!.imageUrl).toStartWith("data:image/jpeg;base64,");
     expect(JSON.stringify(row)).not.toContain("base64");
-    expect(row.checks).toEqual(["screen_change"]);
+    expect(row.checks).toBeUndefined();
     const before = config.launches;
     script.calls = [];
     const greeting = await f.chat("สวัสดีครับ", "hello");
