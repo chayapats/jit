@@ -151,15 +151,20 @@ export class MemoryService {
     if (existing) throw new AppError("memory_context_stale", 409);
     const terms = lexicalTerms(query);
     const checked = new Map<string, boolean>();
-    const accessible = this.rows<MemoryClaim>("claims").filter(claim => this.accessible(context, claim, new Set(), checked));
+    // A closed host method catalog is an eligibility constraint, independent of
+    // the query. Check full ancestry before scoring any candidate. Dependencies
+    // need not be eligible methods themselves and cannot be filtered out.
+    const accessible = this.rows<MemoryClaim>("claims").filter(claim =>
+      (!methods || claim.authority === "none" && claim.kind === "inference" &&
+        claim.category === "working_knowledge" && methods.includes(claim.text)) &&
+      this.accessible(context, claim, new Set(), checked));
     const ranked = accessible.map(claim => ({ claim, score: lexicalScore(terms, claim.text) + (claim.category === "preference" ? 3 : 0) })).filter(item => item.score >= 3).sort((a, b) => b.score - a.score || b.claim.createdAt - a.claim.createdAt);
     const claims: MemoryClaim[] = []; let bytes = 0;
     // For the exact same method prefer the evidence with the smallest ancestry.
     // Only the chosen source contributes bytes. Its entire dependency chain remains live.
     if (methods) ranked.sort((a, b) => a.claim.dependencies.length - b.claim.dependencies.length);
     for (const { claim } of ranked) {
-      if (methods && (claim.authority !== "none" || claim.kind !== "inference" || claim.category !== "working_knowledge" ||
-          !methods.includes(claim.text) || claims.some(previous => previous.text === claim.text))) continue;
+      if (methods && claims.some(previous => previous.text === claim.text)) continue;
       const next = Buffer.byteLength(canonical(claim));
       if (claims.length >= 16 || bytes + next > 16384) continue;
       bytes += next;
@@ -217,7 +222,19 @@ export class MemoryService {
   }
   /** Final context guard used before models, tools, result commit and subsequent publication. */
   guard(context: TeamContext, packetId: string): void {
-    const value = this.packet(context, packetId); this.options.team.verifyFiles(context, value.filePins ?? []); this.options.team.releaseData(context, dataRefs(value.dataRefs));
+    this.guardPacket(context, packetId);
+  }
+  /** The same synchronous guard can establish that there are no file pins.
+   * Revalidate after any file or private-data callback before disclosing pins. */
+  guardedFiles(context: TeamContext, packetId: string): FileSourcePin[] {
+    const packet = this.guardPacket(context, packetId);
+    return packet.filePins?.length || packet.dataRefs?.length ? this.ancestry(context, packetId) : [];
+  }
+  private guardPacket(context: TeamContext, packetId: string) {
+    const value = this.packet(context, packetId);
+    this.options.team.verifyFiles(context, value.filePins ?? []);
+    this.options.team.releaseData(context, dataRefs(value.dataRefs));
+    return value;
   }
   private packet(context: TeamContext, packetId: string, history = false): MemoryDerivative {
     this.options.team.guard(context); derivativeIdentity(packetId);

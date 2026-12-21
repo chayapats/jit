@@ -226,7 +226,7 @@ export interface ConversationRequest {
 export interface ConversationMemoryPort<WorkContext> {
   fileContract?: "s16-file-memory/v1";
   dataContract?: "s16-data-memory/v1";
-  prepare(work: WorkContext, request: ConversationRequest, ingress?: { receivedAt: number; priorRequests?: readonly ConversationRequest[] }): { section: string; retained: NonNullable<ConversationRequest["memory"]>["retained"] };
+  prepare(work: WorkContext, request: ConversationRequest, ingress?: { receivedAt: number; personalAssistant?: true; priorRequests?: readonly ConversationRequest[] }): { section: string; retained: NonNullable<ConversationRequest["memory"]>["retained"] };
   guard(work: WorkContext, requestId: string): void;
   observe?(work: WorkContext, request: ConversationRequest, evidence: ConversationEvidence, observations?: readonly ConversationEvidence[]): NonNullable<ConversationRequest["memory"]>["retained"];
   complete(work: WorkContext, requestId: string, text: string, method?: string): NonNullable<ConversationRequest["memory"]>["retained"] | void;

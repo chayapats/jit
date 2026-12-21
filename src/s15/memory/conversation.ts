@@ -53,8 +53,9 @@ export function createConversationMemory(memory: MemoryService, files?: Conversa
       const retained = scope ? messages.flatMap(({ command, at }) => memory.retain(current, { id: memoryId(`message_${command.requestId}`), text: command.text, origin: { kind: "owner_message", id: command.requestId, conversationId: request.receipt.conversationId, at }, scope, resources: pins.map(pin => pin.resource).filter((pin, index, all) => all.findIndex(other => other.id === pin.id) === index), parents: [], ...(pins.length ? { filePins: pins } : {}) })) : [];
       const topic = request.research?.workspace ? " VM file verification" : request.research?.desktop ? " screen" : "";
       const query = topic ? request.intent.instruction.slice(0, 4000).toWellFormed() + topic : request.intent.instruction;
-      // Only the personal harness projects working memory down to a closed set of methods.
-      const projection = topic && request.harnessStage ? allowedComputerMethods(!!request.research?.desktop) : undefined;
+      // Native shortcuts and CLI jobs can skip model selection entirely. Their
+      // memory boundary belongs to the enrolled assistant, independent of timing.
+      const projection = topic && (ingress?.personalAssistant || request.harnessStage) ? allowedComputerMethods(!!request.research?.desktop) : undefined;
       const packet = memory.prepare(current, request.receipt.rootRequestId, query, pins, projection);
       if (projection) methods.set(packet.id, packet.claims.map(claim => claim.text));
       // Schway receives the complete owner instruction regardless of memory ranking. Its retained
@@ -66,7 +67,11 @@ export function createConversationMemory(memory: MemoryService, files?: Conversa
       files?.disclose(work, memory.ancestry(current, packet.id));
       return { section: packet.section, retained: retained.map(claim => ({ id: claim.id, kind: claim.kind, category: claim.category, source: claim.provenance.origin })) };
     },
-    guard(work, requestId) { const current = context(work, requestId); memory.guard(current, requestId); files?.disclose(work, memory.ancestry(current, requestId)); },
+    guard(work, requestId) {
+      const current = context(work, requestId);
+      if (files) files.disclose(work, memory.guardedFiles(current, requestId));
+      else memory.guard(current, requestId);
+    },
     observe(work, request, evidence, observations) {
       const current = context(work, request.receipt.rootRequestId), authority = memory.options.team.guard(current), scope = memory.options.retention(authority);
       const lineage = data?.observed(work, evidence) ?? []; memory.includeData(current, request.receipt.rootRequestId, lineage);
