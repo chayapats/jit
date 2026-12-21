@@ -53,6 +53,10 @@ export function analysisParameters(message: string, prior?: ParametersState): Pa
     /(\d{1,2}|five|ten|three|\u0e2b\u0e49\u0e32|\u0e2a\u0e34\u0e1a|\u0e2a\u0e32\u0e21)\s*(?:nearest|closest|earthquakes|\u0e2d\u0e31\u0e19\u0e14\u0e31\u0e1a|\u0e23\u0e32\u0e22\u0e01\u0e32\u0e23)/iu.exec(text)?.[1];
   const radius = /(?:\bradius(?: of)?|\u0e23\u0e31\u0e28\u0e21\u0e35)\s*(\d{4}(?:\.\d{1,6})?)\s*(?:km\b|\u0e01\u0e21)/iu.exec(text);
   const limit = size ? quantities[size.toLowerCase()] ?? Number(size) : prior?.limit;
+  const precision = /(?:\b(?:to |round(?:ed)? to )?([0-6]|one|two|three|four) decimal(?: places?)?\b|\u0e17\u0e28\u0e19\u0e34\u0e22\u0e21\s*([0-6]|\u0e2b\u0e19\u0e36\u0e48\u0e07|\u0e2a\u0e2d\u0e07|\u0e2a\u0e32\u0e21|\u0e2a\u0e35\u0e48)\s*\u0e15\u0e33\u0e41\u0e2b\u0e19\u0e48\u0e07)/iu.exec(text);
+  const digits = (precision?.[1] ?? precision?.[2])?.toLowerCase();
+  const decimalPlaces = digits ? (new Map([["one",1],["two",2],["three",3],["four",4],
+    ["\u0e2b\u0e19\u0e36\u0e48\u0e07",1],["\u0e2a\u0e2d\u0e07",2],["\u0e2a\u0e32\u0e21",3],["\u0e2a\u0e35\u0e48",4]])).get(digits) ?? Number(digits) : prior?.decimalPlaces;
   const place = location ?? (center ? undefined : prior?.location);
   const position = center ?? (location ? undefined : prior?.center);
   const radiusKm = radius ? Number(radius[1]) : prior?.radiusKm;
@@ -62,11 +66,12 @@ export function analysisParameters(message: string, prior?: ParametersState): Pa
     ...(position ? {center:position} : {}),
     ...(radiusKm ? {radiusKm} : {}),
     ...(limit ? {limit} : {}),
+    ...(decimalPlaces !== undefined ? {decimalPlaces} : {}),
     tieById: /\b(?:tie|ties).{0,12}\bid\b/iu.test(text) || !!prior?.tieById,
   };
 }
 
-export type ParametersState = {goal: string[]; location?: string; center?: number[]; radiusKm?: number; limit?: number; tieById: boolean};
+export type ParametersState = {goal: string[]; location?: string; center?: number[]; radiusKm?: number; limit?: number; decimalPlaces?: number; tieById: boolean};
 export type AnalysisContext = {table: PublicTable | Table; parameters: ParametersState; observed: number};
 
 /** Call only for the immediate, published predecessor included in live MEM.

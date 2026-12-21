@@ -106,7 +106,7 @@ export function withPythonTable(port: ResearchTools, message: string, mixed: boo
         const result = await bash.definition.execute({ command, ...(mixed ? {} : { timeout: 8000 }) }, context);
         succeeded = !result.isError;
         if (!("source" in table)) return result;
-        return { ...result, content: JSON.stringify({ ...table.source, rows:table.count }) + "\n" + result.content +
+        return { ...result, content: JSON.stringify({ ...table.source, utc:new Date(table.source.retrieved).toISOString(), rows:table.count }) + "\n" + result.content +
           (result.isError ? "\nDataset retained. Correct the calculation only, without downloading again." : "") };
       },
     },
