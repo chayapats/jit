@@ -62,6 +62,8 @@ export interface CodexAttempt extends HarnessScope {
   readonly routineInterpretation?: true;
   /** Protected host registrations only. Native execution environments remain empty. */
   readonly tools?: readonly { name: string; description: string; inputSchema: object }[];
+  /** One host-guarded, charged observation for an explicitly requested screen read. */
+  readonly initialScreen?: () => Promise<string>;
   /** Only a separate, public-only research turn can use the provider's hosted search. */
   readonly publicSearch?: { observed(): void };
   /** Revalidate tool metadata after asynchronous account negotiation, immediately before registration. */
@@ -361,6 +363,8 @@ export async function openCodexSession(input: CodexAttempt): Promise<HarnessSess
     await call(2, "account/read", { refreshToken: false });
     if (tools.size > 32 || tools.size !== (input.tools?.length ?? 0) || tools.size && !input.connection) throw new Error("invalid_tools");
     if (input.computerSelection && (tools.size || input.publicSearch || !input.connection)) throw new Error("invalid_computer_scope");
+    if (input.initialScreen && (!tools.has("computer_use") || !input.connection || input.routineInterpretation))
+      throw new Error("invalid_computer_scope");
     if (input.publicSearch && (tools.size || !input.connection || !input.verifyUsage)) throw new Error("invalid_search_scope");
     const profile = codexIsolationProfile("interpret");
     if (input.publicSearch) profile.config.web_search = "live";
@@ -386,13 +390,17 @@ export async function openCodexSession(input: CodexAttempt): Promise<HarnessSess
         throw new Error("turn_refused");
       }
       dispatched = true;
+      const image = input.initialScreen ? await input.initialScreen() : undefined;
+      if (closed || interrupted || signal.aborted || input.initialScreen &&
+          (!image || image.length > 32768 || !/^data:image\/(png|jpeg);base64,[a-zA-Z0-9+/]+=*$/.test(image)))
+        throw new Error("turn_refused");
       if (input.startupMs) startup = setTimeout(fail, input.startupMs);
       await call(4, "turn/start", { threadId, environments: codexEnvironments("interpret"),
         ...(input.routineInterpretation ? { outputSchema: interpretationSchema } : {}),
         ...(input.computerSelection ? { outputSchema: { type: "object", additionalProperties: false, required: ["mode", "url"],
           properties: { mode: { type: "string", enum: ["other", "observe", "control", "browse", "operate", "app"] },
             url: { type: ["string", "null"] } } } } : {}),
-        input: [{ type: "text", text, text_elements: [] }] });
+        input: [{ type: "text", text, text_elements: [] }, ...(image ? [{type: "image", url: image}] : [])] });
       clearTimeout(startup);
     },
     toolResult(call, text, success, images = []) {

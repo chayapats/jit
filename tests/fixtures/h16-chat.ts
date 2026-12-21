@@ -18,6 +18,7 @@ export async function chatFixture(coding?: {
   };
   const prompts: { history: { role: string; text: string }[]; owner: string; data: { purposes?: string[]; memory?: string } }[] = [];
   const efforts: string[] = [];
+  const initialImages: number[] = [];
   const config = {
     computer: { mode: "other", url: null as string | null },
     delayExit: null as Promise<void> | null, exitBeforeClose: false,
@@ -101,6 +102,13 @@ export async function chatFixture(coding?: {
             expect(method).toBe("turn/start");
             expect(params.environments).toEqual([]);
             const prompt = JSON.parse(params.input[0].text);
+            const attachments = params.input.slice(1);
+            for (const item of attachments) {
+              expect(item.type).toBe("image");
+              expect(item.url).toMatch(/^data:image\/(?:jpeg|png);base64,/);
+              expect(item.url.length).toBeLessThanOrEqual(32768);
+            }
+            initialImages.push(attachments.length);
             prompts.push(prompt);
             if (config.lostAck) { stdout.end(); return; }
             const turn = { id: turnId, status: "inProgress" };
@@ -149,7 +157,7 @@ export async function chatFixture(coding?: {
     return (coding ?? research)?.tune(optionsWithChat, options) ?? optionsWithChat;
   });
   const snapshot = async () => (await f.request("/api/s16/client/conversations/conversation")).json();
-  return { f, config, hold, prompts, snapshot, script, offers, replies, efforts };
+  return { f, config, hold, prompts, snapshot, script, offers, replies, efforts, initialImages };
 }
 
 /** Approve a second selection on the same subscription before installing the fixture policy. */

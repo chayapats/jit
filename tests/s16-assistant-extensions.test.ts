@@ -529,6 +529,65 @@ test("a post-input frame is consumed once and an unmet goal stays partial", asyn
   await tools.close();
 });
 
+test("a static read uses a journalled initial image and keeps the image out of text and evidence", async () => {
+  const {f, config, script, prompts, initialImages, replies, inputs} = await screenFixture();
+  const bash = { tool: "bash", arguments: { command: "printf composed" } };
+  const shot = { tool: "computer_use", arguments: { action: "screenshot" } };
+  const read = "Use CLI and Computer Use to read the visible screen then calculate the total using Python.";
+  try {
+    config.computer.mode = "observe";
+    script.calls = [bash];
+    const row = await f.chat(read, "attached");
+    expect(row).toMatchObject({ state: "completed", code: null, toolCalls: 2, checks: ["command_exit"] });
+    expect(initialImages).toEqual([0,1]);
+    expect(prompts.at(-1)).toMatchObject({instruction: expect.stringContaining("Frame 1 is attached")});
+    expect(JSON.stringify([prompts,row,f.service.conversation.store.evidence(row.receipt.requestId)])).not.toContain("base64");
+    expect(replies.length).toBe(1);
+    script.calls = [shot,bash];
+    expect((await f.chat(read, "redundant")).toolCalls).toBe(3);
+    expect(replies.at(-2)!.contentItems).toHaveLength(1);
+    expect(JSON.parse(replies.at(-2)!.contentItems[0]!.text!)).toMatchObject({frame:2,reuseImageFromFrame:1});
+    script.calls = [bash,shot];
+    expect((await f.chat("Use CLI and Computer Use to read the visible screen after computing the total with Python.", "ordered")).code).toBeNull();
+    expect(initialImages.slice(-2)).toEqual([0,0]);
+    expect(replies.at(-1)!.contentItems).toHaveLength(2);
+    script.calls = [];
+    expect((await f.chat(read, "uncomputed")).code).toBe("partial_result");
+    expect(inputs).toHaveLength(0);
+  } finally { await f.close(); }
+},20000);
+
+test("a passive duplicate is checked afresh, advances the frame and never suppresses a changed image or an input receipt", async () => {
+  let color = 0, captures = 0, inputs = 0;
+  const port = visualTools({ tools: [], async close() {}, async cancel() {}, visual: {
+    frameKey: () => "application-only",
+    async frame() { captures++; return frame(color); }, async send() { inputs++; },
+  } }, { mode: "control", url: null }, "Click the displayed item.");
+  port.bind(() => {});
+  port.screenBudget!(7, 500000, () => 90000);
+  const call = async (args: object) => {
+    const r = await port.tools[0]!.definition.execute(args,
+      {workspace:{root:"/empty",launchCwd:"/empty",extraRoots:[]},signal:new AbortController().signal});
+    return {value:r.isError ? null : JSON.parse(r.content as string), count:port.images().length};
+  };
+  try {
+    const shot = { action:"screenshot" };
+    expect((await call(shot)).count).toBe(1);
+    expect(await call(shot)).toMatchObject({count:0,value:{frame:2,reuseImageFromFrame:1}});
+    expect(await call(shot)).toMatchObject({count:0,value:{frame:3,reuseImageFromFrame:1}});
+    const click = { action:"click", x:3, y:5, frame:1 };
+    expect((await call(click)).value).toBeNull();
+    expect(inputs).toBe(0);
+    color = 100;
+    expect(await call(shot)).toMatchObject({count:1,value:{frame:4}});
+    expect(await call({...click,frame:4})).toMatchObject({count:1,value:{status:"sent",frame:5}});
+    expect(await call(shot)).toMatchObject({count:0,value:{frame:6,reuseImageFromFrame:5}});
+    expect((await call(shot)).value).toBeNull();
+    expect([captures,inputs]).toEqual([6,1]);
+    expect(port.finish("Done").partial).toBe(true);
+  } finally { await port.close(); }
+});
+
 test("repeated screenshots expose unchanged pixels and measured time capacity without granting extra calls", async () => {
   let ms = 90000;
   const port = visualTools({ tools: [], async close() {}, async cancel() {}, visual: {

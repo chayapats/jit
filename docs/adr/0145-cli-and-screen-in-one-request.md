@@ -14,6 +14,12 @@ The current personal instruction must request both local surfaces. The tool-free
 
 Open the same registered computer resource and port once. Recheck read, write, input, placement, screen generation, cancellation and the live budget. The existing Codex turn can alternate guest commands with frame-bound operations in either order. Serialize requests, reject queued future actions, keep the same duplicate journals, and share the call, input and time ceilings. Never retain a screen input ticket while waiting for the model. An interrupted mutation still requires reconciliation. Keep the opaque images in the image channel and reject encoded frame data in tool arguments and final text.
 
+## Screen reads and repeated observations
+
+For an explicit immediate screen read followed by computation, the host can include the first observation as a bounded image on the existing Codex work turn. Only a personal, local, observation-only selection without file changes qualifies. Respect requests to wait or run a command first. The routing turn never sees the image. Acquire the observation through the registered tool after account negotiation, under the normal journal, placement, disclosure and budget checks. Failure stops the attempt. No extra inference turn or fallback is involved.
+
+Every requested observation still checks fresh pixels. If a passive observation matches the last image byte for byte, return its image reference and a new frame number. Keep only a hash and frame number in the current attempt. A clock tick can invalidate image reuse even when the application is unchanged. Input still requires the latest frame and a current dispatch check. Always send the post-input image, including a rejected stale input. Charge all calls and count only transmitted images against the provider's image bytes.
+
 ## Guest execution
 
 An unrestricted shared-guest command would let untrusted pixels reach a second desktop control path. Instead run foreground Bash under an empty environment, no new privileges, Landlock ABI 3 or newer and a seccomp allowlist in the placed Linux VM. Permit reading the work root and the system runtime. Deny sockets, display access and filesystem writes. Refuse launch on an unsupported kernel, architecture or placement. Only explicitly requested changes use the existing VM write and edit ports. Check each changed file by reading it back. This limits tools that create caches or need networking. Ordinary terminal-only tasks retain the existing workspace environment.

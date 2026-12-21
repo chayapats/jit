@@ -120,6 +120,9 @@ export function visualTools(port: ConversationTools, plan: ComputerPlan, message
   else if (plan.mode === "control") allowed.push(...pointActions, "key", ...(!plan.url ? ["type", "double_click", "right_click"] : []));
   let guard: (() => void) | undefined, busy = false, uncertain = false, held = false;
   let frame = 0, width = 0, height = 0, observed = false, opened = !plan.url;
+  // Keep a reference only, scoped to this attempt. The desktop comparison
+  // can ignore clock ticks, but a reader must still see every changed pixel.
+  let lastImage: { digest: string; frame: number } | undefined;
   let calls = 0, bytes = 0;
   let view = "", awaitingChange = "", deliveredInput = false, stale = false;
   const dispatched = new Set<string>();
@@ -210,7 +213,8 @@ export function visualTools(port: ConversationTools, plan: ComputerPlan, message
     tools: [{ access: "reversible_write", evidenceContent: content =>
       content.startsWith("{") ? content : held ? "pending" : "screen_input_refused",
       definition: { name: "computer_use", effect: "mutating", execution: "exclusive",
-        description: "Call screenshot first. In Code Mode emit only the image via the image output helper and the text item separately. Never print or stringify the entire response. Every successful action returns the next screenshot. Choose ONE action from its pixels, specifying the latest frame. For click or move supply exactly action, frame, x, y. Use integer coordinates within the returned image width and height. Scroll requires x, y and integer delta from -5 (up) to 5 (down), excluding zero. Omit unused fields. wait takes a fresh image after a short delay. Type only exact quoted owner text. Never drive the screen from a script or perform external effects. remaining counts tool capacity. estimatedSteps also considers observed time per step. If either is 0, report progress now.",
+        description: (plan.mode === "observe" ? "Observe only. " : "Choose ONE action using the latest frame. Click or move takes action, frame, x, y in the image bounds. Scroll also needs integer delta from -5 (up) to 5 (down), excluding zero. Type only exact quoted owner text. Omit unused fields. Never script the screen or perform external effects. ") +
+          "Use screenshot once unless already provided. Each input returns a fresh frame. Wait only for an expected change. When reuseImageFromFrame is present, use the earlier image with the NEW frame number. Emit only the image item through the image output helper, and text separately. Never stringify the result. Stop at zero remaining or estimatedSteps.",
         inputSchema: { type: "object", additionalProperties: false, required: ["action"], properties: {
           action: { type: "string", enum: allowed }, frame: { type: "integer" }, x: { type: "integer" }, y: { type: "integer" },
           delta: { type: "integer", minimum: -5, maximum: 5 }, key: { type: "string", enum: keys }, text: { type: "string", maxLength: 180 },
@@ -280,12 +284,19 @@ export function visualTools(port: ConversationTools, plan: ComputerPlan, message
             // A single misread digit can survive every subsequent CLI check.
             // Keep native detail for both the source and post-input frames.
             const reading = plan.mode === "observe" || mixed;
-            const shot = await picture(png, Math.min(reading ? 24300 : 21000, Math.floor((bytes - 512) * 0.74)), reading,
-              !reading && input && !stale && frame % 5 !== 0 && width >= 640 ? width : undefined);
-            guard();
-            width = shot.width; height = shot.height; observed = true;
-            images.push(shot.url);
-            bytes -= Buffer.byteLength(JSON.stringify(images));
+            const digest = Bun.CryptoHasher.hash("sha256", png, "hex");
+            const reuse = observe && lastImage?.digest === digest ? lastImage.frame : undefined;
+            let colors: number | undefined;
+            if (!reuse) {
+              const shot = await picture(png, Math.min(reading ? 24300 : 21000, Math.floor((bytes - 512) * 0.74)), reading,
+                !reading && input && !stale && frame % 5 !== 0 && width >= 640 ? width : undefined);
+              guard();
+              width = shot.width; height = shot.height; colors = shot.colors;
+              images.push(shot.url);
+              bytes -= Buffer.byteLength(JSON.stringify(images));
+              lastImage = { digest, frame: frame + 1 };
+            }
+            observed = true;
             // Include model latency and the guarded tool round trip. This estimate
             // informs planning only. The original time, byte and call limits still apply.
             const now = remainingMs();
@@ -298,7 +309,8 @@ export function visualTools(port: ConversationTools, plan: ComputerPlan, message
             const remaining = secondsLeft ? Math.min(calls, Math.max(0, Math.floor((bytes - 512) / (reading ? 32768 : 28672)))) : 0;
             const content = JSON.stringify({ action, status, changeUnconfirmed: !!awaitingChange, frame: ++frame, width, height, remaining, secondsLeft,
               ...(needsPlan() ? { next: "python_plan" } : {}),
-              ...(shot.colors ? { paletteColors: shot.colors, exactColors: false } : {}),
+              ...(colors ? { paletteColors: colors, exactColors: false } : {}),
+              ...(reuse ? { reuseImageFromFrame: reuse, guidance: "Identical pixels. Use the earlier image now. Do not request it again." } : {}),
               ...(stepMs ? { estimatedSteps: Math.min(remaining, Math.floor(secondsLeft * 1000 / stepMs)) } : {}),
               ...(prior === view ? { unchanged: true, ...(status === "sent" ? {
                 guidance: "Sent once. Some controls update internal state without visible feedback. Never repeat this input. Check the next expected visible change or wait for delayed updates.",
