@@ -16,8 +16,13 @@ export function freshTopic(message: string) {
  * previous data source nor a correction supplies any permission to fetch. */
 export function recalculate(message: string) {
   const text = ownerInstructionText(message);
+  // A relative window inside a named snapshot is distinct from a request
+  // for fresh data. Keep all other freshness and execution vetoes intact.
+  const within = /^(?:please )?(?:using|from|in|on) (?:that |the )?(?:same|previous|original) (?:dataset|data set|snapshot|table|series)\b/iu.test(text)
+    ? text.replace(/\blatest (?=(?:two|three|five|ten|[1-9]\d?) (?:publications|rows|entries|observations|records)\b)/iu, "")
+    : text;
   if (freshTopic(message) || !cliOnly(message) || !text || message.length > 800 || message.includes("\x60") ||
-    /\b(?:fresh|refresh|today|current|latest|now|live|download|retrieve|search|update|new data|instead of|not|without|no|only after|unless|when|if|avoid|manual|example|explain|suggest|translate|file|shell|python|terminal|cli|vm|save|create|edit|send|delete|publish|approve|deploy)\b|don['’]t|:\/\/|\u0e27\u0e31\u0e19\u0e19\u0e35\u0e49|\u0e1b\u0e31\u0e08\u0e08\u0e38\u0e1a\u0e31\u0e19|\u0e25\u0e48\u0e32\u0e2a\u0e38\u0e14|\u0e42\u0e2b\u0e25\u0e14|\u0e04\u0e49\u0e19|\u0e43\u0e2b\u0e21\u0e48\u0e2d\u0e35\u0e01\u0e04\u0e23\u0e31\u0e49\u0e07|\u0e2b\u0e49\u0e32\u0e21|\u0e2d\u0e22\u0e48\u0e32(?!\u0e07)|\u0e44\u0e21\u0e48\u0e15\u0e49\u0e2d\u0e07|\u0e16\u0e49\u0e32|\u0e2b\u0e32\u0e01|\u0e15\u0e31\u0e27\u0e2d\u0e22\u0e48\u0e32\u0e07|\u0e2d\u0e18\u0e34\u0e1a\u0e32\u0e22|\u0e44\u0e1f\u0e25\u0e4c|\u0e1a\u0e31\u0e19\u0e17\u0e36\u0e01|\u0e2a\u0e48\u0e07\u0e43\u0e2b\u0e49|\u0e25\u0e1a/iu.test(text)) return false;
+    /\b(?:fresh|refresh|today|current|latest|now|live|download|retrieve|search|update|new data|instead of|not|without|no|only after|unless|when|if|avoid|manual|example|explain|suggest|translate|file|shell|python|terminal|cli|vm|save|create|edit|send|delete|publish|approve|deploy)\b|don['’]t|:\/\/|\u0e27\u0e31\u0e19\u0e19\u0e35\u0e49|\u0e1b\u0e31\u0e08\u0e08\u0e38\u0e1a\u0e31\u0e19|\u0e25\u0e48\u0e32\u0e2a\u0e38\u0e14|\u0e42\u0e2b\u0e25\u0e14|\u0e04\u0e49\u0e19|\u0e43\u0e2b\u0e21\u0e48\u0e2d\u0e35\u0e01\u0e04\u0e23\u0e31\u0e49\u0e07|\u0e2b\u0e49\u0e32\u0e21|\u0e2d\u0e22\u0e48\u0e32(?!\u0e07)|\u0e44\u0e21\u0e48\u0e15\u0e49\u0e2d\u0e07|\u0e16\u0e49\u0e32|\u0e2b\u0e32\u0e01|\u0e15\u0e31\u0e27\u0e2d\u0e22\u0e48\u0e32\u0e07|\u0e2d\u0e18\u0e34\u0e1a\u0e32\u0e22|\u0e44\u0e1f\u0e25\u0e4c|\u0e1a\u0e31\u0e19\u0e17\u0e36\u0e01|\u0e2a\u0e48\u0e07\u0e43\u0e2b\u0e49|\u0e25\u0e1a/iu.test(within)) return false;
   const reference = /\b(?:same|previous|earlier|prior|last|original) (?:data(?:\s?set)?|table|rows|sample|snapshot|results?|run|ranking|series)\b|(?:\u0e0a\u0e38\u0e14|\u0e02\u0e49\u0e2d\u0e21\u0e39\u0e25|\u0e15\u0e32\u0e23\u0e32\u0e07|\u0e15\u0e31\u0e27\u0e40\u0e25\u0e02|\u0e2d\u0e31\u0e19\u0e14\u0e31\u0e1a|\u0e1c\u0e25|\u0e23\u0e2d\u0e1a)(?:\u0e02\u0e49\u0e2d\u0e21\u0e39\u0e25)?(?:\u0e40\u0e14\u0e34\u0e21|\u0e01\u0e48\u0e2d\u0e19|\u0e17\u0e35\u0e48\u0e41\u0e25\u0e49\u0e27)/iu.test(text);
   const change = /\b(?:switch|change|recalculate|compare|compute|calculate|rank|top|increase|extend|use .{1,32} instead|make it|redo)\b|\u0e40\u0e1b\u0e25\u0e35\u0e48\u0e22\u0e19|\u0e40\u0e1e\u0e34\u0e48\u0e21|\u0e25\u0e14|\u0e40\u0e17\u0e35\u0e22\u0e1a|\u0e04\u0e33\u0e19\u0e27\u0e13|\u0e08\u0e31\u0e14\u0e2d\u0e31\u0e19\u0e14\u0e31\u0e1a|\u0e40\u0e2d\u0e32\u0e40\u0e1b\u0e47\u0e19|\u0e02\u0e2d\u0e40\u0e1b\u0e47\u0e19/iu.test(text);
   const correction = /^(?:actually[, ]+|correction[, ]+|make it |\u0e40\u0e1b\u0e25\u0e35\u0e48\u0e22\u0e19\u0e40\u0e1b\u0e47\u0e19|\u0e41\u0e01\u0e49\u0e40\u0e1b\u0e47\u0e19|\u0e40\u0e2d\u0e32\u0e40\u0e1b\u0e47\u0e19|\u0e02\u0e2d\u0e40\u0e1b\u0e47\u0e19)/iu.test(text) &&
@@ -52,10 +57,13 @@ export function analysisParameters(message: string, prior?: ParametersState): Pa
   const size = /\b(?:top|nearest|closest|bottom|latest|which|find|the)\s+(\d{1,2}|five|ten|three)\b/iu.exec(text)?.[1] ??
     /(\d{1,2}|five|ten|three|\u0e2b\u0e49\u0e32|\u0e2a\u0e34\u0e1a|\u0e2a\u0e32\u0e21)\s*(?:nearest|closest|earthquakes|\u0e2d\u0e31\u0e19\u0e14\u0e31\u0e1a|\u0e23\u0e32\u0e22\u0e01\u0e32\u0e23)/iu.exec(text)?.[1];
   const radius = /(?:\bradius(?: of)?|\u0e23\u0e31\u0e28\u0e21\u0e35)\s*(\d{4}(?:\.\d{1,6})?)\s*(?:km\b|\u0e01\u0e21)/iu.exec(text);
-  const limit = size ? quantities[size.toLowerCase()] ?? Number(size) : prior?.limit;
+  const ranked = goal.includes("nearest") || goal.includes("rank")
+    ? /(?:^|\s)([1-9]\d?)\s*\u0e40\u0e2b\u0e15\u0e38\u0e01\u0e32\u0e23\u0e13\u0e4c/iu.exec(text)?.[1] : undefined;
+  const limit = size ? quantities[size.toLowerCase()] ?? Number(size) : ranked ? Number(ranked) : prior?.limit;
   const precision = /(?:\b(?:to |round(?:ed)? to )?([0-6]|one|two|three|four) decimal(?: places?)?\b|\u0e17\u0e28\u0e19\u0e34\u0e22\u0e21\s*([0-6]|\u0e2b\u0e19\u0e36\u0e48\u0e07|\u0e2a\u0e2d\u0e07|\u0e2a\u0e32\u0e21|\u0e2a\u0e35\u0e48)\s*\u0e15\u0e33\u0e41\u0e2b\u0e19\u0e48\u0e07)/iu.exec(text);
   const digits = (precision?.[1] ?? precision?.[2])?.toLowerCase();
-  const decimalPlaces = digits ? (new Map([["one",1],["two",2],["three",3],["four",4],
+  const rounding = /(?:\u0e1b\u0e31\u0e14|\u0e17\u0e28\u0e19\u0e34\u0e22\u0e21)\s*([0-6])\s*\u0e15\u0e33\u0e41\u0e2b\u0e19\u0e48\u0e07/iu.exec(text);
+  const decimalPlaces = rounding ? Number(rounding[1]) : digits ? (new Map([["one",1],["two",2],["three",3],["four",4],
     ["\u0e2b\u0e19\u0e36\u0e48\u0e07",1],["\u0e2a\u0e2d\u0e07",2],["\u0e2a\u0e32\u0e21",3],["\u0e2a\u0e35\u0e48",4]])).get(digits) ?? Number(digits) : prior?.decimalPlaces;
   const place = location ?? (center ? undefined : prior?.location);
   const position = center ?? (location ? undefined : prior?.center);
@@ -86,11 +94,16 @@ export function previousAnalysis(current: ConversationRequest, row: Conversation
       !row.checks?.includes("command_exit")) return;
   const table = row.publicTable ?? csvBlock(row.command.text);
   if (!table || containsCredential(table.text)) return;
-  // Rebind only numeric, date and short identifier columns from an inline
-  // table. No arbitrary owner strings, labels or prose reach a later guest.
-  if (!row.publicTable && (!table.columns.every(key => /^(?:id|sku|day|date|time|value|qty|quantity|amount|price|cost|weight|score|lat|lon|latitude|longitude|mag|depth|usd|thb|jpy|[a-z])$/i.test(key)) ||
-      !table.text.split("\n").slice(1).every(line => line.split(",").every(cell =>
-        /^(?:-?\d{1,8}(?:\.\d{1,8})?|\d{4}-\d\d-\d\d|[a-z]{1,4}\d{0,5})$/i.test(cell))))) return;
+  // Categorical keys are closed, single identifiers. Pass cells as guest
+  // data only. Never carry arbitrary headings, free text or tool output.
+  if (!row.publicTable) {
+    const category = /^(?:branch|region|category|product|item|campaign|team)$/i;
+    const scalar = /^(?:id|sku|day|date|time|value|qty|quantity|amount|sales|revenue|price|cost|weight|score|lat|lon|latitude|longitude|mag|depth|usd|thb|jpy|[a-z])$/i;
+    if (!table.columns.every(key => scalar.test(key) || category.test(key)) ||
+        !table.text.split("\n").slice(1).every(line => line.split(",").every((cell,index) =>
+          /^(?:-?\d{1,8}(?:\.\d{1,8})?|\d{4}-\d\d-\d\d|[a-z]{1,4}\d{0,5})$/i.test(cell) ||
+          category.test(table.columns[index]!) && /^[a-z]{1,16}\d{0,4}$/i.test(cell)))) return;
+  }
   const observed = row.publicTable?.source.retrieved ?? row.receipt.receivedAt;
   if (now < observed || now - observed > 86400000) return;
   const text = ownerInstructionText(current.command.text);

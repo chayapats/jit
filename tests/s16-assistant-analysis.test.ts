@@ -123,6 +123,33 @@ test("no authority can be borrowed across a stale observation, member, revision 
   } finally {await f.close()}
 });
 
+test("a named snapshot can select its latest rows without accepting a fresh lookup", () => {
+  expect(recalculate("Using that same dataset, compare the latest two publications.")).toBe(true);
+  for (const msg of ["Compare the latest data with the same dataset", "Using the same dataset, compare the latest two rows with today's rates",
+    "Search for the latest two records using the same dataset", "Compare the latest two records with a previous dataset", "Compare the latest two rows with those in the same dataset"])
+    expect(recalculate(msg)).toBe(false);
+  expect(analysisParameters("\u0e1b\u0e31\u0e14 1 \u0e15\u0e33\u0e41\u0e2b\u0e19\u0e48\u0e07").decimalPlaces).toBe(1);
+});
+
+test("rebind named categories as data only inside the original checked scope", async () => {
+  const {f,offers,urls}=await setup();
+  try {
+    const first = "Calculate total sales by branch.\n\x60\x60\x60csv\nbranch,sales\nNorth,22\nSouth,11\nNorth,8\n\x60\x60\x60";
+    expect((await f.chat(first,"branch")).code).toBeNull();
+    await f.reopen();
+    const second = "Using the same dataset, calculate the mean per branch and compare.";
+    expect((await f.chat(second,"means")).code).toBeNull();
+    expect(offers.at(-1)).toEqual(["python_table"]);
+    expect(urls).toEqual([]);
+    const row = f.service.conversation.store.request("branch");
+    const current = {...row,command:{...row.command,text:second}};
+    for (const rejected of ["North-West","North_name","North1234567","North very long"]) {
+      const changed = {...row,command:{...row.command,text:first.replace("North",rejected)}};
+      expect(previousAnalysis(current,changed,f.now)).toBeUndefined();
+    }
+  } finally {await f.close()}
+},15000);
+
 test("a mid-run correction reaches a new bounded work turn after settlement only once", async()=>{
   const {f,hold,offers,urls,prompts}=await setup();
   try {
