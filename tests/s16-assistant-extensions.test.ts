@@ -204,6 +204,9 @@ test("computer use sees transient images and accepts one in-bounds action per cu
     expect([row.state, row.code, offers]).toEqual(["completed", "partial_result", [[], ["computer_use"]]]);
     expect(inputs).toEqual([{kind:"click", x:548, y:342, button:"left", double:false}]);
     expect(replies.map(r=>r.success)).toEqual([false,true,false,true,false,true,false]);
+    expect(JSON.stringify(prompts.at(-1))).toContain("image output helper");
+    expect(JSON.stringify(prompts.at(-1))).toContain("Never repeat input to recover an image");
+    expect(JSON.stringify(prompts[0])).not.toContain("image output helper");
     expect(replies[1]!.contentItems[1]!.imageUrl).toStartWith("data:image/jpeg;base64,");
     expect(replies[2]!.contentItems[0]!.text).toContain("integer x (0..1119)");
     expect(JSON.stringify(row)).not.toContain("base64");
