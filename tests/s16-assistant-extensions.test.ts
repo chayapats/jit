@@ -590,3 +590,94 @@ test("read-only screen text retains native detail within the provider image ceil
     expect(reply.content).not.toContain("base64");
   } finally { await port.close(); }
 });
+
+test("one personal request plans in the placed guest and acts through a fresh visual receipt", async () => {
+  const { f, script, offers, config, replies, inputs, prompts } = await screenFixture();
+  try {
+    config.computer.mode = "control";
+    const shot = { tool: "computer_use", arguments: { action: "screenshot" } };
+    const click = { tool: "computer_use", arguments: { action: "click", x: 200, y: 220, frame: 1 } };
+    const compute = { tool: "python_plan", arguments: { frame: 1, source: "print('left')" } };
+    script.calls = [compute, shot, click, compute, click];
+    const row = await f.chat("Use Python to plan and click the next tile on the working screen", "mixed");
+    expect([row.state, row.code, row.checks]).toEqual(["completed", null, ["command_exit", "screen_change"]]);
+    expect(offers).toEqual([[], ["computer_use", "python_plan"]]);
+    expect(JSON.stringify(prompts.at(-1))).toContain("same task");
+    expect(replies.map(r => r.success)).toEqual([false, true, false, true, true]);
+    expect(replies[3]!.contentItems[0]!.text).toContain('"proposal":"composed"');
+    expect(f.vmCalls.filter(op => op === "init" || op === "spawn")).toEqual(["init", "spawn"]);
+    expect(inputs).toHaveLength(1);
+    script.calls = [shot, click];
+    const skipped = await f.chat("Play the game on the screen using Python to plan", "skipped");
+    expect(skipped.code).toBe("partial_result");
+    expect(inputs).toHaveLength(1);
+    await f.chat("Play the puzzle game on the screen using clicks only, no scripts", "manual");
+    expect(offers.at(-1)).toEqual(["computer_use"]);
+    expect(inputs).toHaveLength(2);
+    config.computer.mode = "observe";
+    script.calls = [shot];
+    await f.chat("Read the Python text on the working screen", "watch");
+    expect(offers.at(-1)).toEqual(["computer_use"]);
+  } finally { await f.close(); }
+}, 20000);
+
+test("planning shares screen time and slots, ignores raw stdout claims and invalidates stale proposals", async () => {
+  const ctx = { workspace: { root: "/empty", launchCwd: "/empty", extraRoots: [] }, signal: new AbortController().signal };
+  let ms = 60000, commands = 0, inputs = 0;
+  const port = visualTools({ tools: [{ access: "reversible_write", definition: {
+    name: "bash", effect: "mutating", execution: "exclusive", description: "fixture", inputSchema: {},
+    async execute(value) {
+      expect(value).toMatchObject({ timeout: 5000, command: expect.stringContaining("/usr/bin/python3 -ISBu") });
+      commands++;
+      return { content: "Exit code: 0", details: { exitCode: commands === 1 ? 1 : 0, stdout: "right", stderr: "", truncated: false } };
+    },
+  } }], async close() {}, async cancel() {}, visual: {
+    async frame() { return frame(); }, async send() { inputs++; return { sent: false, frame: frame(11) }; },
+  } }, { mode: "control", url: null }, "Play the game on the working screen using Python to plan");
+  port.bind(() => {});
+  port.screenBudget!(12, 300000, () => ms);
+  const screen = (args: object) => port.tools[0]!.definition.execute(args, ctx);
+  const plan = (args: object) => port.tools[1]!.definition.execute(args, ctx);
+  const one = { frame: 1, source: "print(1)" }, two = { frame: 1, source: "print(2)" };
+  const action = { frame: 1, action: "key", key: "right" };
+  await screen({ action: "screenshot" }); port.images();
+  for (const invalid of [{ ...one, command: "bad" }, { ...one, frame: 2 }, { ...one, source: "x".repeat(6145) }])
+    expect((await plan(invalid)).isError).toBe(true);
+  expect(commands).toBe(0);
+  expect((await plan(one)).isError).toBe(true);
+  expect((await plan(one)).isError).toBe(true);
+  expect((await screen(action)).isError).toBe(true);
+  expect(inputs).toBe(0);
+  expect((await plan(two)).isError).toBe(false);
+  const stale = await screen(action);
+  expect(JSON.parse(stale.content)).toMatchObject({ status: "stale, input NOT sent", next: "python_plan", remaining: 3 });
+  expect((await screen({ ...action, frame: 2 })).isError).toBe(true);
+  ms = 13000;
+  expect((await plan({ ...two, frame: 2 })).isError).toBe(true);
+  expect([commands, inputs]).toEqual([2, 1]);
+  expect(port.finish("Done").partial).toBe(true);
+  expect(port.checks!()).toEqual([]);
+  await port.close();
+});
+
+test("an unsettled guest computation cannot be replayed or followed by screen input", async () => {
+  let calls = 0;
+  const port = visualTools({ tools: [{ access: "reversible_write", definition: {
+    name: "bash", effect: "mutating", execution: "exclusive", description: "fixture", inputSchema: {},
+    async execute() { calls++; throw Error("disconnect"); },
+  } }], async close() {}, async cancel() {}, visual: {
+    async frame() { return frame(); }, async send() { throw Error("unexpected input"); },
+  } }, { mode: "control", url: null }, "Solve the puzzle on the screen");
+  port.bind(() => {});
+  port.screenBudget!(8, 300000, () => 60000);
+  const ctx = { workspace: { root: "/empty", launchCwd: "/empty", extraRoots: [] }, signal: new AbortController().signal };
+  await port.tools[0]!.definition.execute({ action: "screenshot" }, ctx);
+  const compute = () => port.tools[1]!.definition.execute({ frame: 1, source: "print(1)" }, ctx);
+  await expect(compute()).rejects.toThrow("disconnect");
+  expect((await compute()).isError).toBe(true);
+  expect((await port.tools[0]!.definition.execute({ action: "key", frame: 1, key: "right" }, ctx)).isError).toBe(true);
+  expect(calls).toBe(1);
+  expect(port.effectsKnown()).toBe(false);
+  expect(() => port.finish("Done")).toThrow("reconciliation_required");
+  await port.close();
+});

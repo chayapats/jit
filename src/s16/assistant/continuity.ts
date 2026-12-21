@@ -25,7 +25,7 @@ export function computerMethods(packet: string | undefined, screen: boolean) {
 }
 
 const names = new Set(["jit_search", "jit_open", "jit_find_in_page", "jit_compare", "public_lookup", "file_read",
-  "file_create", "read", "write", "edit", "bash", "ls", "find", "grep", "computer_use", "computer_browser", "delegate"]);
+  "file_create", "read", "write", "edit", "bash", "ls", "find", "grep", "computer_use", "python_plan", "computer_browser", "delegate"]);
 
 /** Preserve both the goal and the end of a long answer inside the existing history budget. */
 export function compactReference(text: string, limit: number): string {

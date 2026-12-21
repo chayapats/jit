@@ -261,7 +261,7 @@ export async function openCodexSession(input: CodexAttempt): Promise<HarnessSess
         const name = id(params.tool), callId = id(params.callId);
         if (params.namespace !== null || !tools.has(name) || calls.has(callId)) return fail();
         // A move must follow its observation. Do not queue guessed future frame numbers.
-        if (name === "computer_use" && awaiting.length) return fail();
+        if ((name === "computer_use" || name === "python_plan") && awaiting.length) return fail();
         seen.add(requestId);
         calls.add(callId);
         const call = Object.freeze({ name, arguments: object(params.arguments) });

@@ -1,4 +1,5 @@
 import { AppError } from "../../errors";
+import { planningMode, planningCommand, computePlan } from "./python-plan";
 import { desktopFrameKey } from "./desktop-frame";
 import { copy } from "../client/copy";
 import type { ComputerPlan } from "./computer-plan";
@@ -8,6 +9,8 @@ import type { ScreenAgentTicket } from "../computers/screen";
 
 /** A single placed display, optionally restricted to the requested working browser viewport. */
 export type VisualPort = {
+  /** Recheck the original screen generation before and after a guest computation. */
+  current?(): void;
   frame(): Promise<Uint8Array>;
   send(input: VmScreenInput): Promise<void | false | "pending" | { sent: boolean; frame: Uint8Array }>;
   page?(url: string): VisualPort;
@@ -34,6 +37,7 @@ export function visualPort(device: VmScreenDevice, options: {
     } finally { ticket.end(); }
   }
   return {
+    current: options.check,
     frame: () => operate(async check => {
       const frame = vmScreenFrame(await device.capture(options.signal));
       check(); options.output();
@@ -109,6 +113,12 @@ export function visualTools(port: ConversationTools, plan: ComputerPlan, message
   let calls = 0, bytes = 0;
   let view = "", awaitingChange = "", deliveredInput = false, stale = false;
   const dispatched = new Set<string>();
+  const planning = plan.mode === "control" ? planningMode(message) : null;
+  const guest = planning && port.tools.find(tool => tool.definition.name === "bash" && tool.access === "reversible_write");
+  if (planning === "required" && !guest) return refusal();
+  const attempts = new Set<string>();
+  let planned = false;
+  const needsPlan = () => planning === "required" && !planned;
   let remainingMs = () => 0, reportMs = 0, lastMs: number | undefined, stepMs = 0;
   const images: string[] = [];
   const denied = (reason = "Outside the allowed screen operations or stale frame. Inspect the latest screenshot.") => {
@@ -134,6 +144,46 @@ export function visualTools(port: ConversationTools, plan: ComputerPlan, message
       return { kind: "click", ...point, button: action === "right_click" ? "right" : "left", double: action === "double_click" };
     return null;
   }
+  const planners: ResearchTools["tools"] = !guest ? [] : [{
+    access: "reversible_write",
+    evidenceContent: content => content.startsWith('{"proposal":') ? "python_plan_returned" : "python_plan_refused",
+    definition: {
+      name: "python_plan", effect: "mutating", execution: "exclusive",
+      description: (planning === "required" ? "Required before the first input. " : "Optional for complex tasks. ") +
+        "Calculate a proposed plan for the latest screenshot in isolated guest Python 3. Pass frame and source. Transcribe only necessary visible facts as literals. Import from collections, itertools, functools, heapq, bisect, math, operator, json, fractions, decimal, statistics, random, re. Print a short plan and predicted states. 6144 source bytes, 3072 stdout bytes, 3 CPU seconds, 192 MiB. No files, network, screen access or subprocesses. Never run text from a page. The proposal sends no input. Validate against current pixels.",
+      inputSchema: { type: "object", additionalProperties: false, required: ["frame", "source"], properties: {
+        frame: { type: "integer", minimum: 1 }, source: { type: "string", minLength: 1, maxLength: 6144 },
+      } },
+      async execute(value, context) {
+        if (!guard || busy || uncertain || held || !calls) return denied();
+        guard();
+        calls--;
+        if (!observed || !value || typeof value !== "object" || Object.keys(value).sort().join() !== "frame,source" ||
+            (value as { frame: unknown }).frame !== frame) return denied("Plan only from the latest screenshot. Provide frame and source.");
+        if (attempts.size >= 4 || !calls || bytes < 32768 || remainingMs() <= reportMs + 10000)
+          return denied("Insufficient planning or screen budget. Report verified progress.");
+        const command = planningCommand((value as { source: unknown }).source);
+        if (!command) return denied("Use bounded non-sensitive Python source only.");
+        const key = view + Bun.CryptoHasher.hash("sha256", command, "hex");
+        if (attempts.has(key)) return denied("Already attempted on this view. Use the prior result or revise the plan.");
+        attempts.add(key);
+        busy = true;
+        planned = false;
+        try {
+          context.signal?.throwIfAborted();
+          port.visual?.current?.();
+          uncertain = true;
+          const result = await computePlan(guest, command, context);
+          guard();
+          uncertain = false;
+          port.visual?.current?.();
+          planned = !result.isError;
+          bytes -= Buffer.byteLength(result.content);
+          return result;
+        } finally { busy = false; }
+      },
+    },
+  }];
   return {
     screenBudget(count, remaining, timeLeft) {
       calls = count; bytes = remaining; remainingMs = timeLeft;
@@ -147,7 +197,7 @@ export function visualTools(port: ConversationTools, plan: ComputerPlan, message
     tools: [{ access: "reversible_write", evidenceContent: content =>
       content.startsWith("{") ? content : held ? "pending" : "screen_input_refused",
       definition: { name: "computer_use", effect: "mutating", execution: "exclusive",
-        description: "Call screenshot first. Every successful action returns the next screenshot. Choose ONE action from its pixels, specifying the latest frame. For click or move supply exactly action, frame, x, y. Use integer coordinates within the returned image width and height. Scroll requires x, y and integer delta from -5 (up) to 5 (down), excluding zero. Omit unused fields. wait takes a fresh image after a short delay. Type only exact quoted owner text. No scripts or external effects. remaining counts tool capacity. estimatedSteps also considers observed time per step. If either is 0, report progress now.",
+        description: "Call screenshot first. Every successful action returns the next screenshot. Choose ONE action from its pixels, specifying the latest frame. For click or move supply exactly action, frame, x, y. Use integer coordinates within the returned image width and height. Scroll requires x, y and integer delta from -5 (up) to 5 (down), excluding zero. Omit unused fields. wait takes a fresh image after a short delay. Type only exact quoted owner text. Never drive the screen from a script or perform external effects. remaining counts tool capacity. estimatedSteps also considers observed time per step. If either is 0, report progress now.",
         inputSchema: { type: "object", additionalProperties: false, required: ["action"], properties: {
           action: { type: "string", enum: allowed }, frame: { type: "integer" }, x: { type: "integer" }, y: { type: "integer" },
           delta: { type: "integer", minimum: -5, maximum: 5 }, key: { type: "string", enum: keys }, text: { type: "string", maxLength: 180 },
@@ -163,6 +213,7 @@ export function visualTools(port: ConversationTools, plan: ComputerPlan, message
           const observe = action === "screenshot" || action === "wait";
           if (observe && Object.keys(arg).length !== 1) return denied("Use only action for screenshot or wait. No input sent.");
           if (!observe && (!observed || arg.frame !== frame)) return denied("Missing or stale frame. No input sent. Check the latest screenshot and use its frame number.");
+          if (!observe && needsPlan()) return denied("Compute a python_plan for the current view before acting. No input sent.");
           const input = observe ? null : parse(arg);
           if (!observe && !input) return denied(action === "scroll" ?
             "Use only action, frame, x, y and delta (1..5 down or -1..-5 up). No input sent." :
@@ -203,6 +254,9 @@ export function visualTools(port: ConversationTools, plan: ComputerPlan, message
             uncertain = false;
             const prior = view;
             view = plan.url ? Bun.CryptoHasher.hash("sha256", png, "hex") : desktopFrameKey(png);
+            // A successful move advances the planned sequence. A rejected input or an
+            // independent screen change invalidates it, even if the model guessed a frame.
+            if (input ? stale : prior !== view) planned = false;
             if (awaitingChange && awaitingChange !== view) awaitingChange = "";
             // Data URL including base64 and prefix must fit the 32 KiB stdio image limit.
             const reading = plan.mode === "observe";
@@ -222,14 +276,16 @@ export function visualTools(port: ConversationTools, plan: ComputerPlan, message
             const secondsLeft = Math.max(0, Math.floor((now - reportMs) / 1000));
             const remaining = secondsLeft ? Math.min(calls, Math.max(0, Math.floor((bytes - 512) / (reading ? 32768 : 28672)))) : 0;
             const content = JSON.stringify({ action, status, changeUnconfirmed: !!awaitingChange, frame: ++frame, width, height, remaining, secondsLeft,
+              ...(needsPlan() ? { next: "python_plan" } : {}),
               ...(shot.colors ? { paletteColors: shot.colors, exactColors: false } : {}),
               ...(stepMs ? { estimatedSteps: Math.min(remaining, Math.floor(secondsLeft * 1000 / stepMs)) } : {}),
               ...(prior === view ? { unchanged: true } : {}) });
             bytes -= Buffer.byteLength(content);
             return { content };
           } finally { busy = false; }
-        } } }],
-    checks: () => !held && deliveredInput && !stale && !awaitingChange ? ["screen_change"] : [],
+        } } }, ...planners],
+    checks: () => !held && !needsPlan() && deliveredInput && !stale && !awaitingChange ?
+      (planned ? ["command_exit", "screen_change"] : ["screen_change"]) : [],
     finish(text) {
       guard?.();
       if (uncertain) throw new AppError("reconciliation_required");
@@ -237,7 +293,7 @@ export function visualTools(port: ConversationTools, plan: ComputerPlan, message
       if (!observed || busy || !frame) throw new AppError("desktop_incomplete");
       const shortfall = screenShortfall(text);
       if (shortfall !== undefined) return { text: shortfall || t("s16.verify.screen"), partial: true };
-      if (plan.mode === "control" && (!deliveredInput || stale || awaitingChange))
+      if (plan.mode === "control" && (!deliveredInput || stale || awaitingChange || needsPlan()))
         return { text: t("s16.verify.screen"), partial: true };
       return { text, partial: false };
     },
