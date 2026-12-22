@@ -50,3 +50,22 @@ export function claudeLimitUpdate(input: unknown): ClaudeUsageState {
       input.overageStatus === "allowed" || input.overageStatus === "allowed_warning") return billing;
   return input.status === "rejected" ? quota(input.resetsAt) : { state: "connected" };
 }
+
+/** Fixed CLI error names that need the owner. Any other failure ends only its own turn. */
+export function claudeRefusal(error: string): { state: "expired" } | ClaudeUsageState | null {
+  switch (error) {
+    case "authentication_failed": case "oauth_org_not_allowed": case "account_on_hold": case "verification_required": return { state: "expired" };
+    case "billing_error": return billing;
+    default: return null;
+  }
+}
+
+/** The models and efforts that the signed-in Claude Code offers, by exact model name. An unknown row is left out. */
+export function claudeReported(input: unknown): Map<string, readonly string[]> {
+  const offered = new Map<string, readonly string[]>();
+  for (const row of Array.isArray(input) ? input.slice(0, 64) : []) {
+    if (!record(row) || typeof row.resolvedModel !== "string" || row.supportsEffort !== true || !Array.isArray(row.supportedEffortLevels)) continue;
+    offered.set(row.resolvedModel.replace(/-\d{8}$/, ""), row.supportedEffortLevels.filter(level => typeof level === "string"));
+  }
+  return offered;
+}

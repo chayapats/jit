@@ -45,7 +45,7 @@ function authority(value: ConversationAuthority): ConversationAuthority {
   exact(value.route, ["provider", "model"]); exact(value.limits, ["modelCalls", "toolCalls", "outputBytes", "activeMs"]);
   if (!Array.isArray(value.resources) || value.resources.length > 64 || new Set(value.resources).size !== value.resources.length) throw new AppError("outside_scope");
   value.resources.forEach(identity);
-  if (!["codex", "grok"].includes(value.route.provider)) throw new AppError("route_unavailable");
+  if (!["codex", "grok", "claude"].includes(value.route.provider)) throw new AppError("route_unavailable");
   content(value.route.model, 128);
   integer(value.limits.modelCalls, 1, 64); integer(value.limits.toolCalls, 0, 64);
   integer(value.limits.outputBytes, 1, 32768); integer(value.limits.activeMs, 1, 3600000);

@@ -267,7 +267,7 @@ test("the owner signs in through Claude Code's own page, and Jit keeps no email,
   const connected = await run.act("code", { code: " good#state " });
   expect(connected).toMatchObject({ state: "connected", email: "owner@example.com" });
   expect(claudeAccountView(connected, false)).not.toBeNull();
-  expect(run.account.connection(turn.model)).toMatchObject({ instanceId: "claude", home: "/providers/claude", plan: "pro" });
+  expect(run.account.connection(turn.model)).toMatchObject({ instanceId: "claude", host: { home: "/providers/claude" }, plan: "pro" });
   const saved = JSON.stringify(run.db.query("SELECT * FROM h16_accounts").all());
   for (const secret of ["owner@example.com", "good", "state=abc", "org-1"]) expect(saved).not.toContain(secret);
   expect(JSON.stringify(run.launches)).not.toContain("good#state");

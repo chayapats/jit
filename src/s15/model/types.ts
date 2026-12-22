@@ -1,10 +1,18 @@
+import { AppError } from '../../errors';
 import type { HostImageOptions, HostSteerInput, HostSteerResult, HostSteeringReport, ImageContent, HostAttemptEffort, HostAuthFetch, HostAuthStatusCode, HostClock, HostCredentialLifecycle, HostCredentialStore, HostProviderRequests, HostRouteRenewal, Model, ModelUsage, ThinkingLevel, ToolDefinition } from 'schway/host';
 import type { BudgetVector, Ref, Selection, S15PolicyService, Usage, WorkActor } from '../policy';
 
+/** The providers that Schway runs. A `claude` route runs only in the owner's own Claude Code (ADR 0150). */
+export type SchwayProvider = 'codex' | 'grok';
+/** The Schway name of a route's provider. A route of any other provider never reaches a Schway call. */
+export function schwayProvider(provider: ApprovedModelRoute['provider']): SchwayProvider {
+  if (provider === 'claude') throw new AppError('route_unavailable');
+  return provider;
+}
 /** Protected approved route binding. Account/billing/recipient identities are exact refs, never labels
  * from model metadata. Upper bounds and ordering are configured, not owner budget defaults. */
 export interface ApprovedModelRoute {
-  selection: Selection; provider: 'codex' | 'grok'; modelId: string;
+  selection: Selection; provider: SchwayProvider | 'claude'; modelId: string;
   account: Ref; billing: Ref; recipient: Ref; charge: 'subscription' | 'metered';
   availability: 'available' | 'unavailable' | 'quota';
   efforts: ThinkingLevel[]; effortEvidence: 'requested_only' | 'adapter_mapped';

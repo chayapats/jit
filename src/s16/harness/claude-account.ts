@@ -5,7 +5,7 @@ import type { ClaudeAccountCommand, ClaudeAccountState, ClaudeAccountView } from
 import { claudeLaunch, readClaudeAccount, type ClaudeSnapshot } from "./claude";
 import { checkClaudeHost, type ClaudeEffort, type ClaudeHost } from "./claude-launch";
 import { claudeCode, claudeLogout, claudeSignIn, claudeStatus, type ClaudeIdentity } from "./claude-login";
-import { claudeLimitUpdate, claudeUsage, type ClaudeUsageState } from "./claude-usage";
+import { claudeLimitUpdate, claudeRefusal, claudeReported, claudeUsage, type ClaudeUsageState } from "./claude-usage";
 
 /** Protected, per-installation settings. The launcher is never a browser input. */
 export interface ClaudeAccountOptions {
@@ -18,6 +18,7 @@ export interface ClaudeAccountOptions {
   ownerGeneration(): number;
   /** Test hook for the sign-in deadline. */
   signInMs?: number;
+  now?(): number;
 }
 
 interface Row { revision: string; digest: string | null; generation: number; }
@@ -25,6 +26,8 @@ type Frame = Record<string, unknown>;
 const record = (value: unknown): value is Frame => !!value && typeof value === "object" && !Array.isArray(value);
 const id = (value: unknown): value is string => typeof value === "string" && /^[a-zA-Z0-9_-]{1,160}$/.test(value);
 const hold = { quota: "quota_exceeded", billing: "harness_billing_unproven" } as const;
+/** No model has this name, so only the limits that every model shares decide the state of the account. */
+const anyModel = "claude";
 
 /**
  * Manage one sign-in that Claude Code owns. Only a sign-in that the owner started here may bind an account.
@@ -32,7 +35,7 @@ const hold = { quota: "quota_exceeded", billing: "harness_billing_unproven" } as
  * This service reports readiness. It starts no work and gives no authority to run any.
  */
 export function openClaudeAccount(options: ClaudeAccountOptions) {
-  const { db, instanceId, host } = options;
+  const { db, instanceId, host, now = Date.now } = options;
   if (!id(instanceId)) throw new AppError("invalid_configuration");
   checkClaudeHost(host);
   db.run("CREATE TABLE IF NOT EXISTS h16_accounts(instance TEXT PRIMARY KEY,revision TEXT NOT NULL,digest TEXT,generation INTEGER NOT NULL)");
@@ -43,6 +46,10 @@ export function openClaudeAccount(options: ClaudeAccountOptions) {
   let binding = read();
   let state: ClaudeAccountState = binding.digest ? "expired" : "signedOut";
   let resetsAt: number | undefined, unreported = false, account: ClaudeIdentity | null = null;
+  // The last complete report of this account. It is never stored.
+  let report: { usage: unknown; models: ReturnType<typeof claudeReported>; at: number } | null = null;
+  // Limits of one model that a live turn reported after that report.
+  const limited = new Map<string, Extract<ClaudeUsageState, { state: "quota" }>>();
   let login: { flow: ReturnType<typeof claudeSignIn>; generation: number } | null = null;
   let busy = false, closed = false;
 
@@ -51,7 +58,7 @@ export function openClaudeAccount(options: ClaudeAccountOptions) {
     resetsAt = "resetsAt" in usage ? usage.resetsAt : undefined;
     unreported = "unreported" in usage;
   }
-  function drop(next: ClaudeAccountState) { account = null; apply({ state: next }); }
+  function drop(next: ClaudeAccountState) { account = report = null; limited.clear(); apply({ state: next }); }
   function save(digest: string | null, generation: number) {
     const revision = randomUUID();
     const result = db.run("UPDATE h16_accounts SET revision=?,digest=?,generation=? WHERE instance=? AND revision=?",
@@ -62,8 +69,17 @@ export function openClaudeAccount(options: ClaudeAccountOptions) {
   const digest = (generation: number, { organization, email }: ClaudeIdentity) =>
     createHash("sha256").update(JSON.stringify([instanceId, host.home, generation, organization, email])).digest("hex");
 
+  const creditsOff = () => !!binding.digest &&
+    db.query<{ digest: string }, [string]>("SELECT digest FROM claude_credits_off WHERE instance=?").get(instanceId)?.digest === binding.digest;
+  const past = (usage: ClaudeUsageState) => usage.state === "quota" && !!usage.resetsAt && usage.resetsAt <= now();
+  /** The last known answer for one model. A turn still checks again in its own process before it sends anything. */
+  function known(model: string): ClaudeUsageState {
+    const usage = limited.get(model) ?? claudeUsage(report?.usage, model, creditsOff());
+    return past(usage) ? { state: "connected" } : usage;
+  }
   function view(): ClaudeAccountView {
     if (read().revision !== binding.revision || binding.digest && binding.generation !== options.ownerGeneration()) drop("changed");
+    if (state === "quota" && resetsAt && resetsAt <= now()) apply({ state: "connected" });
     return { revision: binding.revision, state, email: account?.email ?? null, ...(resetsAt ? { resetsAt } : {}),
       ...(unreported ? { confirmCredits: true as const } : {}) };
   }
@@ -72,8 +88,11 @@ export function openClaudeAccount(options: ClaudeAccountOptions) {
     const { account: seen, usage } = snapshot;
     if (!record(seen) || seen.email !== bound.email || seen.apiProvider !== "firstParty" || seen.tokenSource === "none" ||
         seen.apiKeySource !== undefined && seen.apiKeySource !== "none") return "changed";
-    const confirmed = db.query<{ digest: string }, [string]>("SELECT digest FROM claude_credits_off WHERE instance=?").get(instanceId);
-    return claudeUsage(usage, model, !!binding.digest && confirmed?.digest === binding.digest);
+    return claudeUsage(usage, model, creditsOff());
+  }
+  function remember({ usage, models }: ClaudeSnapshot) {
+    limited.clear();
+    report = { usage, models: claudeReported(models), at: now() };
   }
   async function refresh(guard: () => void, generation: number, signedIn: boolean) {
     if (!signedIn && !binding.digest) return drop("signedOut");
@@ -86,10 +105,11 @@ export function openClaudeAccount(options: ClaudeAccountOptions) {
     if (signedIn) save(next, generation);
     else if (binding.digest !== next) return drop("changed");
     const turn = { home: host.home, model: options.model, effort: options.effort, maxTurns: 1 };
-    const result = judge(await readClaudeAccount(host.sdk, turn, host.launch(claudeLaunch(turn))), identity, options.model);
+    const snapshot = await readClaudeAccount(host.sdk, turn, host.launch(claudeLaunch(turn))), result = judge(snapshot, identity, anyModel);
     guard();
     if (result === "changed") return drop("changed");
     account = identity;
+    remember(snapshot);
     apply(result);
   }
 
@@ -168,19 +188,50 @@ export function openClaudeAccount(options: ClaudeAccountOptions) {
     const current = view(), bound = account;
     if (current.state === "quota" || current.state === "billing") throw new AppError(hold[current.state]);
     if (current.state !== "connected" || !bound || busy || closed || !binding.digest) throw new AppError("route_needs_login");
+    const usage = known(model);
+    if (usage.state !== "connected") throw new AppError(hold[usage.state]);
     const { revision } = binding;
-    function enforce(result: ClaudeUsageState | "changed") {
-      if (closed || binding.revision !== revision || account !== bound) throw new AppError("account_changed", 409);
-      if (result === "changed") { drop("changed"); throw new AppError("account_changed", 409); }
+    function live() { if (closed || binding.revision !== revision || account !== bound) throw new AppError("account_changed", 409); }
+    /** A limit that only this model has leaves the other models usable. */
+    function enforce(result: ClaudeUsageState, shared: boolean) {
       if (result.state === "connected") return;
-      apply(result);
+      if (result.state === "quota" && !shared) limited.set(model, result);
+      else apply(result);
       throw new AppError(hold[result.state]);
     }
-    return { instanceId, revision, home: host.home, plan: bound.plan,
-      verify(snapshot: ClaudeSnapshot) { enforce(judge(snapshot, bound, model)); },
-      verifyLimit(update: unknown) { enforce(claudeLimitUpdate(update)); } };
+    return { instanceId, revision, host, plan: bound.plan,
+      verify(snapshot: ClaudeSnapshot) {
+        live();
+        const result = judge(snapshot, bound, model);
+        if (result === "changed") { drop("changed"); throw new AppError("account_changed", 409); }
+        remember(snapshot);
+        const all = claudeUsage(snapshot.usage, anyModel, creditsOff());
+        enforce(all, true);
+        enforce(result, false);
+      },
+      verifyLimit(update: unknown) {
+        live();
+        enforce(claudeLimitUpdate(update), !(record(update) && /^seven_day_(?!overage)/.test(String(update.rateLimitType))));
+      },
+      /** Called with the CLI's fixed error name after Anthropic refused a request. Returns the hold, if it is one. */
+      refused(error: string): string | null {
+        const result = claudeRefusal(error);
+        if (!result) return null;
+        live();
+        if (result.state === "expired") { drop("expired"); return "route_needs_login"; }
+        if (result.state === "connected") return null;
+        apply(result);
+        return hold[result.state];
+      } };
   }
-  return { view, command, connection, async close() {
+  /** Protected facts for the model list. `digest` names the bound account without revealing it. */
+  function offered() {
+    const current = view();
+    return { state: current.state, digest: binding.digest, revision: binding.revision, checkedAt: report?.at ?? 0,
+      models: current.state === "connected" || current.state === "quota" ? report?.models ?? new Map<string, readonly string[]>() : new Map<string, readonly string[]>(),
+      usage: (model: string): ClaudeUsageState => current.state === "quota" ? { state: "quota", ...(current.resetsAt ? { resetsAt: current.resetsAt } : {}) } : known(model) };
+  }
+  return { view, command, connection, offered, async close() {
     closed = true;
     const pending = login;
     login = null;

@@ -92,7 +92,7 @@ export interface ConversationAuthority {
   purposeId: string;
   policyRevision: number;
   resources: readonly string[];
-  route: { provider: "codex" | "grok"; model: string };
+  route: { provider: import("../model/types").ApprovedModelRoute["provider"]; model: string };
   limits: { modelCalls: number; toolCalls: number; outputBytes: number; activeMs: number };
 }
 /** Policy-only consumer seam. Implementations authenticate/revalidate and reserve finite costs outside the guest. */

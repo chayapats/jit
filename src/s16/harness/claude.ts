@@ -8,7 +8,7 @@ import { harnessObservations } from "./observations";
 import type { HarnessScope, HarnessSession, HarnessToolCall, TransportEvent } from "./session";
 
 /** Unparsed values from the CLI. The account service decides whether they still describe the bound, included plan. */
-export interface ClaudeSnapshot { readonly account: unknown; readonly usage: unknown; }
+export interface ClaudeSnapshot { readonly account: unknown; readonly usage: unknown; readonly models: unknown; }
 
 /** What one process may be asked to do. Derive the launch from this same value. */
 export interface ClaudeTurn {
@@ -18,6 +18,8 @@ export interface ClaudeTurn {
   readonly maxTurns: number;
   /** Protected host registrations only. Claude Code offers none of its own tools. */
   readonly tools?: readonly { name: string; description: string; inputSchema: object }[];
+  /** JSON text of the one answer shape that a turn without tools may return. */
+  readonly schema?: string;
 }
 
 /** Trusted host inputs only. The launcher owns qualification of the executable, account and sandbox. */
@@ -29,6 +31,10 @@ export interface ClaudeAttempt extends HarnessScope, ClaudeTurn {
   readonly verify: (snapshot: ClaudeSnapshot) => void;
   /** Runs on each limit update during the turn. Throw to stop before the next request. */
   readonly verifyLimit: (update: unknown) => void;
+  /** Learns why Anthropic refused the turn, as one of the CLI's own fixed error names. The turn ends as failed. */
+  readonly refused?: (error: string) => void;
+  /** Reads the requested screen once, just before the first message. The image travels with that message. */
+  readonly initialScreen?: () => Promise<string>;
   /** Runs once, before the process receives any tool metadata. Throw to keep all of it from the process. */
   readonly beforeRegister?: () => void;
   readonly timeoutMs: number;
@@ -74,6 +80,7 @@ function attach(sdk: ClaudeSdk, turn: ClaudeTurn, child: ChildProcessWithoutNull
   return sdk.query({ prompt, options: {
     pathToClaudeCodeExecutable: expected.command, cwd: expected.cwd, env: claudeEnvironment(turn.home),
     model: turn.model, effort: turn.effort, maxTurns: turn.maxTurns, systemPrompt: instructions,
+    ...(turn.schema ? { outputFormat: { type: "json_schema", schema: JSON.parse(turn.schema) } } : {}),
     tools: [], settings: claudeSettings, settingsDelivery: "initialize", allowedTools: tools.length ? [claudeAllowed] : [],
     permissionMode: "dontAsk", settingSources: [], skills: [], plugins: [], strictMcpConfig: true,
     mcpServers: tools.length ? { jit: claudeToolServer(tools, receive, fail) } : {},
@@ -132,10 +139,10 @@ export async function readClaudeAccount(sdk: ClaudeSdk, turn: Pick<ClaudeTurn, "
 }
 
 async function snapshot(live: ClaudeQuery): Promise<ClaudeSnapshot> {
-  const { account } = await live.initializationResult();
+  const { account, models } = await live.initializationResult();
   // Only the limits are read. Skip the scan of local transcripts, which Jit never keeps.
   const usage = await live.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET({ skipBehaviors: true });
-  return { account, usage };
+  return { account, usage, models };
 }
 
 /**
@@ -145,6 +152,8 @@ async function snapshot(live: ClaudeQuery): Promise<ClaudeSnapshot> {
 export async function openClaudeSession(input: ClaudeAttempt): Promise<HarnessSession> {
   const { child, signal, instanceId, attemptId, timeoutMs } = input;
   const offered = (input.tools ?? []).map(tool => `mcp__jit__${tool.name}`).sort();
+  // Claude Code returns a fixed shape through one tool of its own, which has no effect.
+  const expected = input.schema ? ["StructuredOutput"] : offered;
   const turnId = randomUUID();
   let threadId = "", messageId = "", streamed = "";
   let dispatched = false, started = false, interrupted = false, closed = false;
@@ -219,7 +228,7 @@ export async function openClaudeSession(input: ClaudeAttempt): Promise<HarnessSe
     const servers = message.mcp_servers.map(({ name, status }) => [name, status]);
     if (started || !dispatched || message.claude_code_version !== claudeVersion || message.model !== input.model ||
         message.permissionMode !== "dontAsk" || message.apiKeySource !== (input.offlineKey ? "ANTHROPIC_API_KEY" : "none") ||
-        !isDeepStrictEqual([...message.tools].sort(), offered) || message.plugins.some(plugin => plugin.path !== "builtin") ||
+        !isDeepStrictEqual([...message.tools].sort(), expected) || message.plugins.some(plugin => plugin.path !== "builtin") ||
         !isDeepStrictEqual(servers, offered.length ? [["jit", "connected"]] : [])) throw new Error("wrong_session");
     threadId = id(message.session_id);
     started = true;
@@ -234,7 +243,12 @@ export async function openClaudeSession(input: ClaudeAttempt): Promise<HarnessSe
         if (message.subtype === "init") return begin(message);
         if (message.subtype === "api_retry") {
           // The CLI may otherwise wait for hours for the plan limit to reset.
-          if (message.usage_limit || !started) return fail("provider_error");
+          if (message.usage_limit) {
+            try { input.verifyLimit({ status: "rejected", resetsAt: message.usage_limit.resets_at, rateLimitType: message.usage_limit.rate_limit_type }); }
+            catch { /* The account keeps the reset time. This turn ends below in every case. */ }
+            return fail("provider_error");
+          }
+          if (!started) return fail("provider_error");
           if (interrupted) return;
           input.transportEvent?.("reconnecting");
           emit({ type: "reconnecting" });
@@ -249,7 +263,7 @@ export async function openClaudeSession(input: ClaudeAttempt): Promise<HarnessSe
         if (event.type === "message_start") {
           checkModel(event.message.model);
           messageId = streamed = id(event.message.id);
-        } else if (event.type === "content_block_delta" && event.delta.type === "text_delta" && !interrupted) {
+        } else if (event.type === "content_block_delta" && event.delta.type === "text_delta" && !interrupted && !input.schema) {
           if (!messageId) return fail("protocol_item");
           emit({ type: "text", itemId: messageId, delta: event.delta.text });
         }
@@ -257,12 +271,12 @@ export async function openClaudeSession(input: ClaudeAttempt): Promise<HarnessSe
       }
       case "assistant": {
         if (!started) return fail("protocol_item");
-        if (message.error) return; // The result message closes this turn as failed.
+        if (message.error) { input.refused?.(message.error); return; } // The result message closes this turn as failed.
         checkModel(message.message.model);
         const native = id(message.message.id);
         for (const block of message.message.content) {
           // A response that did not stream arrives only here.
-          if (block.type === "text" && native !== streamed && !interrupted) emit({ type: "text", itemId: native, delta: block.text });
+          if (block.type === "text" && native !== streamed && !interrupted && !input.schema) emit({ type: "text", itemId: native, delta: block.text });
           if (block.type !== "tool_use" || !offered.includes(block.name)) continue; // The CLI refuses unknown tools.
           if (announced.has(block.id)) return fail("protocol_callback");
           announced.set(id(block.id), { name: block.name, input: block.input });
@@ -274,8 +288,9 @@ export async function openClaudeSession(input: ClaudeAttempt): Promise<HarnessSe
       case "result": {
         if (!started || !interrupted && (called.size || awaiting.length)) return fail("protocol_terminal");
         const complete = message.subtype === "success" && !message.is_error && message.terminal_reason === "completed" &&
-          message.stop_reason !== "refusal";
+          message.stop_reason !== "refusal" && (!input.schema || !!message.structured_output && typeof message.structured_output === "object");
         if (complete && interrupted) return fail("protocol_terminal");
+        if (complete && input.schema) emit({ type: "text", itemId: messageId || threadId, delta: JSON.stringify(message.structured_output) });
         emit({ type: "terminal", status: complete ? "completed" : interrupted ? "interrupted" : "failed" });
         void stop(true);
         return;
@@ -291,6 +306,7 @@ export async function openClaudeSession(input: ClaudeAttempt): Promise<HarnessSe
 
   try {
     id(instanceId); id(attemptId);
+    if (input.initialScreen && !offered.includes("mcp__jit__computer_use")) throw new Error("invalid_attempt");
     if (signal.aborted || !Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 3_600_000) throw new Error("invalid_attempt");
     input.onHandshake?.();
     // The SDK sends the tool definitions with its first message, before the account and limits are known.
@@ -323,9 +339,15 @@ export async function openClaudeSession(input: ClaudeAttempt): Promise<HarnessSe
     events,
     async startTurn(text) {
       if (closed || dispatched || typeof text !== "string" || Buffer.byteLength(text) > (input.promptBytes ?? 8192)) throw new Error("turn_refused");
-      let content: string;
-      try { content = claudePrompt(text); } catch { throw new Error("turn_refused"); }
+      let prepared: string;
+      try { prepared = claudePrompt(text); } catch { throw new Error("turn_refused"); }
+      let content: ClaudeUserMessage["message"]["content"] = prepared;
       dispatched = true;
+      if (input.initialScreen) {
+        const [, media_type, data] = /^data:(image\/(?:png|jpeg));base64,([a-zA-Z0-9+/]+=*)$/.exec(await input.initialScreen()) ?? [];
+        if (closed || interrupted || signal.aborted || !media_type || !data || data.length > 32768) throw new Error("turn_refused");
+        content = [{ type: "text", text: prepared }, { type: "image", source: { type: "base64", media_type, data } }];
+      }
       if (input.startupMs) startup = setTimeout(() => fail("deadline"), input.startupMs);
       prompt.resolve({ type: "user", message: { role: "user", content }, parent_tool_use_id: null, session_id: "" });
       await acknowledged.promise;

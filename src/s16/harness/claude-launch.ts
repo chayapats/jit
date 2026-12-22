@@ -58,21 +58,30 @@ const tool = /^[A-Za-z0-9_-]{1,54}$/;
 /** A rule for every tool of the one server. Claude Code reports the exact set before a turn may use it. */
 export const claudeAllowed = "mcp__jit";
 
+function schemaText(text: string): boolean {
+  try { return text.length <= 4096 && JSON.stringify(JSON.parse(text)) === text && JSON.parse(text).type === "object"; }
+  catch { return false; }
+}
+
 /**
  * The exact request that the pinned SDK makes for one Jit turn. The adapter compares both before use.
  * It names Jit's server and none of its tools, because the process starts before Jit records that disclosure.
  */
 export function claudeTurnLaunch(input: {
   home: string; model: string; effort: ClaudeEffort; tools: readonly string[]; maxTurns: number;
+  /** Fixed answer shape, as JSON text. Only a turn without tools may have one. */
+  schema?: string | undefined;
 }): ClaudeLaunch {
-  const { model, effort, tools, maxTurns } = input;
+  const { model, effort, tools, maxTurns, schema } = input;
   if (!/^claude-[a-z0-9-]{1,60}$/.test(model) || !claudeEfforts.includes(effort) || tools.length > 32 ||
       new Set(tools).size !== tools.length || tools.some(name => !tool.test(name)) ||
-      !Number.isSafeInteger(maxTurns) || maxTurns < 1 || maxTurns > 128) throw new Error("claude_unavailable");
+      !Number.isSafeInteger(maxTurns) || maxTurns < 1 || maxTurns > 128 ||
+      schema !== undefined && (tools.length || !schemaText(schema))) throw new Error("claude_unavailable");
   return {
     command: "/bin/claude", cwd: "/empty", isolation: "provider-only",
     args: ["--output-format", "stream-json", "--verbose", "--input-format", "stream-json",
       `--effort=${effort}`, `--max-turns=${maxTurns}`, `--model=${model}`,
+      ...(schema === undefined ? [] : [`--json-schema=${schema}`]),
       ...(tools.length ? [`--allowedTools=${claudeAllowed}`] : []),
       "--tools=", "--setting-sources=", "--strict-mcp-config", "--permission-mode=dontAsk",
       "--include-partial-messages", "--await-initialize", "--no-session-persistence", "--initialize-fields=settings"],

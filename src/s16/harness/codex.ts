@@ -58,7 +58,7 @@ function transientNotice(params: RecordValue) {
 
 // The saved instruction may ask for a literal answer. Keep that text out of
 // the classification response until CHAT has checked the proposal and scope.
-const interpretationSchema = {
+export const interpretationSchema = {
   type: "object", additionalProperties: false,
   properties: {
     intent: { type: "string", enum: ["answer", "accept", "inspect", "execute", "ambiguous"] },
@@ -69,6 +69,10 @@ const interpretationSchema = {
   },
   required: ["intent", "purposeId", "resourceIds", "access", "subject"],
 };
+/** The answer of the tool-free working-screen selector. */
+export const computerSchema = { type: "object", additionalProperties: false, required: ["mode", "url"],
+  properties: { mode: { type: "string", enum: ["other", "observe", "control", "browse", "operate", "app"] },
+    url: { type: ["string", "null"] } } };
 
 /** Trusted host inputs only. The launcher owns qualification of the binary, account and isolated environment. */
 export interface CodexAttempt extends HarnessScope {
@@ -406,9 +410,7 @@ export async function openCodexSession(input: CodexAttempt): Promise<HarnessSess
       if (input.startupMs) startup = setTimeout(() => fail("deadline"), input.startupMs);
       await call(4, "turn/start", { threadId, environments: codexEnvironments("interpret"),
         ...(input.routineInterpretation ? { outputSchema: interpretationSchema } : {}),
-        ...(input.computerSelection ? { outputSchema: { type: "object", additionalProperties: false, required: ["mode", "url"],
-          properties: { mode: { type: "string", enum: ["other", "observe", "control", "browse", "operate", "app"] },
-            url: { type: ["string", "null"] } } } } : {}),
+        ...(input.computerSelection ? { outputSchema: computerSchema } : {}),
         input: [{ type: "text", text, text_elements: [] }, ...(image ? [{type: "image", url: image}] : [])] });
       clearTimeout(startup);
     },
