@@ -14,7 +14,7 @@ The owner extended the temporary subagent requirement to include tool use.
 [ADR 0138](../adr/0138-s16-delegated-reads.md) describes the first supported
 operations and the unchanged H16-R06 authority boundary.
 
-**Owner amendment, 2026-12-22.** Claude is no longer deferred. The owner signs in to the unmodified Claude Code with their own plan, for work that they start in chat. The API credits included with a plan are allowed later, for automatic and group work. This amends H16-D04 and H16-D08. [ADR 0150](../adr/0150-claude-harness-on-an-owner-plan.md) records the terms review, the limits and the residual that the owner accepted. [CLAUDE16 #533](https://github.com/chayapats/jit/issues/533) tracks delivery.
+**Owner amendment, 2026-12-22.** Claude is no longer deferred. The owner signs in to the unmodified Claude Code with their own plan. As in T3 Code, that sign-in serves chat, schedules, webhooks, file reactions and Bot groups. The API credits included with a plan are allowed later as a separate option. This amends H16-D04 and H16-D08. [ADR 0150](../adr/0150-claude-harness-on-an-owner-plan.md) records the terms review, the limits and the residual that the owner accepted. [CLAUDE16 #533](https://github.com/chayapats/jit/issues/533) tracks delivery.
 
 ## What the owner chose
 

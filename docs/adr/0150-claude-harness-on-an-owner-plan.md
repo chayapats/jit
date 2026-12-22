@@ -12,15 +12,10 @@ Add Claude as a second provider behind the [session contract of ADR 0134](0134-s
 
 1. The deferral of Claude in H16-D08 ends. Anthropic is an accepted model recipient. Each conversation still needs its own recipient review before the first message.
 2. The plan sign-in comes first. Use the method of [T3 Code](https://github.com/pingdotgg/t3code/tree/ad007308c53b465ae9aaf6830f1a558f1bf11217).
-3. The API credits included with a plan are allowed later, in a separate lane. Purchased credits stay excluded, with automatic reload off. This amends H16-D04.
+3. The plan sign-in serves the same work as in T3 Code: chat, schedules, webhooks, file reactions and Bot groups. See [Automatic work](#automatic-work).
+4. The API credits included with a plan are allowed later, as a separate option. Purchased credits stay excluded, with automatic reload off. This amends H16-D04. No current work needs this option.
 
-| | Plan sign-in, first | Included API credits, later |
-| --- | --- | --- |
-| Serves | Work that the owner starts in chat: answers, research and coding | Schedules, webhooks, file reactions and groups |
-| Account | The owner signs in to Claude Code with their own plan | An API key from the Console organization linked to that plan |
-| At the limit | Hold until the reported reset | Requests stop until the next monthly credit |
-
-The person or event that started the work selects the lane. Remaining quota never does. Jit never falls back between lanes, or between Claude and Codex. Until the second lane exists, automatic and group work stays on Codex. The scope of the first lane is an engineering default that the owner can change.
+The owner chooses Claude for each chat, schedule, webhook, file reaction or group. Jit never changes that choice, and never falls back between Claude and Codex or from the plan to API credits. When the plan is used up, the work holds until the reported reset.
 
 ## Sign-in
 
@@ -33,6 +28,18 @@ T3 Code runs `claude auth login`, shows the printed Anthropic link and passes th
 
 Jit never receives, reads, copies or stores a Claude credential or session token. Protected state holds a scoped digest of the account and a revision. Signing out runs `claude auth logout`. [Provenance and the MIT notice](../../third_party/t3code/README.md) name the adapted source.
 
+## Automatic work
+
+The first draft of this record kept automatic and group work on Codex, because the Consumer Terms restrict automated access. The owner asked how T3 Code handles this, and to do the same.
+
+T3 Code has no separate rule. A scheduled task or webhook stores the chosen model and starts a normal thread with it ([ScheduledTaskService.ts](https://github.com/pingdotgg/t3code/blob/ad007308c53b465ae9aaf6830f1a558f1bf11217/apps/server/src/scheduledTasks/ScheduledTaskService.ts)). [Workflows](https://github.com/pingdotgg/t3code/blob/ad007308c53b465ae9aaf6830f1a558f1bf11217/docs/user/workflows.md) add issue and pull request triggers. All of them use the same Claude Code sign-in as chat.
+
+Anthropic's own documentation supports this reading. The Consumer Terms allow automated access where Anthropic explicitly permits it, and Anthropic documents scheduled, scripted and event-driven use of Claude Code on a plan. The rows marked "automatic" below list those statements. Jit adds these limits:
+
+- Only the owner's own work uses the plan. Every schedule, webhook, file source and group belongs to the one owner of the installation. A Bot group holds that owner and their Bots, and no other person.
+- Each automatic run passes the same account, limit and usage-credit checks as a chat turn. Its existing occurrence and run budgets still apply.
+- Text from a webhook, file or web page stays quoted data. T3 Code breaks `@` mentions in webhook text for the same reason that Jit escapes them.
+
 ## What the published terms say
 
 Read 2026-12-22. Recheck at the live gate. This is an engineering reading, not legal advice.
@@ -40,16 +47,19 @@ Read 2026-12-22. Recheck at the live gate. This is an engineering reading, not l
 | Source | Relevant statement | Consequence for Jit |
 | --- | --- | --- |
 | [Legal and compliance](https://code.claude.com/docs/en/legal-and-compliance) | Third-party developers may not offer Claude.ai login in their own applications, route requests through plan credentials for their users, or "collect, store, or intermediate Claude.ai credentials or session tokens". Sign-in "must complete through Anthropic's own flow". | Claude Code runs the whole sign-in. Jit has no token field and no login of its own. |
-| Same page | None of this prevents "an end user from signing in to the unmodified Claude Code binary with their own Claude subscription, including where a platform hosts Claude Code". | This is the basis for the first lane. |
+| Same page | None of this prevents "an end user from signing in to the unmodified Claude Code binary with their own Claude subscription, including where a platform hosts Claude Code". | This is the basis for the plan sign-in. |
 | Same page | A product that runs Claude Code needs the Commercial Terms, the unmodified binary, every built-in authentication method and one credential per user. | Check the binary against Anthropic's checksum. Never set `forceLoginMethod`. Detect another credential and hold. |
-| Same page | Plan limits "assume ordinary, individual usage of Claude Code and the Agent SDK". | One owner, bounded concurrency, work that the owner starts. |
-| [Consumer Terms §3](https://www.anthropic.com/legal/consumer-terms) | Automated access needs an API key, except "where we otherwise explicitly permit it". Accounts may not be shared. | Automatic work waits for the second lane. |
-| [Agent SDK on a plan](https://support.claude.com/en/articles/15036540-use-the-claude-agent-sdk-with-your-claude-plan) | With a plan sign-in, the Agent SDK and `claude -p` still draw from subscription limits. | The SDK is supported on a plan today. That can change. |
+| Same page | Plan limits "assume ordinary, individual usage of Claude Code and the Agent SDK". | One owner, bounded concurrency, and only work that the owner set up. |
+| [Consumer Terms §3](https://www.anthropic.com/legal/consumer-terms) | Automated access needs an API key, except "where we otherwise explicitly permit it". Accounts may not be shared. | Automatic work relies on the permissions in the next three rows. One account serves one owner. |
+| Automatic: [scheduled tasks](https://code.claude.com/docs/en/routines) | Claude Code tasks run on a schedule, an API call or a GitHub event, and "draw down subscription usage the same way interactive sessions do". | Schedules and events are ordinary plan use of Claude Code. |
+| Automatic: [authentication](https://code.claude.com/docs/en/authentication) | `claude setup-token` serves "CI pipelines, scripts, or other environments where interactive browser login isn't available" and uses the subscription. | Unattended scripts may run Claude Code on a plan. Jit does not use this token. |
+| Automatic: [GitHub Actions](https://code.claude.com/docs/en/github-actions) | A `schedule` trigger can run Claude Code with a subscription token. | A scheduler outside Claude Code may start it. |
+| [Agent SDK on a plan](https://support.claude.com/en/articles/15036540-use-the-claude-agent-sdk-with-your-claude-plan) | With a plan sign-in, the Agent SDK, `claude -p` "and third-party app usage still draw from your subscription limits". | The SDK and third-party apps work on a plan today. That can change. |
 | [Agent SDK overview](https://code.claude.com/docs/en/agent-sdk/overview) | Without prior approval, a product may not offer claude.ai login or rate limits, "including agents built on the Claude Agent SDK". | See the residual below. |
 | [Plan sign-in](https://support.claude.com/en/articles/13189465-log-in-to-your-claude-account) | API keys are preferred for third-party tools, open source included. A tool may not misrepresent its identity. | Send the documented client identifier `jit/0.1.0`. Never imitate another client. |
-| [API credits for subscribers](https://platform.claude.com/docs/en/about-claude/api-credits-for-subscribers) | Included monthly credits need no payment method, and requests stop at zero. | The later lane adds no cost if no credits are purchased. |
+| [API credits for subscribers](https://platform.claude.com/docs/en/about-claude/api-credits-for-subscribers) | Included monthly credits need no payment method, and requests stop at zero. | The later option adds no cost if no credits are purchased. |
 
-**Residual that the owner accepted.** T3 Code describes its method as compliant. That is T3's reading, not a statement from Anthropic, and the MIT License covers T3's source only. The hosting language above supports the method. The same page and the SDK overview leave room for a stricter reading of a product that shows the sign-in link and passes on the code. Anthropic can enforce its reading without notice, so a sign-in can stop working. Jit then holds the work and says so. A written answer from Anthropic would close this question.
+**Residual that the owner accepted.** T3 Code describes its method as compliant. That is T3's reading, not a statement from Anthropic, and the MIT License covers T3's source only. The hosting language above supports the method. The same page and the SDK overview leave room for a stricter reading of a product that shows the sign-in link and passes on the code. The statements on automatic use describe Anthropic's own schedulers, CI and scripts. None of them names a third-party scheduler. Anthropic can enforce its reading without notice, so a sign-in can stop working. Jit then holds the work and says so. A written answer from Anthropic would close this question.
 
 ## Boundary
 
@@ -77,7 +87,7 @@ The SDK is proprietary, so Jit never copies or redistributes it. It belongs to t
 | --- | --- | --- |
 | [CLAUDE16-01](https://github.com/chayapats/jit/issues/534) | Session adapter, sign-in, account binding and usage holds, proven offline | Implemented with this decision |
 | [CLAUDE16-02](https://github.com/chayapats/jit/issues/535) | Settings card and isolated launcher in the installed assistant | Next |
-| [CLAUDE16-03](https://github.com/chayapats/jit/issues/536) | Choose Claude for a chat, with recipient review and no fallback | After 02 |
+| [CLAUDE16-03](https://github.com/chayapats/jit/issues/536) | Choose Claude for a chat or automatic work, with recipient review and no fallback | After 02 |
 | [CLAUDE16-04](https://github.com/chayapats/jit/issues/537) | Live check with the owner's own sign-in | Needs the owner |
 
 ## Alternatives
