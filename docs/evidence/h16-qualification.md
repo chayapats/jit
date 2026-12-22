@@ -137,3 +137,40 @@ owner, policy, restart and usage cases. For the phone journey, enable
 `JIT_WEBKIT_EXECUTABLE` and run
 `bun test --timeout 30000 tests/h16-owner-trial.browser.test.ts`.
 Both use synthetic accounts and answers. Neither result is live evidence.
+
+## Live check of the Claude plan lane
+
+This is the record for [CLAUDE16-04](https://github.com/chayapats/jit/issues/537) and [ADR 0150](../adr/0150-claude-harness-on-an-owner-plan.md). It does not change the blocked verdict above.
+
+The check ran on 2026-12-22 and 2026-12-23 (UTC+7) on the owner's installed Linux x64 host. The owner confirmed that usage credits were off, signed in on Anthropic's own page and pressed the consent in Jit. The account, plan level, host and addresses are not recorded here. The versions were Claude Code 2.1.348 with Agent SDK 0.3.348. The terms were read again before the sign-in, with no change.
+
+| Item | Observed result |
+| --- | --- |
+| Sign-in | Completed on Anthropic's page. The account reported four models with five effort levels each. |
+| Limit report | The real report passed the checks in `claude-usage.ts`. The account stayed connected, and no hold for billing appeared. |
+| Chat | Opus 5.5, Sonnet 5.5, Haiku 5.5 and Fable 5.2 answered in 2 to 5 seconds. A follow-up used the earlier messages. |
+| Research | One answer with two page reads. It named its sources and marked an old one. |
+| Coding on the working computer | One file with a self-check passed at once. A folder with two files and a `unittest` run was partial on the first two releases and passed after #542 and #546, in 39 seconds. |
+| Two chats at once | Both completed. |
+| Schedule | One run on the reviewed model. It was confirmed before a restart and ran at its time after it. |
+| Webhook | A signed event started one run. A wrong signature got 401 and a repeated delivery started nothing. By design the model does not see the event text. |
+| Bot | One Bot with a Claude model answered in its own chat. |
+| Stop | The turn stopped at once with no text. The next message in that chat worked. |
+| Restart | Two updates restarted the service. The sign-in, the consent, the schedule and the conversations stayed. No turn was running at the time. |
+| Model name | Every request that chose a model kept that choice. Jit refuses an answer from another model. |
+| Processes | No Claude process stayed after a turn. |
+| Secrets | A search of Jit's state, recovery data and logs found no sign-in link, code or token. |
+
+ChatGPT was at its plan limit during the check, so only its holds were tested. A message to a GPT model and a message without a chosen model both waited with the reason that the plan is used up. Nothing moved to Claude. A schedule and chats on Claude ran while ChatGPT waited.
+
+The check found these faults. All except the last three are fixed:
+
+- The running service dropped the sign-in link ([#541](https://github.com/chayapats/jit/pull/541)).
+- A write into a new folder failed, a refused write could not run again, and `python3 -m unittest` did not count as a test run ([#542](https://github.com/chayapats/jit/pull/542)).
+- A Thai request with "แปลง" (convert) was read as a translation, and a used-up ChatGPT plan showed a billing reason ([#542](https://github.com/chayapats/jit/pull/542)).
+- A task with two files ran out of physical reads ([#546](https://github.com/chayapats/jit/pull/546)).
+- Open: an optional helper without a free slot replaces the whole answer ([#543](https://github.com/chayapats/jit/issues/543)).
+- Open: a request that names the working computer first gets no tools ([#544](https://github.com/chayapats/jit/issues/544)).
+- Open: a new Bot stops existing schedules until the owner reviews them again ([#545](https://github.com/chayapats/jit/issues/545)). The first schedule of this check was refused for this reason.
+
+Not checked: a real plan limit on Claude, a sign-out on the installed host, a file reaction, a Bot group, and a ChatGPT answer beside Claude. Scripted tests cover them. The owner compares the plan usage and the usage credits in the Claude settings, because Jit does not read a charge.

@@ -1,5 +1,5 @@
 ---
-status: accepted by the owner on 2026-12-22, three slices implemented offline, no live evidence
+status: accepted by the owner on 2026-12-22, implemented and checked live on one installed host, decision to keep the lane on is open
 date: 2026-12-22
 scope: S16 H16-D02/D03/D04/D08, H16-R02/R03/R06/R07/R08, H16-AC01/06/07
 ---
@@ -187,7 +187,7 @@ The SDK is proprietary, so Jit never copies or redistributes it. It belongs to t
 | [CLAUDE16-01](https://github.com/chayapats/jit/issues/534) | Session adapter, sign-in, account binding and usage holds, proven offline | Implemented |
 | [CLAUDE16-02](https://github.com/chayapats/jit/issues/535) | Settings card and isolated launcher in the installed assistant | Implemented |
 | [CLAUDE16-03](https://github.com/chayapats/jit/issues/536) | Choose Claude for a chat or automatic work, with recipient review and no fallback | Implemented |
-| [CLAUDE16-04](https://github.com/chayapats/jit/issues/537) | Live check with the owner's own sign-in | Needs the owner |
+| [CLAUDE16-04](https://github.com/chayapats/jit/issues/537) | Live check with the owner's own sign-in | Checked. Sign-out and the owner's decision are open |
 
 ## Alternatives
 
@@ -208,4 +208,6 @@ On 2026-12-22 a disposable Linux x64 environment (emulated on arm64) ran the ins
 
 The first check on the installed host found that the running service dropped the sign-in link after CLAUDE16-03 joined both providers, so the owner could not sign in. The earlier tests read the link from the account service, or skipped it. The composed test and the browser test now require it. They also cover an owner who connects Claude while the ChatGPT plan is used up.
 
-Not verified: a real sign-in, a real plan limit report and a model answer from Anthropic. No step used the owner's account. No chat, routine or group has run on Claude outside the scripted tests.
+The owner then signed in on the installed host. Chat with all four models, research, a coding task, two chats at once, a schedule, a webhook, a Bot, Stop and two restarts worked with the real account. The real limit report passed Jit's checks. The [evidence record](../evidence/h16-qualification.md#live-check-of-the-claude-plan-lane) lists the results, the faults that were found and their fixes.
+
+Not verified live: a used-up Claude plan, a sign-out on the installed host, a file reaction, a Bot group, and ChatGPT and Claude answers side by side, because the ChatGPT plan was at its limit. Jit does not read a charge, so the owner compares the usage in the Claude settings. An answer proves that the lane works today. It does not prove that Anthropic permits it.
