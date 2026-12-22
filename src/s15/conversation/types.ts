@@ -271,7 +271,10 @@ export interface ConversationHarness<WorkContext> {
     work: WorkContext; request: ConversationRequest; signal: AbortSignal;
     history: readonly { role: "owner" | "assistant"; text: string }[];
     memory?: string | undefined;
+    /** Authority check for this turn. It keeps passing while a sent turn settles under an owner pause. */
     guard(payload: string): void;
+    /** Waits while the owner holds this work. Await it before a provider turn starts. */
+    resume?(): Promise<void>;
     previousPin?: string | undefined;
     continuationSection?: string | undefined;
     screenOutcomes?: readonly import("../../s16/computers/needs-you-types").ComputerScreenOutcome[] | undefined;

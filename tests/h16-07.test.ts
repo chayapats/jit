@@ -31,6 +31,36 @@ test("one direct answer, receipt replay and a fresh follow-up after restart with
   expect(f.service.policy.control.reservations(first.authority!.id)).toEqual([]);
 });
 
+test("an answer that arrives while paused is kept, and published once after the owner resumes", async () => {
+  const { f, config, hold, prompts } = await setup();
+  const gate = hold(), app = f.service.conversation;
+  const pending = f.chat("Hello there", "first");
+  await gate.entered.promise;
+  expect(app.controlWork(f.owner, "first", true, 0)).toEqual({ version: 1, state: "settling" });
+  gate.release.resolve();
+  while (!config.exited) await Bun.sleep(1);
+  await Bun.sleep(20);
+  const held = app.view(f.owner, "first");
+  expect(held).toMatchObject({ state: "running", code: null, result: null });
+  expect(app.workControl(held)).toEqual({ version: 1, state: "settling" });
+  app.controlWork(f.owner, "first", false, 1);
+  expect(await pending).toMatchObject({ state: "completed", code: null, result: config.reply });
+  expect(prompts).toHaveLength(1);
+  expect(config.launches).toBe(1);
+});
+
+test("Stop still ends an answer that is waiting under a pause", async () => {
+  const { f, config, hold } = await setup();
+  const gate = hold(), app = f.service.conversation;
+  const pending = f.chat("Hello there", "first");
+  await gate.entered.promise;
+  app.controlWork(f.owner, "first", true, 0);
+  gate.release.resolve();
+  while (!config.exited) await Bun.sleep(1);
+  app.stop(f.owner, "first");
+  expect(await pending).toMatchObject({ state: "stopped", result: null });
+});
+
 test("selecting an issue stays inert and an overreaching interpretation cannot open a workspace", async () => {
   const { f, config, prompts } = await setup();
   config.intent = "execute";
