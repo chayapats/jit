@@ -415,7 +415,7 @@ export async function composeS15(options: S15CompositionOptions) {
       const unfinished = new Set(['queued', 'running', 'held', 'proposed']);
       bots = new BotDirectory<OwnerActor>({ groupContract: !!options.codexChat, path: join(root, 'bots.sqlite'), installationId: options.installationId, create: options.create || created.includes('bots.sqlite'), now: clockNow, policy,
         main: { bot: options.conversation.bot, selection: options.conversation.selection }, configured: id => options.catalogs.current('bot', id),
-        selections: owner => { const current = policy.owner.current(owner); return chatRegistry.list().filter(r => current?.selections.some(s => equal(s, r.selection))).map(r => ({ selection: structuredClone(r.selection), label: `${modelName(r.modelId)} · ${effortName(r.selection.effort)}` })); },
+        selections: owner => { const current = policy.owner.current(owner); return chatRegistry.list().filter(r => current?.selections.some(s => equal(s, r.selection))).map(r => ({ selection: structuredClone(r.selection), label: `${modelName(r.modelId)} · ${effortName(r.selection.effort)}`, ...(options.codexChat?.offers?.(r.selection) === false ? { offered: false as const } : {}) })); },
         resources: owner => { const current = policy.owner.current(owner); if (!current) return []; return team.resources(owner).resources.filter(item => item.active && current.resources.some(r => r.id === item.id)).map(item => ({ id: item.id, label: item.label, kind: item.kind })).sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0); },
         routes: () => chatRegistry.list().map(r => ({ selection: structuredClone(r.selection), provider: r.provider, modelId: r.modelId })),
         conversations: {
@@ -828,8 +828,7 @@ export async function composeS15(options: S15CompositionOptions) {
       const models = new Map<string, string[]>();
       for (const r of options.codexChat?.selectable ? chatRegistry.list() : []) {
         if (r.availability === 'unavailable' && r.provider === options.conversation.route.provider || !selections.some(s => equal(s, r.selection))) continue;
-        const code = options.codexChat!.hold?.(r.selection)?.code;
-        if (code !== 'route_unavailable') models.set(r.modelId, [...models.get(r.modelId) ?? [], r.selection.effort]);
+        if (options.codexChat!.offers?.(r.selection) !== false) models.set(r.modelId, [...models.get(r.modelId) ?? [], r.selection.effort]);
       }
       return [...models].map(([model, efforts]) => ({ model, efforts }));
     };

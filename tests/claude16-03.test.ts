@@ -272,6 +272,41 @@ test("every hold names the next step and never moves the work to Codex", async (
   expect(f.state.turns).toBe(0);
 }, 60000);
 
+test("a Bot can pick only what the signed-in Claude Code reports, and keeps its choice while that is unknown", async () => {
+  const f = await start();
+  await f.enable();
+  const selection = (model: string, effort: string) => claudeRoutes().find(r => r.modelId === model && r.selection.effort === effort)!.selection;
+  const labels = async () => ((await f.read("bots")).selections as { label: string; offered?: false }[]).filter(item => item.label.startsWith("Claude") && item.offered !== false).map(item => item.label);
+  const draft = (selection: object | null, name = "Reader") => ({ contract: "s16-bot-draft/v1", name, responsibility: "Read drafts", selection, excluded: [], assignments: true });
+  const propose = (selection: object, name?: string) => f.request("bots/proposals", { draft: draft(selection, name) });
+  const accept = async (proposal: { id: string; proposalHash: string }) => f.request("bots/commands", { contract: "s16-bot-command/v1", requestId: "accept_" + proposal.id, kind: "bot.accept", proposalId: proposal.id, proposalHash: proposal.proposalHash });
+  const imported = async (modelId: string) => (await f.request("bots/imports", { export: { contract: "s16-bot-export/v1", name: "Copy", responsibility: "Read drafts", model: { provider: "claude", modelId, effort: "high" }, excluded: [], assignments: true, exportedAt: 1 } })).json();
+  // The scripted account reports Opus, Sonnet and Haiku. The rules name Fable too.
+  const offered = await labels();
+  expect(offered).toContain("Claude Opus 5.5 · High");
+  expect(offered.filter(label => label.includes("Fable"))).toEqual([]);
+  const refused = await propose(selection("claude-fable-5-2", "high"));
+  expect([refused.status, (await refused.json()).error]).toEqual([409, "selection_unavailable"]);
+  expect(await imported("claude-fable-5-2")).toMatchObject({ draft: { selection: null }, missing: ["claude · claude-fable-5-2"] });
+  expect(await imported(opus.model)).toMatchObject({ draft: { selection: selection(opus.model, "high") }, missing: [] });
+  // A used-up plan changes nothing about what the account offers.
+  f.script({ used: { all: 100 }, resetsAt: new Date(f.state.now + 30 * 60_000).toISOString() });
+  expect(await (await f.press("refresh")).json()).toMatchObject({ state: "quota" });
+  expect(await labels()).toEqual(offered);
+  const { bot } = await (await accept(await (await propose(selection(opus.model, "high"))).json())).json();
+
+  // Signed out, Jit does not know the list. The Bot keeps its model and its owner can still rename it.
+  await f.press("logout");
+  expect(await labels()).toEqual([]);
+  expect((await propose(selection(opus.model, "high"), "Second")).status).toBe(409);
+  expect((await f.read("bots/" + bot.id)).bot).toMatchObject({ selectionUnavailable: false, selectionLabel: "Claude Opus 5.5 · High" });
+  const edit = await (await f.request("bots/proposals", { botId: bot.id, expectedRevision: bot.revision, draft: draft(bot.selection, "Editor") })).json();
+  expect((await accept(edit)).status).toBe(200);
+  const update = (selection: object) => f.request("bots/commands", { contract: "s16-bot-command/v1", requestId: "update_" + JSON.stringify(selection).length, kind: "bot.update", botId: bot.id, expectedRevision: bot.revision + 1, name: "Editor", responsibility: "Read", selection, assignments: true });
+  expect((await update(selection(sonnet.model, "medium"))).status).toBe(409);
+  expect((await update(bot.selection)).status).toBe(200);
+}, 60000);
+
 test("another account needs its own consent, and the same account keeps it and its answers", async () => {
   const f = await start();
   await f.enable();

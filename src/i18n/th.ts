@@ -6723,7 +6723,7 @@ export const th = {
   "s16.bots.claudeRecipient": "เมื่อใช้ Claude บอตนี้จะส่งแชต รวมถึงไฟล์ บันทึก หน้าเว็บ แอปที่เชื่อมต่อ และภาพหน้าจอที่ใช้ทำงาน ให้ Anthropic",
   "s16.groups.claude": "{names}: ใช้ Claude ข้อความของกลุ่มที่บอตเห็นจะส่งให้ Anthropic",
   "s16.bots.modelUnavailable": "รุ่น AI ที่เลือกไว้ใช้ไม่ได้แล้ว เลือกรุ่นอื่นหรือใช้รุ่นที่ระบบตั้งไว้",
-  "s16.bots.modelUnavailableChoice": "รุ่นนี้ใช้ไม่ได้แล้ว",
+  "s16.bots.modelUnavailableChoice": "ตอนนี้ใช้รุ่นนี้ไม่ได้",
   "s16.models.title": "รุ่น AI และการใช้งาน",
   "s16.models.pinHint": "ตัวเลือกนี้ pin route, model และ effort สำหรับงานใหม่ งานที่กำลังรันจะใช้ pin เดิมต่อ",
   "s16.models.loadFailed": "รีเฟรชข้อมูลโมเดลไม่สำเร็จ",

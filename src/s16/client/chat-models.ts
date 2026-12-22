@@ -5,6 +5,7 @@ export const chatEfforts = ["low", "medium", "high", "xhigh", "max", "ultra"] as
 const name = /^(?:gpt-\d+(?:\.\d+)?-(?:sol|astra|luna|terra)|claude-(?:opus|sonnet|haiku|fable)-\d+(?:-\d+)?)$/;
 /** The company that receives a message sent with this model. */
 export type ChatProvider = "codex" | "claude";
+/** Whether a model name belongs to Claude. Every other name in a chat choice is a ChatGPT model. */
 export const claudeModel = (id: string) => id.startsWith("claude-");
 /** The one route of every Claude selection, for example the one saved with a Bot. */
 export const claudeRouteId = "claude_route";

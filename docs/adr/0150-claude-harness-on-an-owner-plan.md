@@ -103,13 +103,13 @@ Work needs both. If the rules no longer name Anthropic, or are older than the co
 
 A second press changes nothing. Signing out stops the work but leaves Anthropic in the rules. No command takes it out, because an answer stays readable only while the rules name every company that it was sent to. Removal would hide all earlier Claude answers for good. The rules keep their own expiry, so Claude work also stops then, until the owner confirms the workspace again. That renewal neither adds nor removes Claude. A renewal with the same ChatGPT account keeps the earlier expiry, also after ChatGPT changes its model list, so earlier answers stay readable.
 
-Jit offers `claude-opus-5-5`, `claude-sonnet-5-5`, `claude-haiku-5-5` and `claude-fable-5-2` by exact name, and only the models and effort levels that the signed-in Claude Code reports.
+Jit offers `claude-opus-5-5`, `claude-sonnet-5-5`, `claude-haiku-5-5` and `claude-fable-5-2` by exact name, and only the models and effort levels that the signed-in Claude Code reports. This holds for a chat, a Bot and a routine, also while the plan is used up. During a sign-out Jit does not know the list. It then offers no Claude model for something new, and a stored choice stays where it is.
 
 ### Review before a chat changes company
 
 A message carries the earlier messages of its conversation. When a different company would answer than last time, the service refuses the message with `409 anthropic_review_required` or `409 openai_review_required`. Nothing is stored and nothing is sent. The owner confirms the company, and the same message goes through. The review applies in both directions.
 
-- In a Bot group, only the first use of a company asks. Each Bot there has its own model.
+- In a Bot group, only the first use of a company asks. Each Bot there has its own model. A message that names a member with `@` needs only that member's account.
 - A new chat that starts on Claude does not ask, because it has no earlier messages. The consent after the sign-in covers it. This is a narrow reading of decision 1.
 - A schedule, webhook or file reaction does not ask at each run. The owner confirmed the model with the item. Such a run reads only the earlier messages that its own company already had, and skips the rest of the conversation.
 - If a Bot's model moves to the other company while Jit reads a message, the message is held with `recipient_review_required`.

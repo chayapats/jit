@@ -46,6 +46,8 @@ export interface CodexChatHost {
   hold?(selection: Selection): ModelHold | null;
   /** The same answer before automatic work spends a run, from a recent account report. */
   preflight?(selection: Selection): ModelHold | null;
+  /** Whether the owner may pick this choice for something new. A stored choice stays where it is and waits. */
+  offers?(selection: Selection): boolean;
   /** Other providers that the owner can add to the same rules, whether or not their sign-in is present now. */
   partners?: readonly { recipient: Ref; route: Ref }[];
   /** An explicitly adopted per-attempt ceiling for repository work, including repairs. */

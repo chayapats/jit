@@ -23,6 +23,7 @@ export interface ClaudeAccountView {
 }
 /** What navigation and the composer need to know. The settings card reads the account itself. */
 export type ClaudeCapability = { available: true } & Pick<ClaudeAccountView, "state" | "resetsAt" | "chat" | "choices" | "limited">;
+/** Project the settings view for the bootstrap. It leaves out the account email and the command revision. */
 export const claudeCapability = ({ state, resetsAt, chat, choices, limited }: Omit<ClaudeAccountView, "revision" | "email">): ClaudeCapability =>
   ({ available: true, state, ...(resetsAt ? { resetsAt } : {}), ...(chat === undefined ? {} : { chat }), ...(choices ? { choices } : {}), ...(limited ? { limited } : {}) });
 /** True when the owner allowed Claude and its sign-in is in place. A used-up limit does not change that. */

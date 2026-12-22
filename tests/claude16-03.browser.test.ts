@@ -198,4 +198,59 @@ for (const [name, engine, executablePath] of [["Chromium", chromium, process.env
     await page.locator(".bot-proposal").getByText(t("s16.bots.claudeRecipient")).waitFor();
     await shot("bot-proposal");
   }), 90_000);
+
+  run(`a group message goes to the Bot it names, whatever the lead's account needs, in ${name}`, () => open("en", 375, async ({ f, page, t, go }) => {
+    await f.enable();
+    const reader = await f.bot("Reader", opus), draft = page.locator("#message"), review = page.locator("#recipient-review");
+    const send = async (text: string) => { await draft.fill(text); await draft.press("Enter"); };
+    const claude = await f.group("Claude leads", [reader.id, "jit"]), codex = await f.group("ChatGPT leads", ["jit", reader.id]);
+    f.script({ answer: "From Claude" });
+    await f.press("logout");
+    await go(`/s16/chat/${claude.id}`);
+    // Without a name the lead answers, so its account comes first and the draft stays.
+    await send("Hello");
+    await page.locator("#claude-settings").getByRole("button", { name: t("s16.claude.start"), exact: true }).waitFor();
+    await page.keyboard.press("Escape");
+    expect(await draft.inputValue()).toBe("Hello");
+    await send("@jit Hello");
+    await page.getByText("Synthetic answer").waitFor({ timeout: 15000 });
+
+    await f.signIn();
+    const { revision } = await f.read("codex-account");
+    expect((await f.request("codex-account", { action: "logout", revision })).status).toBe(200);
+    await go(`/s16/chat/${codex.id}`);
+    await send(`@${reader.id} Hello`);
+    await page.getByText("From Claude").waitFor({ timeout: 15000 });
+    expect(await review.count()).toBe(0);
+    // The named Bot's own account still decides, and its message says what to do.
+    await send("@jit Hello");
+    await review.getByRole("button", { name: t("s16.recipient.send", { company: "OpenAI" }), exact: true }).click();
+    await page.getByRole("button", { name: t("s16.harness.open"), exact: true }).waitFor({ timeout: 15000 });
+  }), 60_000);
+
+  run(`a new chat from the review keeps the Bot in ${name}`, () => open("en", 375, async ({ f, page, t, go }) => {
+    await f.enable();
+    const reader = await f.bot("Reader", sol), draft = page.locator("#message"), review = page.locator("#recipient-review");
+    f.script({ answer: "From Claude" });
+    await go("/s16/bots");
+    await page.locator(".bot-card", { hasText: "Reader" }).click();
+    await page.getByRole("button", { name: t("s16.bots.chat"), exact: true }).click();
+    await draft.fill("Hello");
+    await draft.press("Enter");
+    await page.getByText("Synthetic answer").waitFor({ timeout: 15000 });
+    const before = page.url();
+    await f.moveBot(reader.id, opus);
+    await go(new URL(before).pathname);
+    await draft.fill("And now?");
+    await draft.press("Enter");
+    await review.getByRole("button", { name: t("s16.recipient.fresh"), exact: true }).click();
+    await page.waitForURL(url => url.href !== before);
+    expect(await draft.inputValue()).toBe("And now?");
+    expect(await page.locator(".chat-title").innerText()).toContain("Reader");
+    await draft.press("Enter");
+    await page.getByText("From Claude").waitFor({ timeout: 15000 });
+    const { conversation } = await f.read("conversations/" + new URL(page.url()).pathname.split("/").at(-1));
+    expect(conversation.rows).toHaveLength(1);
+    expect(JSON.stringify(f.turns().at(-1)!.prompt)).not.toContain("Synthetic answer");
+  }), 60_000);
 }

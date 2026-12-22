@@ -122,6 +122,8 @@ export function openClaudeChat(options: {
         concurrency: 2, limits: { ...limits.work }, parentReserve: { ...limits.parent } };
     },
     hold(selection) { const own = find(selection); return own ? hold(own) : null; },
+    /** The same pairs as in the owner's model picker: only what the signed-in Claude Code reports, also while its plan is used up. */
+    offers(selection) { const own = find(selection); return !own || ready() && !!account.offered().models.get(own.modelId)?.includes(selection.effort); },
     preflight(selection) {
       const own = find(selection);
       if (!own) return null;

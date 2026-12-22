@@ -3,6 +3,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { HostClock } from "schway/host";
 import type { PublicReader } from "../../src/s16/assistant/web";
+import { effortName, modelName } from "../../src/s16/client/chat-models";
 import type { scriptedClaude } from "./claude-account";
 import type { ChatScript, ChatTurnRecord } from "./claude-cli";
 import { trialFixture } from "./h16-owner-trial";
@@ -33,7 +34,26 @@ export async function claudeChat(cli: ReturnType<typeof scriptedClaude>, options
   if (options.workspace !== false && !(await f.request("codex-account", { action: "enableWorkspace", revision })).ok) throw Error("workspace");
   const card = async () => read("claude-account");
   const press = async (action: string, extra: object = {}) => f.request("claude-account", { action, revision: (await card()).revision, ...extra });
+  /** Review one Bot profile and accept it, as the owner does on the Bots page. */
+  const profile = async (name: string, choice: { model: string; effort: string }, edit: object = {}) => {
+    const { selection } = (await read("bots")).selections.find((item: { label: string }) => item.label === `${modelName(choice.model)} · ${effortName(choice.effort)}`);
+    const draft = { contract: "s16-bot-draft/v1", name, responsibility: "Review drafts", selection, excluded: [], assignments: true };
+    const proposal = await (await f.request("bots/proposals", { ...edit, draft })).json();
+    const { bot } = await (await f.request("bots/commands", { contract: "s16-bot-command/v1", requestId: "accept_" + proposal.id, kind: "bot.accept", proposalId: proposal.id, proposalHash: proposal.proposalHash })).json();
+    return bot as { id: string; name: string; revision: number };
+  };
   return Object.assign(f, {
+    bot: (name: string, choice: { model: string; effort: string }) => profile(name, choice),
+    async moveBot(botId: string, choice: { model: string; effort: string }) {
+      const { bot } = await read("bots/" + botId);
+      return profile(bot.name, choice, { botId, expectedRevision: bot.revision });
+    },
+    /** The first member leads. */
+    async group(name: string, members: string[]): Promise<{ id: string }> {
+      const change = { id: null, revision: 0, name, members, lead: members[0], archived: false, share: null };
+      const { hash } = await (await f.request("groups/preview", change)).json();
+      return (await f.request("groups/confirm", { change, hash, requestId: name.replaceAll(" ", "_") })).json();
+    },
     script, card, press, read,
     /** Set `claude` to false before a restart to start without Claude Code. */ installed,
     /** Every turn that reached the scripted model, oldest first. */

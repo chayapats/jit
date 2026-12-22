@@ -526,7 +526,10 @@ function App() {
     } finally { setSending(false); }
   }
   /** Moves the composer text into a fresh, independent conversation instead of steering the running work. */
-  function separateConversation() { const text = draft.text, next = uid(); change(conversation, current => ({ ...current, text: "" })); setDrafts(current => ({ ...current, [next]: { ...empty(), text } })); navigate(next); requestAnimationFrame(() => composer.current?.focus()); }
+  function separateConversation() { const text = draft.text, next = uid(); change(conversation, current => ({ ...current, text: "" }));
+    // The same Bot answers there. A group has its own chat, so its text goes to the main Bot.
+    if (currentBot && !snapshot?.groupName) setChosenBot(current => ({ ...current, [next]: currentBot.id }));
+    setDrafts(current => ({ ...current, [next]: { ...empty(), text } })); navigate(next); requestAnimationFrame(() => composer.current?.focus()); }
   /** Puts an unapplied steer back into the composer; the owner decides whether to send it. */
   function reuseSteer(item: ConversationSteer) { change(conversation, current => ({ ...current, text: item.text })); requestAnimationFrame(() => composer.current?.focus()); }
   /** Take a refused message back into the composer and ask. True when the refusal was only about who receives this chat. */
@@ -561,12 +564,16 @@ function App() {
         return;
       }
     }
+    // In a group, a leading @ can name a member that uses another account. Only the service knows which one, so it checks that account.
+    const addressed = !!snapshot?.groupName && draft.text.trimStart().startsWith("@");
+    if (addressed && assistant && !workspaceReady) { reviewWorkspace(); return; }
     // Signing in is separate from sending. Preserve the unsent draft for the owner to review.
-    if (needsAccount) { openAccount(); return; }
+    if (needsAccount && !addressed) { openAccount(); return; }
     // One send at a time, held from the Bot binding through the message submission: a second press cannot start it twice.
     sendLock.current = true; setSending(true);
     try {
-      if (onClaude) {
+      if (addressed) { /* The service holds the message when the named Bot's account is not ready. */ }
+      else if (onClaude) {
         const current = await client.claudeAccount();
         if (handoffView !== viewTurn.current || handoffPrivacy !== privacyEpoch.current || id !== target.current) return;
         updateClaude(current);

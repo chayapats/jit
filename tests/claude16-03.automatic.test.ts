@@ -272,12 +272,7 @@ test("a webhook and a new file version start a Claude run whose input stays data
 
 test("a Bot group sends a member's work to Claude only after its own review, and never across providers", async () => {
   const { f } = await start();
-  const selection = claudeRoutes().find(r => r.modelId === opus.model && r.selection.effort === "high")!.selection;
-  const proposal = await (await f.request("bots/proposals", { draft: { contract: "s16-bot-draft/v1", name: "Reviewer", responsibility: "Review drafts", selection, excluded: [], assignments: true } })).json();
-  const { bot } = await (await f.request("bots/commands", { contract: "s16-bot-command/v1", requestId: uid(), kind: "bot.accept", proposalId: proposal.id, proposalHash: proposal.proposalHash })).json();
-  const change = { id: null, revision: 0, name: "Editors", members: ["jit", bot.id], lead: "jit", archived: false, share: null };
-  const { hash } = await (await f.request("groups/preview", change)).json();
-  const room = await (await f.request("groups/confirm", { change, hash, requestId: "room" })).json();
+  const bot = await f.bot("Reviewer", opus), room = await f.group("Editors", ["jit", bot.id]);
   const say = async (text: string, id: string, extra: object = {}) => {
     const sent = await f.send(text, id, undefined, extra, room.id);
     if (!sent.ok) return (await sent.json()).error;

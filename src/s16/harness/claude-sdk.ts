@@ -22,7 +22,9 @@ export type ClaudeMessage = { session_id?: string; parent_tool_use_id?: string |
   | { type: "user" | "tool_progress" | "tool_use_summary" }
   | { type: "result"; subtype: string; is_error: boolean; terminal_reason?: string; stop_reason: string | null; structured_output?: unknown });
 
+/** One part of a message to Claude Code: the prepared prompt, or one screen image that Jit read for it. */
 export type ClaudeContent = { type: "text"; text: string } | { type: "image"; source: { type: "base64"; media_type: string; data: string } };
+/** The single message that starts a turn. Plain text is the usual form. Parts are only for a turn with an image. */
 export interface ClaudeUserMessage { type: "user"; message: { role: "user"; content: string | ClaudeContent[] }; parent_tool_use_id: null; session_id: string; }
 
 /** One live process. The usage call is marked experimental by Anthropic, so its answer stays unparsed here. */
