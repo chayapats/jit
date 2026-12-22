@@ -120,6 +120,27 @@ test("workspace tasks run shell and filesystem tools only on the admitted workin
   } finally { await f.close(); }
 }, 20000);
 
+test("a coding task with two files and a test run fits the read bound of its tool calls", async () => {
+  const { f, script } = await chatFixture(undefined, { tune(options) {
+    const parent = { turns: 1, activeMs: 20000, inputBytes: 65536, outputBytes: 16384, tools: 8 };
+    return { ...options, codexChat: { ...options.codexChat!, assistant: {
+      reader: { lookup: async () => null }, fileResource: "computer", workspaceReady: () => true },
+      delegation: { parent, child: parent } } };
+  } });
+  try {
+    const files = ["slug.py", "test_slug.py"];
+    script.calls = [...files.map(path => ({ tool: "write", arguments: { path, content: "pass" } })), ...files.map(path => ({ tool: "read", arguments: { path } })),
+      { tool: "bash", arguments: { command: "python3 -m unittest" } }];
+    const row = await f.chat("Create slug.py and test_slug.py in the VM, then run the unit tests", "coding");
+    expect(row.evidence.map(item => [item.tool, item.isError])).toEqual([["write", false], ["write", false], ["read", false], ["read", false], ["bash", false]]);
+    expect({ state: row.state, code: row.code }).toEqual({ state: "completed", code: null });
+    // Every physical read still counts, and the bound stays finite.
+    const work = f.service.policy.work.guard(f.service.policy.control.bindWork(row.authority!.id)), calls = row.authority!.limits.toolCalls;
+    expect(f.vmCalls.filter(op => !["write", "spawn"].includes(op)).length).toBeGreaterThan(calls);
+    expect(work.readLimit).toBe(calls * 7);
+  } finally { await f.close(); }
+}, 20000);
+
 test("freshness of the working display is not a request to search or disclose it", () => {
   for (const message of [
     "Read the latest screenshot on the working computer and tell me the score",
