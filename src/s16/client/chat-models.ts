@@ -4,7 +4,10 @@ export interface ChatModel { model: string; efforts: string[] }
 export const chatEfforts = ["low", "medium", "high", "xhigh", "max", "ultra"] as const;
 const name = /^(?:gpt-\d+(?:\.\d+)?-(?:sol|astra|luna|terra)|claude-(?:opus|sonnet|haiku|fable)-\d+(?:-\d+)?)$/;
 /** The company that receives a message sent with this model. */
+export type ChatProvider = "codex" | "claude";
 export const claudeModel = (id: string) => id.startsWith("claude-");
+/** The one route of every Claude selection, for example the one saved with a Bot. */
+export const claudeRouteId = "claude_route";
 
 /** Accept only a closed, finite list projected from the protected catalog. */
 export function chatModels(value: unknown): value is ChatModel[] {

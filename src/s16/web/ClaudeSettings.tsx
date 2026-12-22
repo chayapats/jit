@@ -1,15 +1,16 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import type { ClaudeAccountView } from "../client/claude-account";
 import { JitClientError, type JitClient } from "../client/client";
-import type { Copy } from "./copy";
+import { modelName } from "../client/chat-models";
+import { shortTime, type Copy } from "./copy";
 import { Icon, JitBloom } from "./icons";
 
-type Props = { client: JitClient; t: Copy; onFailure(error: unknown): void; onState(view: ClaudeAccountView): void; onClose(): void };
-type Action = "start" | "code" | "cancel" | "refresh" | "logout" | "creditsOff" | "reconnect";
-type Problem = "failed" | "incomplete" | "refused";
+type Props = { client: JitClient; t: Copy; onFailure(error: unknown): void; onState(view: ClaudeAccountView): void; onWorkspace(): void; onClose(): void };
+type Action = "start" | "code" | "cancel" | "refresh" | "logout" | "creditsOff" | "reconnect" | "enableChat";
+type Problem = "failed" | "incomplete" | "refused" | "needsWorkspace";
 
 /** The link and the one-time code live only in this open modal. Reopening reads the state and never starts a sign-in. */
-export function ClaudeSettings({ client, t, onFailure, onState, onClose }: Props) {
+export function ClaudeSettings({ client, t, onFailure, onState, onWorkspace, onClose }: Props) {
   const dialog = useRef<HTMLDialogElement>(null), heading = useRef<HTMLHeadingElement>(null);
   const [view, setView] = useState<ClaudeAccountView | null>(null);
   const [running, setRunning] = useState<Action | "read" | null>("read");
@@ -63,6 +64,7 @@ export function ClaudeSettings({ client, t, onFailure, onState, onClose }: Props
     } catch (error) {
       if (request.current !== controller) return;
       if (error instanceof JitClientError && error.code === "claude_code_incomplete") return setProblem("incomplete");
+      if (error instanceof JitClientError && error.code === "workspace_required") return setProblem("needsWorkspace");
       setView(null);
       setCode("");
       if (error instanceof JitClientError && (error.status === 401 || error.status === 403)) { onFailure(error); onClose(); }
@@ -74,8 +76,8 @@ export function ClaudeSettings({ client, t, onFailure, onState, onClose }: Props
   }
   function submit(event: FormEvent) { event.preventDefault(); void run("code"); }
   const title = state === "pending" ? "s16.codex.finish" : state === "connected" ? "s16.claude.ready" : "s16.claude.title";
-  const status = problem === "failed" ? "s16.codex.retryHint" : problem === "refused" ? "s16.claude.refused" : !view ? "s16.common.loading"
-    : state === "pending" && !view.signInUrl ? "s16.claude.pendingElsewhere" : view.confirmCredits ? "s16.claude.creditsUnknown" : `s16.claude.${view.state}` as const;
+  const status = problem === "failed" ? "s16.codex.retryHint" : problem === "refused" ? "s16.claude.refused" : problem === "needsWorkspace" ? "s16.claude.needsWorkspace" : !view ? "s16.common.loading"
+    : state === "pending" && !view.signInUrl ? "s16.claude.pendingElsewhere" : view.confirmCredits ? "s16.claude.creditsUnknown" : state === "connected" && view.chat ? "s16.claude.enabled" : `s16.claude.${view.state}` as const;
   const again = state === "expired" || state === "changed";
   return <dialog id="claude-settings" ref={dialog} aria-labelledby="claude-title" className="account-sheet"
     onCancel={event => { event.preventDefault(); onClose(); }}
@@ -86,7 +88,12 @@ export function ClaudeSettings({ client, t, onFailure, onState, onClose }: Props
       <h2 id="claude-title" ref={heading} tabIndex={-1}>{t(title)}</h2>
       <p role="status">{t(status)}</p>
       {view?.email && <p className="account-email">{view.email}</p>}
-      {view?.resetsAt && <p>{t("s16.claude.resets", { time: new Date(view.resetsAt).toLocaleString(document.documentElement.lang || undefined, { dateStyle: "medium", timeStyle: "short" }) })}</p>}
+      {view?.resetsAt && <p>{t("s16.claude.resets", { time: shortTime(view.resetsAt) })}</p>}
+      {view?.limited?.map(row => <p key={row.model}>{t("s16.claude.limited", { model: modelName(row.model) })}{row.resetsAt && <> · {t("s16.claude.resets", { time: shortTime(row.resetsAt) })}</>}</p>)}
+      {view?.chat !== undefined && <p className="account-note">{t("s16.claude.consent")}</p>}
+      {view?.chat === false && (problem === "needsWorkspace"
+        ? <button type="button" className="account-primary" onClick={onWorkspace}>{t("s16.assistant.enable")}</button>
+        : <button type="button" className="account-primary" disabled={busy} onClick={() => void run("enableChat")}>{t(running === "enableChat" ? "s16.claude.allowing" : "s16.claude.allow")}</button>)}
       {state === "pending" && <>
         {view?.signInUrl && <a className="account-primary" href={view.signInUrl} target="_blank" rel="noreferrer noopener">{t("s16.claude.open")} <Icon name="external" /></a>}
         <form className="account-form" onSubmit={submit}>

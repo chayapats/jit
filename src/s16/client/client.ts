@@ -1,5 +1,5 @@
-import { chatModels, type ChatChoice } from "./chat-models";
-import { claudeAccountView, claudeStates, type ClaudeAccountCommand, type ClaudeAccountView } from "./claude-account";
+import { chatModels, type ChatChoice, type ChatProvider } from "./chat-models";
+import { claudeAccountView, isClaudeCapability, type ClaudeAccountCommand, type ClaudeAccountView } from "./claude-account";
 import { accountView, codexStates, type CodexAccountCommand, type CodexAccountView } from "./codex-account";
 import { ownerExportLimits, ownerExportSections, parseOwnerExportRequest, validateOwnerExport, type OwnerExport, type OwnerExportRequest } from './owner-export';
 import { workingStateManifest, workingStateImport, workingStateView, type WorkingStateManifest, type WorkingStateImport, type WorkingStateView } from "./working-state";
@@ -92,9 +92,7 @@ export class JitClient {
     if (account !== undefined && (!record(account) || account.available !== true ||
         account.state !== undefined && !codexStates.some(state => state === account.state) ||
         Object.keys(account).some(key => key !== "available" && key !== "state"))) return invalid();
-    const claude = data.capabilities.claudeAccount;
-    if (claude !== undefined && (!record(claude) || claude.available !== true || !claudeStates.some(state => state === claude.state) ||
-        "choices" in claude && !chatModels(claude.choices) || Object.keys(claude).some(key => !["available", "state", "choices"].includes(key)))) return invalid();
+    if (data.capabilities.claudeAccount !== undefined && !isClaudeCapability(data.capabilities.claudeAccount)) return invalid();
     if (data.capabilities.dataExport !== undefined) {
       const capability = data.capabilities.dataExport;
       if (!record(capability) || capability.available !== true || capability.contract !== 's16-owner-export/v1' || !Array.isArray(capability.sections) || !capability.sections.length || new Set(capability.sections).size !== capability.sections.length || !capability.sections.every(section => ownerExportSections.some(known => known === section)) || !record(capability.limits) || Object.keys(capability.limits).length !== Object.keys(ownerExportLimits).length || !Object.entries(ownerExportLimits).every(([key, value]) => (capability.limits as Record<string, unknown>)[key] === value)) return invalid();
@@ -310,20 +308,22 @@ export class JitClient {
     return record(value) && value.id === expectedId && value.conversationId === conversationId && ['capturing', 'processing', 'ready', 'cancelled', 'failed', 'unknown', 'expired'].includes(String(value.state)) && count(value.recordingEndsAt) && count(value.expiresAt) && (value.recordingEndsAt as number) <= (value.expiresAt as number) && count(value.maxDurationMs) && (value.maxDurationMs as number) <= 60000;
   }
   /** Creates one local immutable send identity; callers retain this command through response loss. */
-  prepareMessage(conversationId: string, text: string, files: readonly FileReference[] = [], choice?: ChatChoice, publicQuery = false): ClientMessage {
+  prepareMessage(conversationId: string, text: string, files: readonly FileReference[] = [], choice?: ChatChoice, publicQuery = false, reviewed?: ChatProvider): ClientMessage {
     id(conversationId);
+    // The owner's press in the review dialog. The service compares it with the provider that it is about to use.
+    const base = { conversationId, text, continuation: null, ...(reviewed ? { reviewed } : {}) };
     if (typeof text !== "string" || (!text.trim() && (!files.length || text !== "")) || new TextEncoder().encode(text).length > 16384) throw new JitClientError("invalid_text", null, "not_sent");
     if (publicQuery && (!choice || files.length || text.length > 280)) throw new JitClientError("invalid_body", null, "not_sent");
     if (choice && !chatModels([{ model: choice.model, efforts: [choice.effort] }])) throw new JitClientError("selection_pinned", null, "not_sent");
     if (choice && !files.length) {
-      return Object.freeze({ contract: "s16-selected-chat/v1", requestId: crypto.randomUUID().replaceAll("-", ""), conversationId,
-        text, continuation: null, ...(publicQuery ? { web: "public-query/v1" as const } : {}), choice: Object.freeze({ model: choice.model, effort: choice.effort }) });
+      return Object.freeze({ contract: "s16-selected-chat/v1", requestId: crypto.randomUUID().replaceAll("-", ""), ...base,
+        ...(publicQuery ? { web: "public-query/v1" as const } : {}), choice: Object.freeze({ model: choice.model, effort: choice.effort }) });
     }
     if (files.length) {
       if (files.length > 8 || new Set(files.map(file => file.id)).size !== files.length || files.some(file => !identifier(file.id) || !/^[a-f0-9]{64}$/.test(file.sha256))) throw new JitClientError("invalid_file_metadata", null, "not_sent");
-      return Object.freeze({ contract: "s16-conversation/v2", requestId: crypto.randomUUID().replaceAll("-", ""), conversationId, text, continuation: null, ...(choice ? { choice: Object.freeze({ model: choice.model, effort: choice.effort }) } : {}), files: Object.freeze(files.map(file => Object.freeze({ ...file }))) });
+      return Object.freeze({ contract: "s16-conversation/v2", requestId: crypto.randomUUID().replaceAll("-", ""), ...base, ...(choice ? { choice: Object.freeze({ model: choice.model, effort: choice.effort }) } : {}), files: Object.freeze(files.map(file => Object.freeze({ ...file }))) });
     }
-    return Object.freeze({ contract: "s15-conversation/v1", requestId: crypto.randomUUID().replaceAll("-", ""), conversationId, text, continuation: null });
+    return Object.freeze({ contract: "s15-conversation/v1", requestId: crypto.randomUUID().replaceAll("-", ""), ...base });
   }
   /** Explicitly sends the retained command once. Duplicate recovery uses this same ID and exact body. */
   async send(command: ClientMessage, signal?: AbortSignal): Promise<ClientReceipt> {
@@ -853,7 +853,7 @@ export class JitClient {
   /** Current review-sheet choices from live standing policy. */
   async routineOptions(signal?: AbortSignal): Promise<ClientRoutineOptions> {
     const data = await this.call("/routines/options", "GET", undefined, signal);
-    if (!record(data) || data.contract !== "s16-routine-options/v1" || typeof data.available !== "boolean" || !Array.isArray(data.purposes) || !Array.isArray(data.resources)) return invalid();
+    if (!record(data) || data.contract !== "s16-routine-options/v1" || typeof data.available !== "boolean" || !Array.isArray(data.purposes) || !Array.isArray(data.resources) || data.models !== undefined && !chatModels(data.models)) return invalid();
     return data as unknown as ClientRoutineOptions;
   }
   /** Server-computed review of an unsaved draft. It stores nothing and grants nothing. */

@@ -4,6 +4,9 @@ import { suggestedChoice } from "../client/reasoning";
 import { ChatModelPicker, readChatChoice } from "./ChatModelPicker";
 import { HarnessNotice } from "./HarnessNotice";
 import { ClaudeSettings } from "./ClaudeSettings";
+import { RecipientReview } from "./RecipientReview";
+import { claudeModel, type ChatProvider } from "../client/chat-models";
+import { claudeCapability, claudeLimit, claudeReady, type ClaudeAccountView } from "../client/claude-account";
 import { CodexSettings } from "./CodexSettings";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
@@ -139,19 +142,32 @@ function App() {
   const [reviewWork, setReviewWork] = useState(false);
   const webSheet = useRef<HTMLDialogElement>(null);
   const [terms, setTerms] = useState("");
-  const choices = textOnly || assistant ? boot?.capabilities.harnessChat?.choices : undefined;
+  // Each provider keeps its own list. The automatic choice and every default come from ChatGPT, so Claude runs only when the owner picks it.
+  const codexChoices = textOnly || assistant ? boot?.capabilities.harnessChat?.choices : undefined;
+  const claudeChoices = assistant ? claude?.choices : undefined;
+  const choices = claudeChoices ? [...codexChoices ?? [], ...claudeChoices] : codexChoices;
   const [preferredChoice, setPreferredChoice] = useState(readChatChoice);
   const picked = (draft.pending?.contract === "s16-selected-chat/v1" ? draft.pending.choice : undefined) ??
-    (assistant && workspaceReady ? suggestedChoice(choices ?? [], preferredChoice, draft.text,
+    (assistant && workspaceReady ? suggestedChoice(codexChoices ?? [], preferredChoice, draft.text,
       draft.chips.length, rows.at(-1)?.state === "partial") : preferredChoice ?? rows.findLast(row => row.choice)?.choice) ??
-    (choices?.[0] ? { model: choices[0].model, effort: choices[0].efforts[0]! } : undefined);
-  const needsAccount = harnessChat && account?.available && account.state && account.state !== "connected";
+    (codexChoices?.[0] ? { model: codexChoices[0].model, effort: codexChoices[0].efforts[0]! } : undefined);
+  /** A chat that waits for the owner to confirm which company receives it. Its draft stays in the composer. */
+  const [recipient, setRecipient] = useState<{ provider: ChatProvider; query?: string | undefined } | null>(null);
   function openCodexSettings() { setMenu(false); setReviewWork(false); setAccountOpen(true); }
   function reviewWorkspace() { openCodexSettings(); setReviewWork(account?.state === "connected" && !workspaceReady); }
+  function openClaudeSettings() { setMenu(false); setClaudeOpen(true); }
+  function updateClaude(view: ClaudeAccountView) {
+    setBoot(current => {
+      if (!current?.capabilities.claudeAccount) return current;
+      const { harnessChat: harness } = current.capabilities;
+      return { ...current, capabilities: { ...current.capabilities, claudeAccount: claudeCapability(view),
+        ...(harness?.assistant ? { harnessChat: { ...harness, workspace: harness.workspace === true || view.chat === true } } : {}) } };
+    });
+  }
   function updateAccount({ state, choices, workspace }: import("../client/codex-account").CodexAccountView) {
     setBoot(current => current?.capabilities.codexAccount?.available ?
       { ...current, capabilities: { ...current.capabilities, codexAccount: { available: true, state },
-        ...(current.capabilities.harnessChat?.assistant ? { harnessChat: { steering: "follow_up" as const, assistant: true as const, workspace: state === "connected" && !!workspace, ...(choices ? { choices } : {}) } } : current.capabilities.harnessChat?.textOnly ? { harnessChat: { steering: "follow_up" as const,
+        ...(current.capabilities.harnessChat?.assistant ? { harnessChat: { steering: "follow_up" as const, assistant: true as const, workspace: state === "connected" && !!workspace || claudeReady(current.capabilities.claudeAccount), ...(choices ? { choices } : {}) } } : current.capabilities.harnessChat?.textOnly ? { harnessChat: { steering: "follow_up" as const,
           textOnly: true as const, ...(choices ? { choices } : {}) } } : {}) } } : current);
   }
   const steerMode = !!draft.pendingSteer || !!steering && !draft.chips.length && !pendingId;
@@ -167,6 +183,13 @@ function App() {
   const nameOf = (id: string | undefined) => { const bot = roster.find(item => item.id === id); return bot ? botName(t, bot) : id ?? t("s16.chat.title"); };
   const selectable = textOnly || assistant && !snapshot?.groupName && !!currentBot?.main && !currentBot.pinned;
   const archivedBot = currentBot?.state === "archived";
+  // The account that the next message uses: the picked model's, or the one of the Bot that this chat belongs to.
+  const onClaude = selectable ? !!picked && claudeModel(picked.model) : currentBot?.provider === "claude";
+  const needsAccount = onClaude ? !!claude && !claudeReady(claude) : harnessChat && account?.available && account.state && account.state !== "connected";
+  const openAccount = () => onClaude ? openClaudeSettings() : openCodexSettings();
+  const routineChoice = selectable && onClaude ? picked : undefined;
+  const providerOf = (row: ClientRequest["row"]): ChatProvider => (row.choice ? claudeModel(row.choice.model)
+    : roster.find(bot => bot.id === (row.delegation?.botId ?? row.responderId ?? currentBot?.id))?.provider === "claude") ? "claude" : "codex";
   const change = (id: string, update: (draft: Draft) => Draft) => setDrafts(old => ({ ...old, [id]: update(old[id] ?? empty()) }));
   function closePreview() { const id = preview?.id; setPreview(null); if (returnFocus.current?.isConnected) returnFocus.current.focus(); else if (id) document.querySelector<HTMLElement>(`[data-preview-for="${id}"]`)?.focus(); }
   function withholdPrivateProjection(retainMutationSession = false) {
@@ -174,7 +197,7 @@ function App() {
     // A lost mutation reply alone does not revoke the established session needed to recover its exact identity.
     // Retain only capabilities in that case; private bootstrap metadata and every view still have to be read again.
     setBoot(current => retainMutationSession && current ? { contract: current.contract, capabilities: current.capabilities, conversations: [], needsYou: [] } : null);
-    setTerms(""); webSheet.current?.close();
+    setTerms(""); webSheet.current?.close(); setRecipient(null);
     setAccountOpen(false); setExportOpen(false); setSnapshot(null); setBotsData(null); setCreatedHelper(null); setConnectionsData(null); setRoutineAttention(null);
     setProtectedView(false); setMenu(false); readingPositions.current.clear(); origins.current.clear(); returnFocus.current = null;
     // The public desktop status and reconnect button stay reachable during revalidation.
@@ -274,7 +297,7 @@ function App() {
     setPreview(null); returnFocus.current = null;
     setWorkspace(null); setProtectedView(false); setMenu(false);
     preferences.current?.close(); inbox.current?.close(); webSheet.current?.close();
-    setAccountOpen(false); setExportOpen(false); setTerms("");
+    setAccountOpen(false); setExportOpen(false); setTerms(""); setRecipient(null);
     let pending: string | undefined;
     const origin = traversal ? origins.current.get(history.state) : undefined;
     if (next.kind === "chat") {
@@ -369,6 +392,14 @@ function App() {
   useEffect(() => {
     document.documentElement.lang = locale;
   }, [locale]);
+  // A message that waits for the Claude account shows its current state, such as when the used-up limit resets.
+  const claudeHold = claude ? rows.findLast(row => ["quota_exceeded", "route_needs_login", "harness_billing_unproven"].includes(row.needsYou?.code ?? "") && providerOf(row) === "claude")?.requestId : undefined;
+  useEffect(() => {
+    if (!chatView || !claudeHold) return;
+    const stop = new AbortController(), epoch = privacyEpoch.current;
+    void client.claudeAccount(undefined, stop.signal).then(view => { if (!stop.signal.aborted && epoch === privacyEpoch.current) updateClaude(view); }).catch(() => { /* The notice still names the next step. */ });
+    return () => stop.abort();
+  }, [view, claudeHold]);
   // BOT16-01: chat proposal cards come from the protected Bots page read, only when a row drafted one.
   const proposalRows = rows.filter(row => row.evidence.some(evidence => evidence.tool === "propose_bot")).map(row => row.requestId).join(",");
   useEffect(() => {
@@ -498,10 +529,20 @@ function App() {
   function separateConversation() { const text = draft.text, next = uid(); change(conversation, current => ({ ...current, text: "" })); setDrafts(current => ({ ...current, [next]: { ...empty(), text } })); navigate(next); requestAnimationFrame(() => composer.current?.focus()); }
   /** Puts an unapplied steer back into the composer; the owner decides whether to send it. */
   function reuseSteer(item: ConversationSteer) { change(conversation, current => ({ ...current, text: item.text })); requestAnimationFrame(() => composer.current?.focus()); }
-  async function send(query?: string) {
+  /** Take a refused message back into the composer and ask. True when the refusal was only about who receives this chat. */
+  function askRecipient(id: string, error: unknown, query?: string) {
+    const provider = error instanceof JitClientError && error.outcome === "response" &&
+      (error.code === "anthropic_review_required" ? "claude" : error.code === "openai_review_required" ? "codex" : null);
+    if (!provider) return false;
+    change(id, ({ pending: _pending, notFound: _notFound, ...draft }) => draft);
+    if (chatPath() === id) history.replaceState(null, "", `/s16/chat/${id}`);
+    if (id === target.current) setRecipient({ provider, query });
+    return true;
+  }
+  async function send(query?: string, reviewed?: ChatProvider) {
     const publicQuery = query !== undefined;
     if (publicQuery && (!assistant || !selectable || !query.trim() || query.length > 280 || draft.chips.length || steerMode)) return;
-    if (textOnly && needsAccount) { openCodexSettings(); return; }
+    if (textOnly && needsAccount) { openAccount(); return; }
     if (steerMode) return sendSteer();
     if (sending || sendLock.current || pendingId || draft.chips.some(chip => chip.state !== "ready") || !boot) return;
     const id = conversation;
@@ -521,11 +562,18 @@ function App() {
       }
     }
     // Signing in is separate from sending. Preserve the unsent draft for the owner to review.
-    if (needsAccount) { openCodexSettings(); return; }
+    if (needsAccount) { openAccount(); return; }
     // One send at a time, held from the Bot binding through the message submission: a second press cannot start it twice.
     sendLock.current = true; setSending(true);
     try {
-      if (textOnly || assistant) {
+      if (onClaude) {
+        const current = await client.claudeAccount();
+        if (handoffView !== viewTurn.current || handoffPrivacy !== privacyEpoch.current || id !== target.current) return;
+        updateClaude(current);
+        // The card names what is missing or when the limit resets. The draft stays here.
+        if (!current.chat || claudeLimit(claudeCapability(current), selectable ? picked!.model : "")) { openClaudeSettings(); return; }
+        if (selectable && !current.choices?.some(m => m.model === picked!.model && m.efforts.includes(picked!.effort))) return;
+      } else if (textOnly || assistant) {
         const current = await client.codexAccount();
         if (handoffView !== viewTurn.current || handoffPrivacy !== privacyEpoch.current || id !== target.current) return;
         updateAccount(current);
@@ -543,12 +591,13 @@ function App() {
         if (handoffView !== viewTurn.current || id !== target.current || privacyEpoch.current !== handoffPrivacy || draftsRef.current[id] !== draft) return;
         text = method ?? t("s16.report.summarize");
       }
-      const command = client.prepareMessage(id, text, draft.chips.map(chip => ({ id: chip.receipt!.id, sha256: chip.receipt!.sha256 })), selectable ? picked : undefined, publicQuery); change(id, draft => ({ ...draft, pending: command })); setSending(true); if (chatPath() === id) history.replaceState(null, "", `/s16/chat/${id}#${command.requestId}`);
+      const command = client.prepareMessage(id, text, draft.chips.map(chip => ({ id: chip.receipt!.id, sha256: chip.receipt!.sha256 })), selectable ? picked : undefined, publicQuery, reviewed); change(id, draft => ({ ...draft, pending: command })); setSending(true); if (chatPath() === id) history.replaceState(null, "", `/s16/chat/${id}#${command.requestId}`);
       await client.send(command); if (id === target.current) follow.current = true;
       change(id, afterSend); if (chatPath() === id) { history.replaceState(null, "", `/s16/chat/${id}`); await refresh(id); }
       setVoiceSession(value => value + 1);
       await refreshMetadata();
     } catch (error) {
+      if (askRecipient(id, error, query)) return;
       if (error instanceof JitClientError && (error.outcome === "not_sent" || error.outcome === "response" && ["invalid_text", "file_unavailable", "file_count_limit", "file_message_limit", "body_too_large", "invalid_contract", "invalid_body", "outside_scope", "upload_unavailable"].includes(error.code))) change(id, ({ pending: _pending, notFound: _notFound, ...draft }) => draft);
       if (id === target.current) hidePrivate(error, error instanceof JitClientError && error.outcome === "unknown");
     } finally { sendLock.current = false; setSending(false); }
@@ -564,7 +613,7 @@ function App() {
     catch (error) { if (epoch !== privacyEpoch.current) return; if (error instanceof JitClientError && error.status === 404) change(id, draft => ({ ...draft, notFound: true })); else hidePrivate(error); }
   }
   function composeReplacement() { if (!draft.recoveryId || !draft.notFound) return; change(conversation, () => empty()); history.replaceState(null, "", `/s16/chat/${conversation}`); requestAnimationFrame(() => composer.current?.focus()); }
-  async function resend() { if (!draft.pending || !draft.notFound || sending) return; const id = conversation; setSending(true); try { await client.send(draft.pending); change(id, afterSend); if (chatPath() === id) { history.replaceState(null, "", `/s16/chat/${id}`); await refresh(id); } } catch (error) { hidePrivate(error); } finally { setSending(false); } }
+  async function resend() { if (!draft.pending || !draft.notFound || sending) return; const id = conversation; setSending(true); try { await client.send(draft.pending); change(id, afterSend); if (chatPath() === id) { history.replaceState(null, "", `/s16/chat/${id}`); await refresh(id); } } catch (error) { if (!askRecipient(id, error, "web" in draft.pending && draft.pending.web ? draft.pending.text : undefined)) hidePrivate(error); } finally { setSending(false); } }
   const canStopGitHub = (row: ClientRequest["row"]) => !!row.github && ["active", "waiting_ci", "waiting_review", "waiting_owner", "remediating"].includes(row.github.state);
   const status = (state: string) => t(state === "done" ? "s16.chat.done" : state === "working" || state === "inspecting" ? "s16.chat.working" : state === "understanding" ? "s16.chat.understanding" : state === "received" ? "s16.chat.received" : state === "stopped" ? "s16.chat.stopped" : "s16.chat.hold");
   const artifactCards = (items: FileArtifact[]) => { const epoch = privacyEpoch.current; return items.map(artifact => <ArtifactFileCard key={artifact.id} artifact={artifact} client={client} t={t} html={htmlPreview} onPreview={(file, focus) => { returnFocus.current = focus; setPreview(file); }} onFailure={error => { if (epoch === privacyEpoch.current) hidePrivate(error); }} />); };
@@ -600,7 +649,7 @@ function App() {
   const studio = hasScreen && !protectedView ? workspace : null;
   useEffect(() => { if (protectedView) setWorkspace(null); }, [protectedView]);
   function openWorkspace(requestId: string | null = null) {
-    if (assistant && needsAccount) { openCodexSettings(); return; }
+    if (assistant && needsAccount) { openAccount(); return; }
     if (assistant && !workspaceReady) { reviewWorkspace(); return; }
     workspaceFromRequest.current = requestId;
     if (preview) closePreview();
@@ -708,7 +757,7 @@ function App() {
     const report = reportTools && currentBot && workspaceReady && row.result && row.state === "done" && !!row.files?.inputs.length &&
       boot?.capabilities.skills?.available && <ReportMethod client={client} t={t} botId={currentBot.id} onFailure={hidePrivate} onUse={useMethod}
         blocked={sending || refreshingMetadata}
-        schedule={boot.capabilities.routines?.available ? () => openRoutines(null, { conversationId: conversation, instruction: t("s16.report.daily"), nonce: Date.now() }) : undefined} />;
+        schedule={boot.capabilities.routines?.available ? () => openRoutines(null, { conversationId: conversation, instruction: t("s16.report.daily"), nonce: Date.now(), choice: routineChoice }) : undefined} />;
     const excerpts = assistant && row.result?.excerptStart ? row.result.text.slice(row.result.excerptStart).trim() : "";
     const navigation = assistant && row.requestId === rows.at(-1)?.requestId &&
       !row.routine && !row.delegation && !row.github && !row.githubReport && !row.slips.length &&
@@ -778,7 +827,7 @@ function App() {
           client={client} t={t} locale={locale}
           available={!!boot.capabilities.routines?.available} artifacts={!!(boot.capabilities.routines?.available && boot.capabilities.routines.reactions.artifacts)}
           initialRoutine={view.id} seed={view.seed ?? null}
-          onFailure={hidePrivate}
+          onFailure={hidePrivate} onClaude={claude ? openClaudeSettings : undefined}
           onOpenConversation={navigate} onAttention={value => { if (handoffPrivacy === privacyEpoch.current) setRoutineAttention(value); }} onSelect={id => selectDetail({ kind: "routines", id })} />;
       case "memory":
         return <MemoryView key={`${privacyEpoch.current}:${view.id ?? ""}`}
@@ -806,7 +855,7 @@ function App() {
   const workspaceMenu = <>
       {assistant && chatView && selectable && <button type="button" className="rail-item web-trigger" aria-haspopup="dialog"
         disabled={sending || !!pendingId || steerMode || !!draft.chips.length}
-        onClick={() => { setMenu(false); if (needsAccount) { openCodexSettings(); return; } setTerms(""); webSheet.current?.showModal(); }}>
+        onClick={() => { setMenu(false); if (needsAccount) { openAccount(); return; } setTerms(""); webSheet.current?.showModal(); }}>
         <Icon name="globe" /><span className="rail-label">{t("s16.assistant.specific")}</span></button>}
       {!assistant && <>
       <a className="rail-item" href="/needs"><Icon name="inbox" /><span className="rail-label">{t("s16.nav.needsYou")}</span> {!!boot?.needsYou.length && <span className="count">{boot.needsYou.length}</span>}</a>
@@ -820,7 +869,10 @@ function App() {
     {accountOpen && account?.available && <CodexSettings reviewWork={reviewWork} key={privacyEpoch.current} client={client} t={t} onState={updateAccount}
       onFailure={hidePrivate} onClose={() => setAccountOpen(false)} />}
     {claudeOpen && claude?.available && <ClaudeSettings key={"claude" + privacyEpoch.current} client={client} t={t} onFailure={hidePrivate} onClose={() => setClaudeOpen(false)}
-      onState={({ state }) => setBoot(current => current?.capabilities.claudeAccount ? { ...current, capabilities: { ...current.capabilities, claudeAccount: { available: true, state } } } : current)} />}
+      onState={updateClaude} onWorkspace={() => { setClaudeOpen(false); reviewWorkspace(); }} />}
+    {recipient && <RecipientReview provider={recipient.provider} t={t} onClose={() => { setRecipient(null); composer.current?.focus(); }}
+      onSend={() => { setRecipient(null); void send(recipient.query, recipient.provider); }}
+      onFresh={recipient.query === undefined && !snapshot?.groupName && !draft.chips.length ? () => { setRecipient(null); separateConversation(); } : undefined} />}
     {assistant && boot && <dialog className="account-sheet" ref={inbox} aria-labelledby="inbox-title"
       onClick={event => { if (event.target === event.currentTarget) inbox.current?.close(); }}>
       <div className="account-body">
@@ -868,7 +920,7 @@ function App() {
         {account?.available && <button type="button" className="rail-item account-entry" onClick={() => { preferences.current?.close(); openCodexSettings(); }} aria-haspopup="dialog">
           <Icon name="plug" /><span className="rail-label">{t(account.state === "connected" ? "s16.codex.ready" : "s16.codex.title")}</span>{account.state === "connected" && <Icon name="check" />}
         </button>}
-        {claude?.available && <button type="button" className="rail-item account-entry" onClick={() => { preferences.current?.close(); setMenu(false); setClaudeOpen(true); }} aria-haspopup="dialog">
+        {claude?.available && <button type="button" className="rail-item account-entry" onClick={() => { preferences.current?.close(); openClaudeSettings(); }} aria-haspopup="dialog">
           <Icon name="plug" /><span className="rail-label">{t(claude.state === "connected" ? "s16.claude.ready" : "s16.claude.title")}</span>{claude.state === "connected" && <Icon name="check" />}
         </button>}
         {reportTools && workspaceReady && chatView && currentBot && boot?.capabilities.skills?.available &&
@@ -913,7 +965,12 @@ function App() {
         {!snapshot && !error && <p role="status">{t("s16.common.loading")}</p>}
         {boot?.policyUpdate && (!assistant || workspaceReady) && !library && <section className="notice policy-update" aria-labelledby="policy-update-title"><h2 id="policy-update-title">{t("s16.policy.updateTitle")}</h2><p>{t("s16.policy.updateBody")}</p><a className="button-link" href="/rules" target="_blank" rel="noopener noreferrer">{t("s16.policy.review")}</a></section>}
           {snapshot && !rows.length && <div className="empty"><JitBloom className="empty-mark" />
-            <h2>{t(needsAccount ? "s16.start.welcome" : "s16.chat.empty")}</h2>{needsAccount && account?.state ? <div className="account-intro">
+            <h2>{t(needsAccount ? "s16.start.welcome" : "s16.chat.empty")}</h2>{needsAccount && onClaude && claude ? <div className="account-intro">
+            <p>{t(claude.state === "pending" ? "s16.claude.pendingElsewhere" : `s16.claude.${claude.state}`)}</p>
+            <button type="button" className="account-primary" aria-haspopup="dialog" onClick={openClaudeSettings}>
+              {t(claude.chat === false ? "s16.claude.allow" : claude.state === "signedOut" ? "s16.claude.start" : "s16.harness.claude.open")} <Icon name="external" />
+            </button>
+          </div> : needsAccount && account?.state ? <div className="account-intro">
             <p>{t(account.state === "signedOut" ? "s16.codex.welcome" : account.state === "pending" ? "s16.codex.resume" : `s16.codex.${account.state}`)}</p>
             <button type="button" className="account-primary" aria-haspopup="dialog" onClick={openCodexSettings}>
               {t(account.state === "signedOut" ? "s16.codex.link" : account.state === "review" ? "s16.codex.reviewButton" : "s16.codex.manage")} <Icon name="external" />
@@ -956,7 +1013,8 @@ function App() {
                         change(conversation, current => current.text ? current : { ...current, text: row.ownerMessage });
                         composer.current?.focus();
                       } : undefined}
-                    accountAvailable={!!boot?.capabilities.codexAccount} onAccount={openCodexSettings} />
+                    provider={providerOf(row)} resetsAt={claudeLimit(claude, row.choice?.model ?? "")?.resetsAt}
+                    accountAvailable={providerOf(row) === "claude" ? !!claude : !!account} onAccount={providerOf(row) === "claude" ? openClaudeSettings : openCodexSettings} />
                 : row.needsYou && <div className="notice">{row.needsYou.code === "skill_private_computer_required" ? <><p>{t("s16.skills.privateComputerRequired")}</p>{boot?.capabilities.computers?.available ? <button type="button" onClick={openComputers}>{t("s16.nav.computers")}</button> : <p>{t("s16.skills.privateComputerUnavailable")}</p>}</> : <p>{t("s16.chat.hold")}</p>}{row.needsYou.slip && !assistant && <a href={`/actions/${row.needsYou.slip.action.id}`}>{t("s16.chat.review")}</a>}{!assistant && <details><summary>{t("s16.common.details")}</summary><code>{row.needsYou.code}</code></details>}</div>}
               {row.responderId && row.question && <p role="status">{t("s16.groups.address")}</p>}
               {/* DELEG16-01: assignments this request handed to other Bots, with their own state; stopping one leaves the others. */}
@@ -1010,12 +1068,12 @@ function App() {
               disabled={!capabilities?.available || !!pendingId || !!draft.pendingSteer}
               onClick={() => workspaceReady ? picker.current?.click() : reviewWorkspace()}><Icon name="clip" /></button>
           </>}
-          {assistant && !selectable ? null : textOnly || assistant ? choices && picked ?
-          <ChatModelPicker key={conversation} t={t} models={choices} choice={picked} disabled={sending || !!pendingId || steerMode}
+          {assistant && !selectable ? null : textOnly || assistant ? choices ?
+          <ChatModelPicker key={conversation} t={t} models={codexChoices ?? []} claude={assistant ? claude : undefined} onClaude={openClaudeSettings} choice={picked} disabled={sending || !!pendingId || steerMode}
             adaptive={assistant && workspaceReady} automatic={!preferredChoice} onPick={setPreferredChoice} /> :
-          <button type="button" className="trial-mode" aria-haspopup="dialog" onClick={openCodexSettings}>ChatGPT <Icon name="chevron" /></button> : <><input ref={picker} type="file" className="visually-hidden" multiple accept={capabilities?.available ? capabilities.extensions.map(ext => '.' + ext).join(',') : undefined} tabIndex={-1} onChange={event => { choose(event.target.files); event.target.value = ""; }} /><button type="button" className="icon-button" aria-label={t("s16.files.attach")} disabled={!capabilities?.available || !!pendingId || !!draft.pendingSteer} title={t(capabilities?.available ? "s16.files.attach" : "s16.files.unavailable")} onClick={() => picker.current?.click()}><Icon name="clip" /></button>{boot?.capabilities.routines?.available && <button type="button" className="composer-chip" title={t("s16.chat.scheduleHint")} disabled={!!pendingId || draft.chips.length > 0} onClick={() => { const id = conversation, seed = { conversationId: id, instruction: draft.text, nonce: Date.now() }; void bindChosen(id).then(() => { if (handoffView === viewTurn.current && handoffPrivacy === privacyEpoch.current) openRoutines(null, seed); }).catch(error => hidePrivate(error)); }}><Icon name="calendar" /><span>{t("s16.chat.schedule")}</span></button>}
+          <button type="button" className="trial-mode" aria-haspopup="dialog" onClick={openCodexSettings}>ChatGPT <Icon name="chevron" /></button> : <><input ref={picker} type="file" className="visually-hidden" multiple accept={capabilities?.available ? capabilities.extensions.map(ext => '.' + ext).join(',') : undefined} tabIndex={-1} onChange={event => { choose(event.target.files); event.target.value = ""; }} /><button type="button" className="icon-button" aria-label={t("s16.files.attach")} disabled={!capabilities?.available || !!pendingId || !!draft.pendingSteer} title={t(capabilities?.available ? "s16.files.attach" : "s16.files.unavailable")} onClick={() => picker.current?.click()}><Icon name="clip" /></button>{boot?.capabilities.routines?.available && <button type="button" className="composer-chip" title={t("s16.chat.scheduleHint")} disabled={!!pendingId || draft.chips.length > 0} onClick={() => { const id = conversation, seed = { conversationId: id, instruction: draft.text, nonce: Date.now(), choice: routineChoice }; void bindChosen(id).then(() => { if (handoffView === viewTurn.current && handoffPrivacy === privacyEpoch.current) openRoutines(null, seed); }).catch(error => hidePrivate(error)); }}><Icon name="calendar" /><span>{t("s16.chat.schedule")}</span></button>}
           <details className="composer-info"><summary className="icon-button" aria-label={t("s16.files.about")} title={t("s16.files.about")}><Icon name="info" /></summary><div className="composer-info-body"><p className="limits">{capabilities?.available ? t("s16.files.limits", { count: capabilities.limits.messageFiles, bytes: (capabilities.textBytes ?? capabilities.limits.fileBytes).toLocaleString() }) : t("s16.files.unavailable")}</p>{capabilities?.available && <>{capabilities.binary && <p className="limits">{t("s16.files.binaryLimits", { formats: capabilities.extensions.filter(ext => ["pdf", "png", "jpg", "jpeg"].includes(ext)).join(", "), bytes: capabilities.binary.limits.originalBytes.toLocaleString(), pages: capabilities.binary.limits.pages, pixels: capabilities.binary.limits.pixels.toLocaleString(), dimension: capabilities.binary.limits.dimension })}</p>}<p className="limits">{t(capabilities.memoryContract === "s16-file-memory/v1" ? "s16.files.memoryEnabled" : "s16.files.memory")}</p>{capabilities.unavailableBinary && <p className="limits">{t(capabilities.unavailableBinary === "sanitizer_unavailable" ? "s16.files.parserUnavailable" : "s16.files.imagesUnavailable")}</p>}</>}</div></details></>}
-          <button className="primary send" type="submit" aria-label={t(sending ? "s16.chat.sending" : steerMode ? "s16.steer.send" : "s16.chat.send")} title={t(sending ? "s16.chat.sending" : steerMode ? "s16.steer.send" : "s16.chat.send")} disabled={!boot || sending || archivedBot || !!pendingId || draft.chips.some(chip => chip.state !== "ready") || (!draft.text.trim() && !draft.chips.length) || !!(selectable && choices && picked && !choices.some(m => m.model === picked.model && m.efforts.includes(picked.effort)))}><Icon name="send" /></button></div>
+          <button className="primary send" type="submit" aria-label={t(sending ? "s16.chat.sending" : steerMode ? "s16.steer.send" : "s16.chat.send")} title={t(sending ? "s16.chat.sending" : steerMode ? "s16.steer.send" : "s16.chat.send")} disabled={!boot || sending || archivedBot || !!pendingId || draft.chips.some(chip => chip.state !== "ready") || (!draft.text.trim() && !draft.chips.length) || !!(selectable && !needsAccount && choices && picked && !choices.some(m => m.model === picked.model && m.efforts.includes(picked.effort)))}><Icon name="send" /></button></div>
       </form>
       <p className="composer-hint">{t("s16.common.keyboard")}</p></>}
     </main>

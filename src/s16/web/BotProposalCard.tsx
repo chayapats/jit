@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { JitClientError, type JitClient } from "../client";
 import type { ClientBotProposal, ClientBotReceipt, ClientBotsView } from "../client/contracts";
+import { claudeRouteId } from "../client/chat-models";
 import type { Copy } from "./copy";
 
 const uid = () => crypto.randomUUID().replaceAll("-", "");
@@ -57,6 +58,7 @@ export function BotProposalCard({ client, t, proposal, choices, onAccepted, onEd
       {(!inChat || draft.picture) && <><dt>{t("s16.bots.picture")}</dt><dd>{draft.picture ?? t("s16.bots.initial")}</dd></>}
     </dl>
     {!!proposal.missing.length && <p className="notice warn">{t("s16.bots.missing", { items: proposal.missing.join(", ") })}</p>}
+    {draft.selection?.route.id === claudeRouteId && <p>{t("s16.bots.claudeRecipient")}</p>}
     <p className="limits">{proposal.edit ? t(proposal.edit.restricts ? "s16.bots.stopImpact" : "s16.bots.nextWork", { count: proposal.edit.impact.running.length }) : t("s16.bots.proposalBody")}</p>
     <div role={state.kind === "error" || state.kind === "unknown" ? "alert" : "status"} aria-live="polite">
       {state.kind === "error" && <p className="notice warn">{state.code === "stale_proposal" ? t("s16.bots.stale") : t("s16.bots.failed", { reason: state.code })}</p>}

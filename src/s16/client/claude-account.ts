@@ -21,6 +21,17 @@ export interface ClaudeAccountView {
   /** Models whose own weekly limit is used up, while the others still work. */
   limited?: { model: string; resetsAt?: number }[];
 }
+/** What navigation and the composer need to know. The settings card reads the account itself. */
+export type ClaudeCapability = { available: true } & Pick<ClaudeAccountView, "state" | "resetsAt" | "chat" | "choices" | "limited">;
+export const claudeCapability = ({ state, resetsAt, chat, choices, limited }: Omit<ClaudeAccountView, "revision" | "email">): ClaudeCapability =>
+  ({ available: true, state, ...(resetsAt ? { resetsAt } : {}), ...(chat === undefined ? {} : { chat }), ...(choices ? { choices } : {}), ...(limited ? { limited } : {}) });
+/** True when the owner allowed Claude and its sign-in is in place. A used-up limit does not change that. */
+export const claudeReady = (claude: ClaudeCapability | undefined) => claude?.chat === true;
+/** The used-up limit that stops this model now, or undefined while it can start. */
+export function claudeLimit(claude: ClaudeCapability | undefined, model: string): { resetsAt?: number } | undefined {
+  if (claude?.state === "quota") return claude.resetsAt ? { resetsAt: claude.resetsAt } : {};
+  return claude?.limited?.find(row => row.model === model);
+}
 const time = (value: unknown) => Number.isSafeInteger(value) && (value as number) > 0 && (value as number) <= 8640000000000000;
 
 const signInHosts = ["claude.ai", "claude.com", "anthropic.com"];
@@ -48,4 +59,12 @@ export function claudeAccountView(input: unknown, start: boolean): ClaudeAccount
       value.limited.some(row => !row || !value.choices!.some(item => item.model === row.model) || "resetsAt" in row && !time(row.resetsAt) ||
         Object.keys(row).some(key => key !== "model" && key !== "resetsAt")))) return null;
   return value;
+}
+
+/** The same rules for the smaller projection in the bootstrap. */
+export function isClaudeCapability(input: unknown): input is ClaudeCapability {
+  if (!input || typeof input !== "object" || Array.isArray(input)) return false;
+  const { available, ...state } = input as ClaudeCapability;
+  return available === true && !["revision", "email", "signInUrl", "confirmCredits"].some(key => key in state) &&
+    claudeAccountView({ ...state, revision: "00000000-0000-0000-0000-000000000000", email: null }, false) !== null;
 }

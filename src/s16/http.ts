@@ -12,6 +12,8 @@ import { createHash } from "node:crypto";
 import type { ConversationApplication, ConversationHttpAuthentication } from "../s15/conversation";
 import { conversationList, conversationOwnerView, conversationPendingNeeds, conversationRequestView } from "../s15/conversation/owner-view";
 import { exact, parseCommandJson } from "../s15/conversation/validation";
+import { claudeRouteId } from "./client/chat-models";
+import { claudeCapability } from "./client/claude-account";
 import { clientResponseBytes, type ClientBootstrap, type ClientCapabilities } from "./client/contracts";
 import { binaryLimits } from "./files/parser";
 import type { FileStore } from "./files/store";
@@ -39,9 +41,6 @@ import type { ProtectedBrowserPort } from './protected-browser';
  * or the parent; every fetch directive is closed except inline style and inline data images.
  */
 export const artifactPreviewPolicy = "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors 'self'";
-
-const claudeCapability = ({ state, choices }: import("./client/claude-account").ClaudeAccountView) =>
-  ({ available: true as const, state, ...(choices ? { choices } : {}) });
 
 /** Protected shared client adapter. It adds no engine, database, approval authority or automatic retry. */
 export function createS16ClientHandler<Actor, Work>(app: ConversationApplication<Actor, Work>, options: { origin: string; cookieName: string; /** AUTH16-01 banner: true while a newer default proposal awaits the owner. */ policyUpdate?: (actor: Actor) => boolean; authentication: ConversationHttpAuthentication<Actor>; nativeNotifications?: NativeNotificationService<Actor>; codexAccount?: import("./harness/account").CodexAccount; claudeAccount?: import("./harness/claude-account").ClaudeSettings; models?: S16ModelsPort<Actor>; files?: FileStore<Actor>; imageAvailable?: () => boolean; memory?: S16MemoryPort<Actor>; routines?: RoutineService<Actor>; wake?: () => void; notifications?: NotificationService<Actor>; computers?: ComputerDirectory<Actor & object>; workingState?: WorkingStateService; /** DESK16-01 watch and take over a working computer's screen (`s16-computer-screen/v1`). */ screen?: ScreenControl<Actor>; protectedBrowser?: ProtectedBrowserPort<Actor>; browserCards?: BrowserActionCards<Actor>; needsYou?: ComputerNeedsYou<Actor>; /** BOT16-01 persistent Bots (`s16-client-bots/v1`). */ bots?: BotDirectory<Actor>; /** CONN16-01 connections (`s16-client-connections/v1`). */ connections?: ConnectionDirectory<Actor>; /** SKILL16-01 inert owner review and pin/receipt recovery. */ skills?: SkillDirectory<Actor>; /** Local speech; explicit call confirmation uses existing CHAT/steer authority. */ voice?: VoiceService<Actor>; search?: SearchDirectory<Actor>; ownerExport?: OwnerExportService<Actor> }): (request: Request) => Promise<Response> {
@@ -465,7 +464,7 @@ export function createS16ClientHandler<Actor, Work>(app: ConversationApplication
         const caps = await capabilities(), current = options.authentication.authenticate(cookies[0]!.slice(options.cookieName.length + 1)); app.options.policy.requireOwner(current.actor);
         const bound = options.bots, conversations = conversationList(app, current.actor, 64).map(entry => bound ? { ...entry, botId: bound.conversationBot(entry.conversationId) } : entry);
         const sessionScope = createHash("sha256").update(JSON.stringify(["s16-client-session-scope/v1", cookies[0], current.csrf])).digest("hex");
-        return json({ contract: "s16-client-bootstrap/v1", csrf: current.csrf, sessionScope, capabilities: caps, conversations, ...(bound ? { bots: bound.view(current.actor).bots.map(item => ({ id: item.id, name: item.name, main: item.main, state: item.state, ...(item.selection ? { pinned: true } : {}), ...(item.picture ? { picture: item.picture } : {}) })) } : {}), needsYou: conversationPendingNeeds(app, current.actor), ...(options.routines ? { routines: { attention: options.routines.list(current.actor).attention } } : {}), ...(options.policyUpdate?.(current.actor) ? { policyUpdate: true } : {}) } satisfies ClientBootstrap);
+        return json({ contract: "s16-client-bootstrap/v1", csrf: current.csrf, sessionScope, capabilities: caps, conversations, ...(bound ? { bots: bound.view(current.actor).bots.map(item => ({ id: item.id, name: item.name, main: item.main, state: item.state, ...(item.selection ? { pinned: true, ...(item.selection.route.id === claudeRouteId ? { provider: "claude" as const } : {}) } : {}), ...(item.picture ? { picture: item.picture } : {}) })) } : {}), needsYou: conversationPendingNeeds(app, current.actor), ...(options.routines ? { routines: { attention: options.routines.list(current.actor).attention } } : {}), ...(options.policyUpdate?.(current.actor) ? { policyUpdate: true } : {}) } satisfies ClientBootstrap);
       }
       const conversation = /^\/api\/s16\/client\/conversations\/([A-Za-z0-9_-]{1,128})(?:\/(messages|events|decisions|steers))?$/.exec(url.pathname);
       if (conversation) {

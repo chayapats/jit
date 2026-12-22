@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import type { Locale } from "../../i18n";
 import { JitClientError, type JitClient } from "../client";
 import type { ClientBot, ClientBotCommand, ClientBotDetail, ClientBotDraft, ClientBotProposal, ClientBotReceipt, ClientBotsView } from "../client/contracts";
+import { claudeRouteId } from "../client/chat-models";
 import { ModelsPanel } from "./ModelsPanel";
 import { Groups } from "./Groups";
 import { botLimits, botPictures } from "../bots/types";
@@ -224,6 +225,7 @@ function BotForm({ t, data, initial, busy, submit, creating = false, main = fals
       {data.selections.map(choice => <option key={selectionKey(choice.selection)} value={selectionKey(choice.selection)}>{choice.label}</option>)}
     </select>
     <p className="limits">{t("s16.models.pinHint")}</p>
+    {selection?.route.id === claudeRouteId && <p className="limits">{t("s16.bots.claudeRecipient")}</p>}
     {invalid && unavailable && <p role="alert">{t("s16.bots.modelUnavailable")}</p>}
     {(creating || data.resources.length > 0) && <fieldset><legend>{t("s16.bots.resources")}</legend><p className="limits">{t("s16.bots.resourcesHint")}</p>
       {!data.resources.length && <p>{t("s16.bots.noResources")}</p>}

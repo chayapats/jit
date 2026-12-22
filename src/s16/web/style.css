@@ -687,10 +687,15 @@ p.result{white-space:pre-wrap}
 .model-list button{width:100%;padding:8px 12px;font-weight:500}
 .model-list button .icon{width:18px;height:18px}
 .model-list .model-more{color:var(--fg2);font-size:14px}
+.model-list p{margin:10px 12px 2px;color:var(--fg2);font-size:13px;font-weight:550}
+.model-list p:first-child{margin-top:4px}
+.model-list button>span{text-align:start}
+.model-list small{display:block;margin:2px 0 0;color:var(--fg2);font-size:13px;font-weight:450;}
 .model-list button[aria-pressed=true],.model-list button:hover{background:var(--s2)}
 .model-efforts h3{font-size:15px;font-weight:550;margin:4px 0 9px}
 .model-efforts [role=group]{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(92px,100%),1fr));gap:6px}
 .model-efforts button{background:var(--s2);padding-inline:5px;font-size:14px}
+.model-efforts>button{margin-bottom:6px;padding-inline:14px}
 .model-efforts button[aria-pressed=true]{background:var(--soft);color:var(--ink);box-shadow:inset 0 0 0 2px var(--ink)}
 .model-efforts p,.account-scope details{color:var(--fg2);font-size:13px;line-height:1.55;margin:10px 0 0;text-wrap:pretty}
 .account-scope details{margin:0}

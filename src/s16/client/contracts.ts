@@ -43,7 +43,7 @@ export interface ClientCapabilities {
   /** H16-04 protected settings. Separate from model routes and conversations. */
   codexAccount?: { available: true; state?: import("./codex-account").CodexAccountState };
   /** CLAUDE16-02 protected settings. Present only when the owner set up Claude Code on this host. */
-  claudeAccount?: { available: true; state: import("./claude-account").ClaudeAccountState; choices?: import("./chat-models").ChatModel[] };
+  claudeAccount?: import("./claude-account").ClaudeCapability;
   /** MODEL16-01: configured routes and recorded work usage; reads never start provider work. */
   models?: { available: true; contract: "s16-client-models/v1" };
   /** BROW16-01B protected sign-in/control, separate from the working computer's desktop. */
@@ -61,7 +61,7 @@ export interface ClientBootstrap {
   /** With Bots, each entry also names the Bot the conversation talks to. */
   conversations: (ConversationListEntry & { botId?: string })[];
   /** Additive (BOT16-01): the roster for navigation; names are the owner's own text (empty = the main Bot's default name). */
-  bots?: { id: string; name: string; picture?: string; main: boolean; pinned?: boolean; state: "active" | "archived" }[];
+  bots?: { id: string; name: string; picture?: string; main: boolean; pinned?: boolean; /** Present when the owner gave this Bot a Claude model. */ provider?: "claude"; state: "active" | "archived" }[];
   needsYou: { conversationId: string; entry: ConversationNeedsYou }[];
   /** Additive: unseen non-quiet routine outcomes. Quiet runs never count. */
   routines?: { attention: number };

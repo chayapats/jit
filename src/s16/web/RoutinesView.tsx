@@ -7,10 +7,14 @@ import { JitClientError, type JitClient } from "../client";
 import type { ClientArtifactItem, ClientRoutineDetail, ClientRoutineDraft, ClientRoutineList, ClientRoutineOccurrence, ClientRoutineOptions, ClientRoutineProposal, ClientRoutineSource, ClientRoutineSummary } from "../client/contracts";
 import type { RoutineInstant, RoutineRecurrence } from "../routines/schedule";
 import { suggestSchedule } from "../routines/suggest";
-import type { Copy } from "./copy";
+import { claudeModel, effortName, modelName, type ChatChoice, type ChatModel } from "../client/chat-models";
+import { companyOf } from "./RecipientReview";
+import { shortTime, type Copy } from "./copy";
 
 /** Conversational entry: the composer text and conversation that a new routine starts from. */
-export interface RoutineSeed { conversationId: string; instruction: string; nonce: number }
+export interface RoutineSeed { conversationId: string; instruction: string; nonce: number;
+  /** The Claude model of that chat. The routine continues with it, because its runs send that chat's messages. */
+  choice?: ChatChoice | undefined }
 export interface RoutinesViewProps {
   client: JitClient; t: Copy; locale: Locale;
   /** Server capability; when false no routine request is made. */
@@ -20,6 +24,8 @@ export interface RoutinesViewProps {
   onOpenConversation(conversationId: string): void;
   onSelect?(routineId: string | null): void;
   onAttention?(count: number): void;
+  /** Opens the Claude account card. Absent when this installation has no Claude. */
+  onClaude?: (() => void) | undefined;
 }
 type Load = "loading" | "ready" | "error";
 type Notice = { state: "pending" | "done" | "unknown" | "error"; code?: string; retry?: () => void; message?: MessageKey };
@@ -28,11 +34,12 @@ const uid = () => crypto.randomUUID().replaceAll("-", "");
 const code = (error: unknown) => error instanceof JitClientError ? error.code : "client_unavailable";
 const privateFailure = (error: unknown) => error instanceof JitClientError && ([401, 403].includes(error.status ?? 0) || ["authentication_required", "authorization_required", "csrf_rejected"].includes(error.code));
 const errorKey = (value: string | undefined): MessageKey => { const key = `s16.routine.error.${value}`; return key in en ? key as MessageKey : "s16.routine.error.generic"; };
+const holds = ["quota_exceeded", "route_needs_login", "harness_billing_unproven", "recipient_approval_required", "route_unavailable"] as const;
 const browserZone = () => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC"; } catch { return "UTC"; } };
 const zones = (() => { try { const list = Intl.supportedValuesOf("timeZone"); return list.includes("UTC") ? list : ["UTC", ...list]; } catch { return ["UTC"]; } })();
 const localDate = (at: number) => { const d = new Date(at); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
 type Repeat = "none" | "once" | "daily" | "weekdays" | "weekly" | "interval";
-interface Form { name: string; instruction: string; conversationId: string; repeat: Repeat; time: string; date: string; days: number[]; minutes: number; timezone: string; misfire: "coalesce" | "skip"; quiet: boolean; maxRuns: number; endDate: string; purposeId: string; resourceIds: string[]; access: "read" | "reversible_write" | "effect" }
+interface Form { name: string; instruction: string; conversationId: string; repeat: Repeat; time: string; date: string; days: number[]; minutes: number; timezone: string; misfire: "coalesce" | "skip"; quiet: boolean; maxRuns: number; endDate: string; purposeId: string; resourceIds: string[]; access: "read" | "reversible_write" | "effect"; choice: ChatChoice | null }
 
 /**
  * Owner routines (`s16-client-routines/v1`). A routine starts from the conversation composer, is reviewed on a
@@ -40,7 +47,7 @@ interface Form { name: string; instruction: string; conversationId: string; repe
  * review. Run now, pause, resume, stop and reaction sources are explicit exact-revision commands that never
  * retry silently; reading the list or a routine starts nothing.
  */
-export function RoutinesView({ client, t, locale, available, artifacts, initialRoutine = null, seed = null, onFailure, onOpenConversation, onSelect, onAttention }: RoutinesViewProps) {
+export function RoutinesView({ client, t, locale, available, artifacts, initialRoutine = null, seed = null, onFailure, onOpenConversation, onSelect, onAttention, onClaude }: RoutinesViewProps) {
   const [list, setList] = useState<ClientRoutineList | null>(null), [listState, setListState] = useState<Load>("loading");
   const [selected, setSelected] = useState<string | null>(initialRoutine), [detail, setDetail] = useState<ClientRoutineDetail | null>(null), [detailState, setDetailState] = useState<Load>("loading");
   const [notice, setNotice] = useState<Notice | null>(null), [minted, setMinted] = useState<Minted | null>(null), [reload, setReload] = useState(0);
@@ -99,6 +106,14 @@ export function RoutinesView({ client, t, locale, available, artifacts, initialR
   const display = (summary: ClientRoutineSummary) => <span className={`memory-badge routine-state routine-state-${summary.display}`}>{t(`s16.routine.state.${summary.display}` as MessageKey)}</span>;
   const runState = (row: ClientRoutineOccurrence) => <span className={`memory-badge routine-run routine-run-${row.state}`}>{t(`s16.routine.run.${row.state}` as MessageKey)}</span>;
   const access = (value: string) => t(value === "read" ? "s16.routine.access.read" : value === "reversible_write" ? "s16.routine.access.write" : "s16.routine.access.effect");
+  const model = (choice: ChatChoice | undefined) => choice ? t("s16.routine.model.line", { model: `${modelName(choice.model)} · ${effortName(choice.effort)}` }) : t("s16.routine.model.defaultLine");
+  /** Why a waiting run has not started, and what the owner can do about it. */
+  function held(row: ClientRoutineOccurrence) {
+    const reason = row.state === "pending" && (row.code === "route_checking" ? "route_unavailable" : holds.find(item => item === row.code));
+    if (!reason) return null;
+    return <div className="notice"><p>{reason === "quota_exceeded" && row.heldUntil ? t("s16.routine.held.resets", { time: shortTime(row.heldUntil) }) : t(`s16.routine.held.${reason}`)}</p>
+      {reason !== "quota_exceeded" && reason !== "route_unavailable" && onClaude && <button type="button" onClick={onClaude}>{t("s16.harness.claude.open")}</button>}</div>;
+  }
   const noticeView = notice && <div ref={noticeRef} tabIndex={-1} className={`notice memory-notice ${notice.state === "done" ? "memory-ok" : ""}`} role={notice.state === "done" ? "status" : "alert"}>
     {notice.state === "pending" && <p>{t("s16.routine.saving")}</p>}
     {notice.state === "done" && <p>{t(notice.message ?? "s16.routine.updated")}</p>}
@@ -134,6 +149,7 @@ export function RoutinesView({ client, t, locale, available, artifacts, initialR
         <h3>{t("s16.routine.instruction")}</h3><p className="memory-text">{routine.draft.instruction}</p>
         <ul className="memory-facts">
           <li>{describe(routine.draft.schedule)} · {routine.draft.timezone}</li>
+          <li>{model(routine.draft.choice)}</li>
           {routine.automaticSchedule && <li>{t("s16.routine.automatic")}</li>}
           <li>{t(routine.draft.misfire === "coalesce" ? "s16.routine.misfire.coalesce" : "s16.routine.misfire.skip")}</li>
           <li>{t(routine.draft.quiet ? "s16.routine.quiet.on" : "s16.routine.quiet.off")}</li>
@@ -150,12 +166,15 @@ export function RoutinesView({ client, t, locale, available, artifacts, initialR
           <button type="button" className="memory-link" onClick={() => onOpenConversation(routine.draft.conversationId)}>{t("s16.routine.openConversation")}</button>
           {(routine.state === "active" || routine.state === "paused") && !confirmStop && <button type="button" className="memory-danger" onClick={() => setConfirmStop(true)}>{t("s16.routine.stop")}</button>}
         </div>
+        {(routine.state === "active" || routine.state === "paused") && <ModelChange key={`${routine.id}:${routine.revision}`} client={client} t={t} current={routine.draft.choice ?? null} onFailure={fail}
+          onSave={choice => run({ kind: "routine.model", routineId: routine.id, expectedRevision: routine.revision, choice })} />}
         {confirmStop && <div className="memory-forget" role="group" aria-labelledby="routine-stop-title"><h3 id="routine-stop-title">{t("s16.routine.stopTitle")}</h3><p>{t("s16.routine.stopImpact")}</p><div className="memory-actions"><button type="button" className="memory-danger" onClick={() => { setConfirmStop(false); void run({ kind: "routine.stop", routineId: routine.id, expectedRevision: routine.revision }); }}>{t("s16.routine.stopConfirm")}</button><button type="button" onClick={() => setConfirmStop(false)}>{t("s16.common.cancel")}</button></div></div>}
         <Sources t={t} client={client} detail={detail!} artifacts={artifacts} run={run} minted={minted?.kind === "secret" ? minted : null} date={date} onFailure={fail} />
         <h3>{t("s16.routine.history")}</h3>
         {detail!.occurrences.length === 0 ? <p className="limits">{t("s16.routine.noHistory")}</p> : <ol className="routine-history">{detail!.occurrences.map(row => <li key={row.id}>
           <p className="memory-labels">{runState(row)}<span>{t(`s16.routine.trigger.${row.trigger}` as MessageKey)}</span><span>{row.local ? t("s16.routine.at", { time: row.local, zone: routine.draft.timezone }) : date(row.dueAt)}</span></p>
           {row.state === "pending" && row.code === "owner_start_required" && <button type="button" className="primary" onClick={() => void run({ kind: "routine.start", routineId: routine.id, expectedRevision: routine.revision, occurrenceId: row.id, coalesced: row.coalesced })}>{t("s16.routine.start")}</button>}
+          {held(row)}
           {row.coalesced > 0 && <small>{t("s16.routine.coalesced", { count: row.coalesced })}</small>}
           {row.requestId && ["succeeded", "quiet", "needs_you", "waiting_review", "unknown", "failed", "denied", "stopped", "running", "submitted"].includes(row.state) && <button type="button" className="memory-link" onClick={() => onOpenConversation(routine.draft.conversationId)}>{t(row.state === "waiting_review" ? "s16.routine.review" : "s16.routine.openRun")}</button>}
           {(row.state === "unknown" || row.state === "needs_you") && !row.acknowledged && <button type="button" onClick={() => void run({ kind: "routine.acknowledge", routineId: routine.id, expectedRevision: routine.revision, occurrenceId: row.id })}>{t("s16.routine.acknowledge")}</button>}
@@ -163,7 +182,7 @@ export function RoutinesView({ client, t, locale, available, artifacts, initialR
         </li>)}</ol>}
       </>}
     </Inspector>}
-    {sheet && <RoutineSheet key={sheet.nonce} client={client} t={t} seed={sheet} describe={describe} instant={instant} access={access} onClose={() => setSheet(null)} onSaved={id => { setSheet(null); setReload(value => value + 1); open(id, null); }} onFailure={fail} />}
+    {sheet && <RoutineSheet key={sheet.nonce} client={client} t={t} seed={sheet} describe={describe} model={model} instant={instant} access={access} onClose={() => setSheet(null)} onSaved={id => { setSheet(null); setReload(value => value + 1); open(id, null); }} onFailure={fail} />}
   </section>;
 }
 
@@ -216,12 +235,54 @@ function Sources({ t, client, detail, artifacts, run, minted, date, onFailure }:
   </section>;
 }
 
-function RoutineSheet({ client, t, seed, describe, instant, access, onClose, onSaved, onFailure }: { client: JitClient; t: Copy; seed: RoutineSeed; describe: (rec: RoutineRecurrence | null) => string; instant: (item: RoutineInstant, zone: string) => ReactElement; access: (value: string) => string; onClose(): void; onSaved(id: string): void; onFailure: (error: unknown) => boolean }) {
+/** One model for a routine. Null keeps the default. The text names the company that every run then sends data to. */
+function ModelFields({ t, id, models, value, onChange }: { t: Copy; id: string; models: ChatModel[]; value: ChatChoice | null; onChange(value: ChatChoice | null): void }) {
+  const current = models.find(item => item.model === value?.model);
+  const group = (label: string, items: ChatModel[]) => !!items.length && <optgroup label={label}>{items.map(item => <option key={item.model} value={item.model}>{modelName(item.model)}</option>)}</optgroup>;
+  return <><div className="routine-grid">
+    <div className="routine-field"><label htmlFor={id}>{t("s16.bots.model")}</label>
+      <select id={id} value={value?.model ?? ""} onChange={event => {
+        const next = models.find(item => item.model === event.target.value);
+        onChange(next ? { model: next.model, effort: value && next.efforts.includes(value.effort) ? value.effort : next.efforts.includes("medium") ? "medium" : next.efforts[0]! } : null);
+      }}>
+        <option value="">{t("s16.routine.model.default")}</option>
+        {value && !current && <option value={value.model} disabled>{modelName(value.model)} · {t("s16.bots.modelUnavailableChoice")}</option>}
+        {group("ChatGPT", models.filter(item => !claudeModel(item.model)))}{group("Claude", models.filter(item => claudeModel(item.model)))}
+      </select></div>
+    {value && current && <div className="routine-field"><label htmlFor={`${id}-effort`}>{t("s16.picker.effort")}</label>
+      <select id={`${id}-effort`} value={value.effort} onChange={event => onChange({ model: value.model, effort: event.target.value })}>{current.efforts.map(effort => <option key={effort} value={effort}>{effortName(effort)}</option>)}</select></div>}
+  </div><p className="limits"><Recipient t={t} choice={value} /></p></>;
+}
+/** What each run sends, and to whom. A run on Claude also waits for the plan instead of moving to another model. */
+function Recipient({ t, choice }: { t: Copy; choice: ChatChoice | null | undefined }) {
+  const claude = !!choice && claudeModel(choice.model);
+  return <>{t("s16.routine.model.recipient", { company: companyOf(claude ? "claude" : "codex") })}{claude && <> {t("s16.routine.model.waits")}</>}</>;
+}
+
+/** The owner changes only the model. The task, its schedule, scope and limits stay as they were reviewed. */
+function ModelChange({ client, t, current, onSave, onFailure }: { client: JitClient; t: Copy; current: ChatChoice | null; onSave(choice: ChatChoice | null): Promise<unknown>; onFailure: (error: unknown) => boolean }) {
+  const [open, setOpen] = useState(false), [models, setModels] = useState<ChatModel[] | null>(null), [value, setValue] = useState(current), [busy, setBusy] = useState(false), [failed, setFailed] = useState(false);
+  useEffect(() => {
+    if (!open) return;
+    const stop = new AbortController(); setFailed(false);
+    client.routineOptions(stop.signal).then(data => { if (!stop.signal.aborted) setModels(data.models ?? []); }).catch(error => { if (!stop.signal.aborted && !onFailure(error)) setFailed(true); });
+    return () => stop.abort();
+  }, [open]);
+  const same = value?.model === current?.model && value?.effort === current?.effort;
+  return <details className="advanced" open={open} onToggle={event => setOpen(event.currentTarget.open)}><summary>{t("s16.routine.model.change")}</summary>
+    {failed ? <p role="alert">{t("s16.common.error")}</p> : !models ? <p role="status">{t("s16.common.loading")}</p> : <form className="routine-model" onSubmit={event => { event.preventDefault(); setBusy(true); void onSave(value).finally(() => setBusy(false)); }}>
+      <ModelFields t={t} id="routine-change-model" models={models} value={value} onChange={setValue} />
+      <div className="memory-actions"><button type="submit" className="primary" disabled={busy || same || !!value && !models.some(item => item.model === value.model && item.efforts.includes(value.effort))}>{t("s16.routine.model.save")}</button></div>
+    </form>}
+  </details>;
+}
+
+function RoutineSheet({ client, t, seed, describe, model, instant, access, onClose, onSaved, onFailure }: { client: JitClient; t: Copy; seed: RoutineSeed; describe: (rec: RoutineRecurrence | null) => string; model: (choice: ChatChoice | undefined) => string; instant: (item: RoutineInstant, zone: string) => ReactElement; access: (value: string) => string; onClose(): void; onSaved(id: string): void; onFailure: (error: unknown) => boolean }) {
   const suggested = suggestSchedule(seed.instruction);
   const repeatOf = (rec: RoutineRecurrence | null): Repeat => !rec ? "daily" : rec.kind === "weekly" ? (rec.days.join() === "1,2,3,4,5" ? "weekdays" : "weekly") : rec.kind;
   const [options, setOptions] = useState<ClientRoutineOptions | null>(null), [state, setState] = useState<Load>("loading");
   const [form, setForm] = useState<Form>(() => ({ name: Array.from(seed.instruction.trim().replace(/\s+/g, " ")).slice(0, 40).join("") || "", instruction: seed.instruction, conversationId: seed.conversationId, repeat: repeatOf(suggested),
-    time: suggested && "time" in suggested ? suggested.time : "09:00", date: localDate(Date.now() + 86400000), days: suggested?.kind === "weekly" ? suggested.days : [1], minutes: suggested?.kind === "interval" ? suggested.minutes : 60, timezone: browserZone(), misfire: "coalesce", quiet: true, maxRuns: 30, endDate: localDate(Date.now() + 90 * 86400000), purposeId: "", resourceIds: [], access: "read" }));
+    time: suggested && "time" in suggested ? suggested.time : "09:00", date: localDate(Date.now() + 86400000), days: suggested?.kind === "weekly" ? suggested.days : [1], minutes: suggested?.kind === "interval" ? suggested.minutes : 60, timezone: browserZone(), misfire: "coalesce", quiet: true, maxRuns: 30, endDate: localDate(Date.now() + 90 * 86400000), purposeId: "", resourceIds: [], access: "read", choice: seed.choice ?? null }));
   const [saving, setSaving] = useState<{ kind: "routine.confirm"; requestId: string; draft: ClientRoutineDraft; proposalHash: string } | null>(null);
   const [proposal, setProposal] = useState<ClientRoutineProposal | null>(null), [error, setError] = useState<string | null>(null), [busy, setBusy] = useState(false);
   const dialog = useRef<HTMLDivElement>(null), first = useRef<HTMLInputElement>(null), requestId = useRef(uid());
@@ -238,7 +299,7 @@ function RoutineSheet({ client, t, seed, describe, instant, access, onClose, onS
   const draft = (): ClientRoutineDraft => {
     const schedule: RoutineRecurrence | null = form.repeat === "none" ? null : form.repeat === "once" ? { kind: "once", date: form.date, time: form.time } : form.repeat === "daily" ? { kind: "daily", time: form.time } : form.repeat === "weekdays" ? { kind: "weekly", days: [1, 2, 3, 4, 5], time: form.time } : form.repeat === "weekly" ? { kind: "weekly", days: [...form.days].sort(), time: form.time } : { kind: "interval", minutes: form.minutes };
     const endsAt = Math.min(new Date(`${form.endDate}T23:59:00`).getTime(), options?.policyExpiresAt ?? Number.MAX_SAFE_INTEGER);
-    return { contract: "s16-routine-draft/v1", conversationId: form.conversationId, name: form.name.trim(), instruction: form.instruction, schedule, timezone: form.timezone, misfire: form.misfire, quiet: form.quiet, limits: { maxRuns: form.maxRuns, endsAt }, scope: { purposeId: form.purposeId, resourceIds: form.resourceIds, access: form.access } };
+    return { contract: "s16-routine-draft/v1", conversationId: form.conversationId, name: form.name.trim(), instruction: form.instruction, schedule, timezone: form.timezone, misfire: form.misfire, quiet: form.quiet, limits: { maxRuns: form.maxRuns, endsAt }, scope: { purposeId: form.purposeId, resourceIds: form.resourceIds, access: form.access }, ...(form.choice ? { choice: form.choice } : {}) };
   };
   async function review() {
     setBusy(true); setError(null);
@@ -282,8 +343,9 @@ function RoutineSheet({ client, t, seed, describe, instant, access, onClose, onS
         </div>
         {form.repeat === "weekly" && <fieldset className="routine-days"><legend>{t("s16.routine.field.days")}</legend>{[1, 2, 3, 4, 5, 6, 0].map(day => <label key={day} className="routine-check"><input type="checkbox" checked={form.days.includes(day)} onChange={event => set("days", event.target.checked ? [...form.days, day] : form.days.filter(value => value !== day))} /> {new Intl.DateTimeFormat(document.documentElement.lang === "en" ? "en-GB" : "th-TH", { weekday: "short", timeZone: "UTC" }).format(Date.UTC(2026, 10, 8 + day))}</label>)}</fieldset>}
         {form.repeat === "none" && <p className="limits">{t("s16.routine.repeat.noneLong")}</p>}
-        <details className="advanced" open={!!error || !form.resourceIds.length || !form.purposeId}>
+        <details className="advanced" open={!!error || !form.resourceIds.length || !form.purposeId || !!form.choice}>
           <summary>{t("s16.start.advanced")}</summary>
+          {!!options.models?.length && <ModelFields t={t} id="routine-model" models={options.models} value={form.choice} onChange={value => set("choice", value)} />}
           <fieldset className="routine-days"><legend>{t("s16.routine.field.misfire")}</legend>
           <label className="routine-check"><input type="radio" name="misfire" checked={form.misfire === "coalesce"} onChange={() => set("misfire", "coalesce")} /> {t("s16.routine.misfire.coalesce")}</label>
           <label className="routine-check"><input type="radio" name="misfire" checked={form.misfire === "skip"} onChange={() => set("misfire", "skip")} /> {t("s16.routine.misfire.skip")}</label></fieldset>
@@ -308,6 +370,8 @@ function RoutineSheet({ client, t, seed, describe, instant, access, onClose, onS
         <h3>{proposal.draft.name}</h3><p className="memory-text">{proposal.draft.instruction}</p>
         <ul className="memory-facts">
           <li>{describe(proposal.draft.schedule)} · {proposal.draft.timezone}</li>
+          <li>{model(proposal.draft.choice)}</li>
+          <li><Recipient t={t} choice={proposal.draft.choice} /></li>
           {proposal.automaticSchedule && <li>{t("s16.routine.automatic")}</li>}
           <li>{t(proposal.draft.misfire === "coalesce" ? "s16.routine.misfire.coalesce" : "s16.routine.misfire.skip")}</li>
           <li>{t(proposal.draft.quiet ? "s16.routine.quiet.on" : "s16.routine.quiet.off")}</li>
