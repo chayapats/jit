@@ -14,7 +14,8 @@ import { ConnectionVault } from "../../src/exec/connections";
 import { s15DefaultCatalog, s15SubscriptionModels } from "../../src/s15/policy/defaults";
 import { s15InstallerConfig } from "../package/installer/s15";
 import { entryPage, entryPath, entrySheet } from "../../src/s16/web/entry";
-import { openAssistant, assistantDisclosure, assistantRoutes } from "../../src/s16/assistant/account";
+import { openAssistant, assistantDisclosure, assistantRoutes, workspaceBudget } from "../../src/s16/assistant/account";
+import { claudePolicy, claudeRoutes, openClaudeChat, withoutClaude } from "../../src/s16/assistant/claude";
 import { publicReader } from "../../src/s16/assistant/web";
 import { binaryFileRuntime, validateBinaryFileConfig } from "../../src/s16/files/runtime";
 import { validateVmm } from "../../src/s15/vm/vmm";
@@ -96,10 +97,13 @@ const generation = () =>
   store.read((tx) => tx.get<{ generation: number }>("SELECT generation FROM owner")?.generation ?? 1);
 const auth = createS14Handler(owner, origin, renderS14, createS14Product(owner), createS14Auth(owner));
 const vault = new ConnectionVault(join(root, "vault"), { forbidden: [join(root, "owner"), join(root, "runtime")] });
-const routes = assistantRoutes(config.models[0]!);
+// The Claude rows are fixed too. Listing them grants nothing: the owner's sign-in, consent and rules decide.
+const claudeRows = claudeRoutes();
+const routes = [...assistantRoutes(config.models[0]!), ...claudeRows];
 const rows = [
   ...config.catalog,
   ...s15DefaultCatalog(routes),
+  { kind: "route" as const, ref: claudeRows[0]!.selection.route, active: true },
   ...routes.map((r) => ({ kind: "model" as const, ref: r.selection.model, active: true })),
 ];
 const catalogs: S15CompositionOptions["catalogs"] = {
@@ -138,7 +142,7 @@ const pins = () => ({ route: null, model: null, effort: null });
 let ports: import("../../src/s15/policy").OwnerPort;
 const assistant = await openAssistant({
   ...provider,
-  assistant: { reader: publicReader(), identity: workspaceIdentity(join(root, "owner")), computer: config.vm.resource, team: () => service.team, skills: () => service.skills?.records() ?? [] },
+  assistant: { reader: publicReader(), identity: workspaceIdentity(join(root, "owner")), computer: config.vm.resource, team: () => service.team, partner: claudePolicy(), skills: () => service.skills?.records() ?? [] },
   route: config.models[0]!,
   installationId,
   bot: config.conversation.bot,
@@ -148,6 +152,9 @@ const assistant = await openAssistant({
 });
 const codexAccount = assistant.account;
 const claudeAccount = await openingClaude;
+const claude = claudeAccount && openClaudeChat({ account: claudeAccount, codex: assistant, owner: () => ports, rules: () => service.policy.control, computer: config.vm.resource,
+  limits: workspaceBudget, generation, now: Date.now });
+const { chat, approvals } = claude ?? { ...assistant, chat: withoutClaude(assistant.chat) };
 const options: S15CompositionOptions = {
   runtime: "s15",
   installationId,
@@ -174,13 +181,13 @@ const options: S15CompositionOptions = {
   conversation: { ...config.conversation, ...(vmm ? { screenToolCalls: 64 } : {}) },
   model: { limits: config.modelLimits, registry: { list: () => [], current: () => null, pins } },
   codexAccount,
-  ...(claudeAccount ? { claudeAccount } : {}),
-  codexChat: assistant.chat,
-  disclosure: assistantDisclosure(config.disclosure!, config.models[0]!, catalogs, { ...s15GithubRecipient }, assistant.approvals),
+  ...(claude ? { claudeAccount: claude.account, chatProviders: { claude: claude.provider } } : {}),
+  codexChat: chat,
+  disclosure: assistantDisclosure(config.disclosure!, config.models[0]!, claudeRows, catalogs, { ...s15GithubRecipient }, approvals),
   proposedPolicy: null,
   defaultPolicy: { concurrency: 2 },
-  subscriptionModels: s15SubscriptionModels(assistant.chat.registry.list, 2),
-  team: { maxConcurrentOperations: 2, retention: work => assistant.chat.assistant?.workspaceReady()
+  subscriptionModels: s15SubscriptionModels(chat.registry.list, 2),
+  team: { maxConcurrentOperations: 2, retention: work => chat.assistant?.workspaceReady()
     ? { kind: "bot", botId: work.request.bot.id, origin: "s15" } : null },
   files: { memory: true, ...binaryFiles() },
   skills: {},
@@ -293,7 +300,7 @@ const drain = setInterval(() => {
       console.log("S16 assistant ready", current);
     }
   }
-  if (!workspaceStarted && service.provisioning && assistant.chat.assistant?.workspaceReady()) {
+  if (!workspaceStarted && service.provisioning && chat.assistant?.workspaceReady()) {
     workspaceStarted = true;
     try { service.provisioning.ensure(); } catch { console.warn("workspace_provisioning_unavailable"); }
   }

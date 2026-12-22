@@ -12,7 +12,7 @@ const cleanups: (() => unknown)[] = [];
 afterEach(async () => { for (const close of cleanups.splice(0).reverse()) await close(); });
 const step = (stepId = 'step'): ModelStepInput => ({ stepId, difficulty: 'ordinary', text: 'Complete the selected issue within its scope.', ownerDecisions: ['Work only on issue #42.'], sources: [] });
 
-function setup(transport: ReturnType<typeof routeTransport>, extra: Partial<ModelOptions> = {}, charge: ApprovedModelRoute['charge'] = 'subscription', provider: ApprovedModelRoute['provider'] = 'grok') {
+function setup(transport: ReturnType<typeof routeTransport>, extra: Partial<ModelOptions> = {}, charge: ApprovedModelRoute['charge'] = 'subscription', provider: 'codex' | 'grok' = 'grok') {
   const f = modelWorkFixture(); cleanups.push(() => f.cleanup());
   for (const row of f.routes) { row.provider = provider; row.charge = charge; }
   f.routes[0]!.modelId = ROUTE_MODEL[provider];

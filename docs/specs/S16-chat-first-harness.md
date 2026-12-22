@@ -16,6 +16,8 @@ operations and the unchanged H16-R06 authority boundary.
 
 **Owner amendment, 2026-12-22.** Claude is no longer deferred. The owner signs in to the unmodified Claude Code with their own plan. As in T3 Code, that sign-in serves chat, schedules, webhooks, file reactions and Bot groups. The API credits included with a plan are allowed later as a separate option. This amends H16-D04 and H16-D08. [ADR 0150](../adr/0150-claude-harness-on-an-owner-plan.md) records the terms review, the limits and the residual that the owner accepted. [CLAUDE16 #533](https://github.com/chayapats/jit/issues/533) tracks delivery.
 
+As implemented, one consent in settings lets the owner choose Claude for a chat, a Bot, a schedule, a webhook or a file reaction. An existing chat asks again before it moves to the other company. [Choosing Claude](../adr/0150-claude-harness-on-an-owner-plan.md#choosing-claude) records these engineering choices, the holds and the known limitations.
+
 ## What the owner chose
 
 | ID | Outcome |

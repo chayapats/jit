@@ -267,7 +267,7 @@ test("the owner signs in through Claude Code's own page, and Jit keeps no email,
   const connected = await run.act("code", { code: " good#state " });
   expect(connected).toMatchObject({ state: "connected", email: "owner@example.com" });
   expect(claudeAccountView(connected, false)).not.toBeNull();
-  expect(run.account.connection(turn.model)).toMatchObject({ instanceId: "claude", home: "/providers/claude", plan: "pro" });
+  expect(run.account.connection(turn.model)).toMatchObject({ instanceId: "claude", host: { home: "/providers/claude" }, plan: "pro" });
   const saved = JSON.stringify(run.db.query("SELECT * FROM h16_accounts").all());
   for (const secret of ["owner@example.com", "good", "state=abc", "org-1"]) expect(saved).not.toContain(secret);
   expect(JSON.stringify(run.launches)).not.toContain("good#state");
@@ -319,6 +319,23 @@ test("a stale page, a foreign sign-in and unexpected input never change the acco
   const foreign = service("console", { state: run.state });
   expect(await foreign.act("start")).toMatchObject({ state: "changed" });
 }, 20_000);
+
+test("a check that fails holds new work and leaves a running turn alone", async () => {
+  const run = service();
+  await run.connect();
+  const bound = run.account.connection(turn.model), allowed = { status: "allowed", rateLimitType: "five_hour", utilization: 0.1, isUsingOverage: false };
+  bound.verifyLimit(allowed);
+  run.mode.scenario = "exit-init";
+  await expect(run.act("refresh")).rejects.toThrow();
+  expect(run.account.view()).toMatchObject({ state: "unavailable" });
+  expect(() => run.account.connection(turn.model)).toThrow("route_needs_login");
+  bound.verifyLimit(allowed);
+  run.mode.scenario = "normal";
+  expect(await run.act("refresh")).toMatchObject({ state: "connected" });
+  bound.verifyLimit(allowed);
+  await run.act("logout");
+  expect(() => bound.verifyLimit(allowed)).toThrow("account_changed");
+}, 30_000);
 
 test("quota, paid credits, an API key and an unreported balance hold the account", async () => {
   for (const [scenario, state, code] of [["full", "quota", "quota_exceeded"], ["credits", "billing", "harness_billing_unproven"],

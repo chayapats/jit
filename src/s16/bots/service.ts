@@ -166,7 +166,11 @@ export class BotDirectory<Owner> {
     return { running: this.options.conversations.unfinished(owner, botId, conversations), routines: (this.options.routines?.active(owner, conversations) ?? []).map(({ id, name }) => ({ id, name })) };
   }
 
-  #draft(owner: Owner, value: unknown): BotDraft {
+  /** Check a new choice. `kept` is the stored or already reviewed one, which may wait for its account. */
+  #selectable(owner: Owner, selection: Selection, kept: Selection | null | undefined): void {
+    if (!this.options.selections(owner).some(choice => same(choice.selection, selection) && (choice.offered !== false || same(kept ?? null, selection)))) throw new AppError("selection_unavailable", 409);
+  }
+  #draft(owner: Owner, value: unknown, kept?: Selection | null): BotDraft {
     canonical(value); exact(value, ["contract", "name", "responsibility", "selection", "excluded", "assignments", ...optionalKeys(value)]);
     if (value.contract !== "s16-bot-draft/v1" || typeof value.assignments !== "boolean") throw new AppError("invalid_bot");
     const name = this.#name(value.name), responsibility = this.#responsibility(value.responsibility);
@@ -174,7 +178,7 @@ export class BotDirectory<Owner> {
     value.excluded.forEach(identity);
     const resources = this.options.resources(owner);
     if ((value.excluded as string[]).some(id => !resources.some(r => r.id === id))) throw new AppError("outside_scope", 409);
-    if (value.selection !== null && !this.options.selections(owner).some(choice => same(choice.selection, value.selection))) throw new AppError("selection_unavailable", 409);
+    if (value.selection !== null) this.#selectable(owner, value.selection as Selection, kept);
     return { ...preferences(value as BotPreferences), contract: "s16-bot-draft/v1", name, responsibility, selection: value.selection === null ? null : structuredClone(value.selection as Selection), excluded: [...(value.excluded as string[])].sort(), assignments: value.assignments };
   }
   #name(value: unknown): string {
@@ -207,7 +211,7 @@ export class BotDirectory<Owner> {
     identity(botId); integer(revision, 0);
     const policy = this.#policy(owner), current = this.detail(owner, botId);
     if (!policy || current.bot.revision !== revision || current.bot.state !== "active") throw new AppError("stale_revision", 409);
-    const draft = this.#draft(owner, raw);
+    const draft = this.#draft(owner, raw, current.bot.selection);
     const restricts = draft.excluded.some(id => !current.bot.excluded.includes(id)) ||
       current.bot.assignments && !draft.assignments || current.bot.memory !== false && draft.memory === false;
     return this.#propose(owner, draft, { kind: "owner" }, [], this.options.resources(owner), policy.revision,
@@ -263,7 +267,7 @@ export class BotDirectory<Owner> {
     if (raw.model !== null) {
       exact(raw.model, ["provider", "modelId", "effort"]); content(raw.model.provider, 256); content(raw.model.modelId, 256); identity(raw.model.effort);
       const model = raw.model as { provider: string; modelId: string; effort: string };
-      const route = this.options.routes().find(r => r.provider === model.provider && r.modelId === model.modelId && r.selection.effort === model.effort && selections.some(s => same(s.selection, r.selection)));
+      const route = this.options.routes().find(r => r.provider === model.provider && r.modelId === model.modelId && r.selection.effort === model.effort && selections.some(s => s.offered !== false && same(s.selection, r.selection)));
       if (route) selection = structuredClone(route.selection); else missing.push(`${model.provider} · ${model.modelId}`);
     }
     const draft: BotDraft = { contract: "s16-bot-draft/v1", ...preferences(raw as BotPreferences), name: this.#name(raw.name), responsibility: this.#responsibility(raw.responsibility), selection, excluded: [...new Set(excluded)].sort(), assignments: raw.assignments };
@@ -310,7 +314,7 @@ export class BotDirectory<Owner> {
         identity(command.botId); integer(command.expectedRevision, 0);
         if (typeof command.assignments !== "boolean") throw new AppError("invalid_bot");
         const name = this.#name(command.name), responsibility = this.#responsibility(command.responsibility);
-        if (command.selection !== null && !this.options.selections(owner).some(choice => same(choice.selection, command.selection))) throw new AppError("selection_unavailable", 409);
+        if (command.selection !== null) this.#selectable(owner, command.selection, this.profile(command.botId)?.selection);
         let excluded: string[] | null = null;
         if (command.excluded !== undefined) {
           const resources = this.options.resources(owner);
@@ -381,7 +385,7 @@ export class BotDirectory<Owner> {
       if (!current || current.state !== "active" || current.revision !== revision ||
           policy.revision !== proposal.policyRevision || !same(this.options.resources(owner), proposal.resources) ||
           !unchanged) throw new AppError("stale_proposal", 409);
-      const draft = this.#draft(owner, proposal.draft);
+      const draft = this.#draft(owner, proposal.draft, proposal.draft.selection);
       const { picture: _picture, memory: _memory, ...prior } = current;
       const { contract: _contract, ...fields } = draft;
       const next: BotRecord = { ...prior, ...fields, revision: revision + 1, updatedAt: this.options.now() };

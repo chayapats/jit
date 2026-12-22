@@ -12,7 +12,7 @@ type Frame = Record<string, unknown>;
 export type ClaudeMessage = { session_id?: string; parent_tool_use_id?: string | null } & (
   | { type: "system"; subtype: "init"; claude_code_version: string; model: string; permissionMode: string; apiKeySource: string;
       tools: string[]; plugins: { path: string }[]; mcp_servers: { name: string; status: string }[] }
-  | { type: "system"; subtype: "api_retry"; usage_limit?: unknown }
+  | { type: "system"; subtype: "api_retry"; usage_limit?: { resets_at?: unknown; rate_limit_type?: unknown } }
   | { type: "system"; subtype: "status" }
   | { type: "rate_limit_event"; rate_limit_info: unknown }
   | { type: "stream_event"; event: { type: "message_start"; message: { id: string; model: string } }
@@ -20,13 +20,16 @@ export type ClaudeMessage = { session_id?: string; parent_tool_use_id?: string |
   | { type: "assistant"; error?: string; message: { id: string; model: string;
       content: ({ type: "text"; text: string } | { type: "tool_use"; id: string; name: string; input: unknown })[] } }
   | { type: "user" | "tool_progress" | "tool_use_summary" }
-  | { type: "result"; subtype: string; is_error: boolean; terminal_reason?: string; stop_reason: string | null });
+  | { type: "result"; subtype: string; is_error: boolean; terminal_reason?: string; stop_reason: string | null; structured_output?: unknown });
 
-export interface ClaudeUserMessage { type: "user"; message: { role: "user"; content: string }; parent_tool_use_id: null; session_id: string; }
+/** One part of a message to Claude Code: the prepared prompt, or one screen image that Jit read for it. */
+export type ClaudeContent = { type: "text"; text: string } | { type: "image"; source: { type: "base64"; media_type: string; data: string } };
+/** The single message that starts a turn. Plain text is the usual form. Parts are only for a turn with an image. */
+export interface ClaudeUserMessage { type: "user"; message: { role: "user"; content: string | ClaudeContent[] }; parent_tool_use_id: null; session_id: string; }
 
 /** One live process. The usage call is marked experimental by Anthropic, so its answer stays unparsed here. */
 export interface ClaudeQuery extends AsyncIterable<ClaudeMessage> {
-  initializationResult(): Promise<{ account: unknown }>;
+  initializationResult(): Promise<{ account: unknown; models: unknown }>;
   usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET(options: { skipBehaviors: true }): Promise<unknown>;
   interrupt(): Promise<unknown>;
   close(): void;

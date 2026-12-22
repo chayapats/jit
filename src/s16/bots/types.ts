@@ -46,8 +46,8 @@ export interface BotRecord extends BotPreferences {
   cleanup?: string;
 }
 
-/** An approved route choice shown to the owner. */
-export interface BotSelectionChoice { selection: Selection; label: string }
+/** An approved route choice shown to the owner. Its account may not offer it now. A Bot that already has it keeps it then, but nothing new can pick it. */
+export interface BotSelectionChoice { selection: Selection; label: string; offered?: false }
 /** A team resource shown on a proposal: the new Bot uses it unless it is excluded. */
 export interface BotResourceChoice { id: string; label: string; kind: string }
 

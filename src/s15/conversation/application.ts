@@ -28,7 +28,7 @@ const safeCodes = new Set(["desktop_unavailable", "desktop_incomplete", "public_
   "github_pull_changed", "github_issue_already_selected", "github_reconciliation_required", "github_follow_unavailable",
   "harness_input_limit", "harness_permission_blocked", "harness_unavailable",
   // MODEL15-02: honest route status and per-send dispatch outcomes.
-  "route_needs_login", "route_store_unavailable", "route_store_invalid", "route_rejected", "route_integration_unavailable", "route_renewal_timeout", "route_choice_refused", "quota_exceeded", "auth_retry_refused",
+  "route_needs_login", "route_checking", "recipient_review_required", "route_store_unavailable", "route_store_invalid", "route_rejected", "route_integration_unavailable", "route_renewal_timeout", "route_choice_refused", "quota_exceeded", "auth_retry_refused",
   "images_unsupported", "images_unavailable", "file_validation_failed", "file_extraction_incomplete", "sanitizer_unavailable", "sanitizer_busy", "sanitizer_cleanup_failed", "effort_unsupported", "effort_unproven", "cost_bound_unknown", "route_control_refused", "dispatch_refused", "usage_invalid", "file_unavailable", "file_integrity_failed", "file_read_required", "artifact_required", "file_work_required"]);
 const accessRank = { read: 0, reversible_write: 1, effect: 2 } as const;
 const safeCode = (error: unknown): string => (error instanceof AppError || error instanceof PolicyError) && safeCodes.has(error.code) ? error.code : "conversation_unavailable";
@@ -45,7 +45,7 @@ function authority(value: ConversationAuthority): ConversationAuthority {
   exact(value.route, ["provider", "model"]); exact(value.limits, ["modelCalls", "toolCalls", "outputBytes", "activeMs"]);
   if (!Array.isArray(value.resources) || value.resources.length > 64 || new Set(value.resources).size !== value.resources.length) throw new AppError("outside_scope");
   value.resources.forEach(identity);
-  if (!["codex", "grok"].includes(value.route.provider)) throw new AppError("route_unavailable");
+  if (!["codex", "grok", "claude"].includes(value.route.provider)) throw new AppError("route_unavailable");
   content(value.route.model, 128);
   integer(value.limits.modelCalls, 1, 64); integer(value.limits.toolCalls, 0, 64);
   integer(value.limits.outputBytes, 1, 32768); integer(value.limits.activeMs, 1, 3600000);
@@ -293,7 +293,7 @@ export class ConversationApplication<OwnerActor, WorkContext> {
       // BOT16-01: an archived Bot's conversation accepts nothing new (messages, clarifications, routine runs).
       this.options.admitConversation?.(input.conversationId);
       const group = this.options.groups?.get(input.conversationId);
-      if (("choice" in input && input.choice) && (!this.options.harness || group || pin || decision || !this.options.harness.selectable)) {
+      if (("choice" in input && input.choice) && (!this.options.harness || group || decision || !this.options.harness.selectable)) {
         throw new AppError("outside_scope", 409);
       }
       if (("web" in input || input.contract === "s16-conversation/v2" && input.choice) && !this.options.harness?.assistant)
@@ -362,9 +362,11 @@ export class ConversationApplication<OwnerActor, WorkContext> {
         // A clarification inherits the original choice. The reply cannot reset the model before interpretation.
         const selectionInput = input.continuation && "choice" in request.command && request.command.choice ?
           { ...input, contract: "s16-selected-chat/v1" as const, choice: request.command.choice, continuation: null } : input;
-        const decision = this.options.policy.prepareInterpretation(actor, selectionInput);
+        const decision = this.options.policy.prepareInterpretation(actor, selectionInput, !!request.routine);
         this.owner(actor, request);
         if (decision.state === "admitted") {
+          // A routine never carries messages to another provider. See `interpretationContext`.
+          if (!request.routine) this.#checkRecipient(input, decision.authority.route.provider, !!group);
           if (!decision.purposes.length || decision.purposes.length > 64) throw new AppError("outside_scope");
           if (decision.resources.length > 64) throw new AppError("outside_scope");
           decision.purposes.forEach(identity); decision.resources.forEach(identity);
@@ -385,6 +387,22 @@ export class ConversationApplication<OwnerActor, WorkContext> {
     // Process-local actor registration is never reconstructed from a serialized owner identity.
     if (this.store.request(receipt.rootRequestId).state === "queued") this.#owners.set(receipt.rootRequestId, { actor, commandId: this.store.request(receipt.rootRequestId).interpretationRequest.requestId });
     return receipt;
+  }
+  /**
+   * CLAUDE16-03 (ADR 0150): a message sends the earlier messages of its conversation with it. When they go to another
+   * provider than before, the owner confirms that first. The refusal rolls the whole command back, so nothing is stored
+   * or sent. In a group each Bot has its own provider, so only the first use of a provider there asks.
+   */
+  #checkRecipient(input: ConversationCommand, provider: string, group: boolean): void {
+    const providers = ["codex", "claude"];
+    if (input.reviewed === provider || !providers.includes(provider)) return;
+    const used = "coalesce(json_extract(record_json,'$.authority.route.provider'),json_extract(record_json,'$.interpretation.authority.route.provider'))";
+    const messages = "conversation_id=? AND json_type(record_json,'$.routine') IS NULL AND json_type(record_json,'$.delegation') IS NULL";
+    const last = this.store.db.query<{ provider: string }, [string]>(`SELECT ${used} AS provider FROM requests WHERE ${messages} AND ${used} IS NOT NULL ORDER BY rowid DESC LIMIT 1`).get(input.conversationId);
+    if (!last || last.provider === provider || !providers.includes(last.provider)) return;
+    if (group && this.store.db.query(`SELECT 1 FROM requests WHERE ${messages} AND ${used}=? LIMIT 1`).get(input.conversationId, provider)) return;
+    // The code names the company, because in a group only the service knows which Bot would answer.
+    throw new AppError(provider === "claude" ? "anthropic_review_required" : "openai_review_required", 409);
   }
   /**
    * `s16-conversation-steer/v1` (CHAT16-02): authenticated owner text that steers one unfinished request of this
@@ -1139,12 +1157,14 @@ export class ConversationApplication<OwnerActor, WorkContext> {
           current.state = current.intent.kind === "accept" ? "accepted" : "held"; current.code = current.intent.kind === "accept" ? null : "material_ambiguity";
         } else {
           const imageInputs = current.fileInputs?.filter(file => file.contract === "s16-file-receipt/v2" && file.representation.mime !== "text/plain").length ?? 0;
-          const decision = this.options.policy.admit(actor, current.command, current.intent, { imageInputs, ownerMessage: !current.routine,
+          const decision = this.options.policy.admit(actor, current.command, current.intent, { imageInputs, ownerMessage: !current.routine, routine: !!current.routine,
             ...(computer?.mode === "control" || computer?.mode === "observe" ? { workingScreen: true } : {}) });
           this.owner(actor, current);
           if (decision.state !== "admitted") { current.state = decision.state; current.code = safeCodes.has(decision.code) ? decision.code : "policy_match_required"; }
           else {
             const admitted = authority(decision.authority), scope = current.intent.scope!;
+            // The owner may change a Bot's model while its message is being read. The answer never goes to another provider.
+            if (current.interpretation && current.interpretation.authority.route.provider !== admitted.route.provider) throw new AppError("recipient_review_required");
             if (admitted.purposeId !== scope.purposeId || admitted.resources.some(resource => !scope.resourceIds.includes(resource))) throw new AppError("outside_scope");
             current.authority = admitted; current.phase = "work";
             if (harness && current.intent.kind !== "answer" && !current.githubTarget && !current.intent.subject) {
@@ -1453,9 +1473,12 @@ export class ConversationApplication<OwnerActor, WorkContext> {
     const prior = this.store.db.query<{ id: string; command_json: string }, [string, string, string]>(`SELECT r.id,c.command_json FROM commands c JOIN requests r ON r.id=c.root_id
       WHERE json_type(r.record_json,'$.computerContinuation') IS NULL AND r.conversation_id=? AND c.rowid<(SELECT rowid FROM commands WHERE id=?) AND r.id<>? ORDER BY c.rowid DESC LIMIT 8`).all(request.receipt.conversationId, request.interpretationRequest.requestId, request.receipt.rootRequestId);
     let predecessor: string | undefined, boundary = false;
+    const provider = (value: ConversationRequest) => (value.authority ?? value.interpretation?.authority)?.route.provider;
     for (const row of prior) {
       if (boundary) break;
       const value = this.store.request(row.id);
+      // CLAUDE16-03: nobody confirms a recipient at each run of a routine. It reads only what its own provider already had.
+      if (request.routine && provider(value) !== provider(request)) continue;
       boundary = !!this.options.harness?.assistant && freshTopic(value.command.text);
       if (value.owner.id !== request.owner.id || value.owner.generation !== request.owner.generation) continue;
       // Older file commands keep their frozen memory/history fence. New file-aware history is admitted

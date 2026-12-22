@@ -1,5 +1,6 @@
 import { withGithubEditor } from './github/workspace';
 import { githubChat } from '../s16/harness/github';
+import { effortName, modelName } from '../s16/client/chat-models';
 import { codexApps } from "../s16/harness/apps";
 import { visualPort } from "../s16/assistant/computer-use";
 import { createResearchPort } from "../s16/harness/research";
@@ -96,7 +97,9 @@ export interface S15CompositionOptions {
   /** Protected H16 settings only. Omission keeps the installed service unchanged. */
   codexAccount?: import("../s16/harness/account").CodexAccount;
   /** The owner's own Claude Code sign-in, when it is set up on this host. Settings only. It starts no work. */
-  claudeAccount?: import("../s16/harness/claude-account").ClaudeAccount;
+  claudeAccount?: import("../s16/harness/claude-account").ClaudeSettings & { close(): Promise<void> };
+  /** The other sign-ins that chat may use, by the provider of their routes. The registry decides when each is offered. */
+  chatProviders?: Parameters<typeof openCodexChat>[0]["providers"];
   runtime: 's15'; directory: string; create: boolean; installationId: string; origin: string;
   owner: S15OwnerAuthentication; catalogs: CatalogPort;
   /** AUTH16-01 installation-wide recipient directory (owner-named people, remembered private-data recipients). The
@@ -412,7 +415,7 @@ export async function composeS15(options: S15CompositionOptions) {
       const unfinished = new Set(['queued', 'running', 'held', 'proposed']);
       bots = new BotDirectory<OwnerActor>({ groupContract: !!options.codexChat, path: join(root, 'bots.sqlite'), installationId: options.installationId, create: options.create || created.includes('bots.sqlite'), now: clockNow, policy,
         main: { bot: options.conversation.bot, selection: options.conversation.selection }, configured: id => options.catalogs.current('bot', id),
-        selections: owner => { const current = policy.owner.current(owner); return chatRegistry.list().filter(r => current?.selections.some(s => equal(s, r.selection))).map(r => ({ selection: structuredClone(r.selection), label: `${r.provider} · ${r.modelId} · ${r.selection.effort}` })); },
+        selections: owner => { const current = policy.owner.current(owner); return chatRegistry.list().filter(r => current?.selections.some(s => equal(s, r.selection))).map(r => ({ selection: structuredClone(r.selection), label: `${modelName(r.modelId)} · ${effortName(r.selection.effort)}`, ...(options.codexChat?.offers?.(r.selection) === false ? { offered: false as const } : {}) })); },
         resources: owner => { const current = policy.owner.current(owner); if (!current) return []; return team.resources(owner).resources.filter(item => item.active && current.resources.some(r => r.id === item.id)).map(item => ({ id: item.id, label: item.label, kind: item.kind })).sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0); },
         routes: () => chatRegistry.list().map(r => ({ selection: structuredClone(r.selection), provider: r.provider, modelId: r.modelId })),
         conversations: {
@@ -556,12 +559,16 @@ export async function composeS15(options: S15CompositionOptions) {
         const original = chatRegistry.current(base);
         const matches = chatRegistry.list().filter(item => item.modelId === choice.model && item.selection.effort === choice.effort);
         const picked = matches[0];
-        if (!original || matches.length !== 1 || !picked || picked.charge !== "subscription" || picked.provider !== "codex" ||
-            picked.availability !== "available" || !equal(original.account, picked.account) || !equal(original.billing, picked.billing) ||
-            !equal(original.recipient, picked.recipient) || !equal(original.selection.route, picked.selection.route))
+        if (!original || matches.length !== 1 || !picked || picked.charge !== "subscription") throw new AppError("selection_pinned", 409);
+        const held = options.codexChat!.hold?.(picked.selection);
+        if (held) throw new AppError(held.code, 409);
+        // Another provider needs its own port. Within one provider the account and the recipient never change.
+        if (picked.availability !== "available" || (picked.provider !== original.provider ? !options.chatProviders?.[picked.provider] :
+            !equal(original.account, picked.account) || !equal(original.billing, picked.billing) ||
+            !equal(original.recipient, picked.recipient) || !equal(original.selection.route, picked.selection.route)))
           throw new AppError("selection_pinned", 409);
         return { selection: picked.selection, route: { provider: picked.provider, model: picked.modelId } };
-      } } : {}), ...(gh ? { subjectResourceIds: options.github ? options.github.repositories.map(r => r.resource.id) : subjectIds } : {}), ownerGeneration: options.owner.generation,
+      } } : {}), ...(options.codexChat?.hold ? { hold: options.codexChat.hold } : {}), ...(gh ? { subjectResourceIds: options.github ? options.github.repositories.map(r => r.resource.id) : subjectIds } : {}), ownerGeneration: options.owner.generation,
       ...(options.recipients ? { namedRecipients: (text: string) => options.recipients!.named(text, options.google?.recipients() ?? []), onApproved: (action: import('./policy').PreparedAction) => options.recipients!.remember(action) } : {}),
       ...(bots ? { bots: (() => {
         // A Bot's own route also carries its interpretation send. A missing explicit pin never selects the default.
@@ -625,7 +632,7 @@ export async function composeS15(options: S15CompositionOptions) {
         if (!routines) throw new AppError("owner_start_required");
         routines.guardStart(pin, requestId);
       },
-      host: options.codexChat, account: options.codexAccount, now: clockNow, policy: policy.work,
+      host: options.codexChat, account: options.codexAccount, ...(options.chatProviders ? { providers: options.chatProviders } : {}), now: clockNow, policy: policy.work,
       capabilities(resources) {
         const allowed = (id: string | undefined) => id && resources.includes(id) ? id : undefined;
         return { files: allowed(files && options.vm.resource.id), browser: allowed(options.browser?.resource.id),
@@ -814,6 +821,19 @@ export async function composeS15(options: S15CompositionOptions) {
       principal: principalOf, owner: snapshot => channelOwner(snapshot, () => true), now: clockNow });
     // S16 routines: occurrences post through CHAT's protected routine ingress and re-establish only this owner's
     // authority; a changed owner generation refuses instead of running under a new owner.
+    // CLAUDE16-03: a routine may store one of the models that chat offers. A row that is only held (a used-up limit or
+    // a signed-out account) stays in the list, so the owner can still choose it.
+    const chosenRow = (choice: import('../s16/client/chat-models').ChatChoice) => chatRegistry.list().find(r => r.modelId === choice.model && r.selection.effort === choice.effort);
+    const routineModels = (selections: readonly import('./policy').Selection[]) => {
+      const models = new Map<string, string[]>();
+      for (const r of options.codexChat?.selectable ? chatRegistry.list() : []) {
+        if (r.availability === 'unavailable' && r.provider === options.conversation.route.provider || !selections.some(s => equal(s, r.selection))) continue;
+        if (options.codexChat!.offers?.(r.selection) !== false) models.set(r.modelId, [...models.get(r.modelId) ?? [], r.selection.effort]);
+      }
+      return [...models].map(([model, efforts]) => ({ model, efforts }));
+    };
+    // Fixed, not read from the registry: a sign-in that is off at this start must not end a routine that never used it.
+    const partners = options.codexChat?.partners ?? [];
     const routines: RoutineService<OwnerActor> | undefined = options.routines ? new RoutineService<OwnerActor>({ requireOwnerStart: !!harness, automaticSchedules: !!harness?.assistant, automaticReactions: !!harness?.assistant, path: join(root, 'routines.sqlite'), installationId: options.installationId, create: options.create || created.includes('routines.sqlite'), keyPath: join(root, 'routine-hooks.key'), origin: options.origin, now: clockNow,
       principal: principalOf, owner: snapshot => channelOwner(snapshot, () => true),
       catalog: owner => {
@@ -822,8 +842,9 @@ export async function composeS15(options: S15CompositionOptions) {
         const purposes = current.purposes.filter(purpose => purpose.id !== current.interpretationPurpose?.id).map(purpose => ({ id: purpose.id, label: purpose.id, kind: null }));
         const resources = current.resources.filter(resource => labels.has(resource.id)).map(resource => ({ id: resource.id, label: labels.get(resource.id)!.label, kind: labels.get(resource.id)!.kind }));
         const workspace = resources.find(resource => resource.id === options.vm.resource.id) ?? resources[0];
-        return { policyRevision: current.revision, policyExpiresAt: Math.min(current.expiresAt, current.budget?.expiresAt ?? current.expiresAt), purposes, resources, defaults: purposes[0] && workspace ? { purposeId: purposes[0].id, resourceIds: [workspace.id], access: 'read' as const } : null };
+        return { models: routineModels(current.selections), sameScope: (revision: number) => !!partners.length && policy.control.modelProvidersOnly(revision, partners), policyRevision: current.revision, policyExpiresAt: Math.min(current.expiresAt, current.budget?.expiresAt ?? current.expiresAt), purposes, resources, defaults: purposes[0] && workspace ? { purposeId: purposes[0].id, resourceIds: [workspace.id], access: 'read' as const } : null };
       },
+      ...(options.codexChat?.preflight ? { hold: (choice: import('../s16/client/chat-models').ChatChoice) => { const row = chosenRow(choice); return row ? options.codexChat!.preflight!(row.selection) : { code: 'route_unavailable' }; } } : {}),
       conversation: { submitRoutine: (actor, command, pin) => conversation.submitRoutine(actor, command, pin), row: (actor, id) => conversationRequestView(conversation, actor, id), stop: (actor, id) => conversation.stop(actor, id), saved: id => store.db.query('SELECT 1 FROM requests WHERE id=?').get(id) !== null },
       ...(files ? { files: { committed: (actor: OwnerActor) => committedArtifacts(conversation, files!, actor).map(item => ({ artifact: item.artifact, parents: item.parents.map(parent => parent.id) })), adopt: (actor: OwnerActor, input: import('../s16/files/types').FileArtifactInputCommand) => files!.adoptArtifact(actor, input) } } : {}),
       ...(options.routines.webhookOrigin ? { webhookOrigin: options.routines.webhookOrigin } : {}),

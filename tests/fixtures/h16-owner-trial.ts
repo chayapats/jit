@@ -14,13 +14,19 @@ import { composeS15, type S15CompositionOptions } from "../../src/s15/compositio
 import { s15DefaultCatalog, s15SubscriptionModels } from "../../src/s15/policy/defaults";
 import type { CodexLoginHost } from "../../src/s16/harness/account-protocol";
 import type { SourceNetworkPorts } from "../../src/s16/connections/net";
+import { workspaceBudget } from "../../src/s16/assistant/account";
+import { claudePolicy, claudeRoutes, openClaudeChat, withoutClaude } from "../../src/s16/assistant/claude";
+import type { ClaudeAccount } from "../../src/s16/harness/claude-account";
+import type { VmManagement } from "../../src/s15/vm/types";
 
 /** Real owner route, policy, chat, budget and reload with an in-memory scripted app-server and a disposable store. */
 export async function trialFixture(origin = "http://localhost:3099", reader?: import("../../src/s16/assistant/web").PublicReader,
   parserRuntime?: import("../../src/attachments/sanitizer-runtime").AttachmentSanitizerRuntime,
   screen?: import("../../src/s15/vm/screen").VmScreenDevice, clock?: import("schway/host").HostClock, webhookOrigin?: string,
-  options: { storage?: { root: string; create: boolean }; network?: SourceNetworkPorts } = {}) {
-  const { storage, network } = options;
+  options: { storage?: { root: string; create: boolean }; network?: SourceNetworkPorts;
+    /** A scripted working computer in place of the unreachable one. */ guest?: { manager: VmManagement; transport: S15CompositionOptions["vm"]["transport"] };
+    /** The owner's Claude sign-in, opened again after each restart. */ claude?: (now: () => number) => ClaudeAccount | null } = {}) {
+  const { storage, network, guest } = options, claudeRows = options.claude ? claudeRoutes() : [];
   if (storage && readFileSync(join(storage.root, "id"), "utf8") !== "trial_fixture") throw Error("not_fixture");
   const root = storage?.root ?? mkdtempSync(join(realpathSync(tmpdir()), "h16-chat-"));
   const db = new Database(":memory:");
@@ -31,8 +37,9 @@ export async function trialFixture(origin = "http://localhost:3099", reader?: im
   route.selection.effort = config.conversation.selection.effort = "low";
   route.efforts = ["low"];
   const routes = trialModelRoutes(route);
-  const rows = [...config.catalog, ...s15DefaultCatalog(routes),
-    ...routes.map(r => ({ kind: "model" as const, ref: r.selection.model, active: true }))];
+  const rows = [...config.catalog, ...s15DefaultCatalog([...routes, ...claudeRows]),
+    ...claudeRows.slice(0, 1).map(r => ({ kind: "route" as const, ref: r.selection.route, active: true })),
+    ...[...routes, ...claudeRows].map(r => ({ kind: "model" as const, ref: r.selection.model, active: true }))];
   const catalogs: S15CompositionOptions["catalogs"] = {
     current: (kind, id) => rows.find(row => row.kind === kind && row.ref.id === id) ?? null, allows: () => true,
   };
@@ -150,7 +157,7 @@ export async function trialFixture(origin = "http://localhost:3099", reader?: im
     },
   };
   async function start(create: boolean) {
-    const trial = await openTrialChat({ host, db, ...(state.assistant && reader ? { assistant: { reader, ...(storage ? { identity: workspaceIdentity(join(root, "owner")) } : {}), computer: config.vm.resource, team: () => service.team, skills: () => service.skills?.records() ?? [] } } : {}), installationId: config.installationId, bot: config.conversation.bot, route,
+    const trial = await openTrialChat({ host, db, ...(state.assistant && reader ? { assistant: { reader, ...(storage ? { identity: workspaceIdentity(join(root, "owner")) } : {}), partner: claudePolicy(), computer: config.vm.resource, team: () => service.team, skills: () => service.skills?.records() ?? [] } } : {}), installationId: config.installationId, bot: config.conversation.bot, route,
       owner: () => service.policy.owner, generation: () => state.generation, now: () => state.now,
       matches: (identity, g) => state.matched && g === 1 && identity.userId === "person" && identity.accountId === "personal",
       account: {
@@ -163,25 +170,30 @@ export async function trialFixture(origin = "http://localhost:3099", reader?: im
         },
       },
     });
+    // Null stands for an installation whose Claude Code is absent at this start.
+    const claudeAccount = options.claude?.(() => state.now) ?? null;
+    const claude = claudeAccount && openClaudeChat({ account: claudeAccount, codex: trial, owner: () => service.policy.owner, rules: () => service.policy.control, computer: config.vm.resource,
+      limits: workspaceBudget, generation: () => state.generation, now: () => state.now });
+    const { chat, approvals } = claude ?? { ...trial, chat: options.claude ? withoutClaude(trial.chat) : trial.chat };
     return composeS15({
       runtime: "s15", ...(clock ? { clock } : {}), installationId: config.installationId, origin, create, directory: join(root, "runtime"),
       owner: { authenticate(token) { if (token !== cookie) throw new AppError("authentication_required", 401); return { proof, csrf }; },
         verifyOwner: p => p === proof ? { id: "owner", generation: state.generation, expiresAt: Date.now() + 3600000 } : null,
         generation: () => state.generation, verifyCsrf(expected, actual) { if (expected !== actual) throw new AppError("csrf_rejected", 403); } },
       catalogs, conversation: config.conversation, model: { limits: config.modelLimits, registry: { list: () => [], current: () => null, pins: trial.chat.registry.pins } },
-      disclosure: trialDisclosure(config.disclosure!, route, catalogs, undefined, trial.approvals),
-      codexAccount: trial.account, codexChat: trial.chat, proposedPolicy: null, ...(reader ? { defaultPolicy: { concurrency: 2 } } : {}),
-      subscriptionModels: s15SubscriptionModels(trial.chat.registry.list, state.assistant ? 2 : 1), team: { maxConcurrentOperations: 1, retention: work => state.retain ? { kind: "bot", botId: work.request.bot.id, origin: "s15" } : null },
+      disclosure: trialDisclosure(config.disclosure!, route, claudeRows, catalogs, undefined, approvals),
+      codexAccount: trial.account, codexChat: chat, ...(claude ? { claudeAccount: claude.account, chatProviders: { claude: claude.provider } } : {}), proposedPolicy: null, ...(reader ? { defaultPolicy: { concurrency: 2 } } : {}),
+      subscriptionModels: s15SubscriptionModels(chat.registry.list, state.assistant ? 2 : 1), team: { maxConcurrentOperations: 1, retention: work => state.retain ? { kind: "bot", botId: work.request.bot.id, origin: "s15" } : null },
       files: { memory: true, ...(parserRuntime ? { parserRuntime, imageProbes: [] } : {}) }, bots: {}, skills: {},
       connections: { vault, ...(network ? { network } : {}) }, routines: webhookOrigin ? { webhookOrigin } : {}, notifications: {}, computers: { idleStopMs: 1800000 },
       ...(screen ? { screen: {} } : {}),
-      vm: { id: config.vm.id, resource: config.vm.resource, managers: new Map<string, import("../../src/s15/vm/types").VmManagement>(), managementVault: vault,
+      vm: { id: config.vm.id, resource: config.vm.resource, managers: new Map<string, VmManagement>(), managementVault: vault, ...(guest ? { transport: guest.transport } : {}),
         upperBound: () => config.vm.upperBound, destination: () => null },
     });
   }
   let service: Awaited<ReturnType<typeof composeS15>> = await start(storage?.create ?? true);
-  if (screen) {
-    const manager = { screen: () => screen, async inspect(): Promise<never> { throw Error("unexpected inspection"); },
+  if (screen || guest) {
+    const manager = guest?.manager ?? { screen: () => screen, async inspect(): Promise<never> { throw Error("unexpected inspection"); },
       async stop() {}, async snapshot() {}, async restore() {}, async retireSnapshot() {} };
     service.vmManagers.set("fixture", manager);
     service.vmStore.save({ id: config.vm.id, generation: 1, managerId: "fixture", state: "ready",
@@ -192,7 +204,7 @@ export async function trialFixture(origin = "http://localhost:3099", reader?: im
     method: body ? "POST" : "GET", headers: { cookie: "jit_s14=" + cookie, origin, "x-csrf-token": csrf, "content-type": "application/json", ...headers },
     ...(body ? { body: JSON.stringify(body) } : {}),
   }));
-  return { state, request, cookie, owner: () => service.policy.owner.authenticate(proof), get service() { return service; },
+  return { state, request, cookie, route, owner: () => service.policy.owner.authenticate(proof), get service() { return service; },
     async upload(id: string, body: string | Buffer<ArrayBuffer>) {
       const response = await service.fetch(new Request(origin + "/api/s16/client/uploads/" + id + "/bytes", { method: "POST",
         headers: { cookie: "jit_s14=" + cookie, origin, "x-csrf-token": csrf, "content-type": "application/octet-stream" }, body }));

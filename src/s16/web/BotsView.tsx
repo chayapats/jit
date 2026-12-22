@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import type { Locale } from "../../i18n";
 import { JitClientError, type JitClient } from "../client";
 import type { ClientBot, ClientBotCommand, ClientBotDetail, ClientBotDraft, ClientBotProposal, ClientBotReceipt, ClientBotsView } from "../client/contracts";
+import { claudeRouteId } from "../client/chat-models";
 import { ModelsPanel } from "./ModelsPanel";
 import { Groups } from "./Groups";
 import { botLimits, botPictures } from "../bots/types";
@@ -190,6 +191,8 @@ function BotForm({ t, data, initial, busy, submit, creating = false, main = fals
   const [selection, setSelection] = useState<ClientBotDraft["selection"]>(() => initial?.selection ?? null);
   const selectionKey = (value: NonNullable<ClientBotDraft["selection"]>) => JSON.stringify([value.route.id, value.route.revision, value.route.generation, value.model.id, value.model.revision, value.model.generation, value.effort]);
   const unavailable = selection !== null && !data.selections.some(choice => selectionKey(choice.selection) === selectionKey(selection));
+  // A choice that its account does not offer now stays only where the owner stored it before.
+  const kept = initial?.selection ? selectionKey(initial.selection) : null, choices = data.selections.filter(choice => choice.offered !== false || selectionKey(choice.selection) === kept);
   const [excluded, setExcluded] = useState<string[]>(initial?.excluded ?? []), [assignments, setAssignments] = useState(initial?.assignments ?? true), [invalid, setInvalid] = useState(false);
   const roleTooLong = data.groupsAvailable && new TextEncoder().encode(JSON.stringify(responsibility.trim())).length > botLimits.harnessRoleBytes;
   const [picture, setPicture] = useState(initial?.picture);
@@ -221,9 +224,10 @@ function BotForm({ t, data, initial, busy, submit, creating = false, main = fals
     }}>
       {unavailable && selection && <option value={selectionKey(selection)} disabled>{t("s16.bots.modelUnavailableChoice")}</option>}
       <option value="default">{t(main ? "s16.bots.modelInstallation" : "s16.bots.modelDefault")}</option>
-      {data.selections.map(choice => <option key={selectionKey(choice.selection)} value={selectionKey(choice.selection)}>{choice.label}</option>)}
+      {choices.map(choice => <option key={selectionKey(choice.selection)} value={selectionKey(choice.selection)}>{choice.label}</option>)}
     </select>
     <p className="limits">{t("s16.models.pinHint")}</p>
+    {selection?.route.id === claudeRouteId && <p className="limits">{t("s16.bots.claudeRecipient")}</p>}
     {invalid && unavailable && <p role="alert">{t("s16.bots.modelUnavailable")}</p>}
     {(creating || data.resources.length > 0) && <fieldset><legend>{t("s16.bots.resources")}</legend><p className="limits">{t("s16.bots.resourcesHint")}</p>
       {!data.resources.length && <p>{t("s16.bots.noResources")}</p>}

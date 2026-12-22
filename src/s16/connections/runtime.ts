@@ -18,12 +18,12 @@ export const sourceOperation = "source_call";
 const readBound: BudgetVector = { attempts: 0, steps: 0, calls: 1, reads: 1, outputBytes: connectionLimits.resultBytes, activeMs: connectionLimits.callMs, spendMinor: "0" };
 const callBound: BudgetVector = { attempts: 0, steps: 0, calls: 1, reads: 0, outputBytes: connectionLimits.resultBytes, activeMs: connectionLimits.callMs, spendMinor: "0" };
 /**
- * Model-facing tool name (`[A-Za-z0-9_-]`, at most 64 characters). A name that would not fit keeps a stable digest of
+ * Model-facing tool name (`[A-Za-z0-9_-]`, at most 54 characters, so it still fits after Claude Code adds its server prefix). A name that would not fit keeps a stable digest of
  * the full tool name, so two long tools never collide after shortening.
  */
 export function modelName(prefix: string, name: string): string {
-  if (prefix.length + name.length <= 64) return prefix + name;
-  return `${prefix}${name.slice(0, 64 - prefix.length - 9)}_${digest("s16.source.tool.name.v1", name).slice(0, 8)}`;
+  if (prefix.length + name.length <= 54) return prefix + name;
+  return `${prefix}${name.slice(0, 54 - prefix.length - 9)}_${digest("s16.source.tool.name.v1", name).slice(0, 8)}`;
 }
 /** A held call card stays approvable for one day (or the work's own shorter lifetime). */
 const callLifetimeMs = 86_400_000;

@@ -8,7 +8,7 @@ export type ModelCallBound = BudgetVector;
 /** Registered POLICY actor plus immutable data, held only by trusted CHAT/VM composition. */
 export interface ConversationPolicyWork<Worker extends object = WorkActor> { actor: Worker; authority: WorkAuthority }
 
-const known = new Set(["authentication_required", "authority_revoked", "stale_authority", "expired", "outside_scope", "finite_budget_required", "cost_unknown", "budget_exhausted", "capacity_busy", "selection_pinned", "recipient_approval_required", "lineage_withdrawn", "payload_withdrawn", "approval_reference_required", "stale_action", "already_claimed", "approval_required", "action_denied", "reconciliation_required", "read_bound_exhausted", "read_operation_unavailable", "recipient_unapproved", "classification_unknown", "recipient_unknown", "disclosure_changed", "disclosure_nonreleasable", "opaque_egress_unavailable"]);
+const known = new Set(["authentication_required", "authority_revoked", "stale_authority", "expired", "outside_scope", "finite_budget_required", "cost_unknown", "budget_exhausted", "capacity_busy", "selection_pinned", "recipient_approval_required", "lineage_withdrawn", "payload_withdrawn", "approval_reference_required", "stale_action", "already_claimed", "approval_required", "action_denied", "reconciliation_required", "read_bound_exhausted", "read_operation_unavailable", "recipient_unapproved", "classification_unknown", "recipient_unknown", "disclosure_changed", "disclosure_nonreleasable", "opaque_egress_unavailable", "quota_exceeded", "harness_billing_unproven", "route_needs_login", "route_unavailable", "route_checking"]);
 function mapped(error: unknown): AppError {
   const code = (error instanceof PolicyError || error instanceof AppError) && known.has(error.code) ? error.code : "policy_match_required";
   return new AppError(code, code === "authentication_required" ? 401 : 409);
@@ -23,6 +23,8 @@ function mapped(error: unknown): AppError {
 export function createConversationPolicy(host: S15PolicyService, input: {
   ownerId: string;
   select?(choice: import("../../s16/client/chat-models").ChatChoice, base: Selection): { selection: Selection; route: ConversationAuthority["route"] };
+  /** Why the owner's own sign-in for this selection cannot start work now. Null leaves the ordinary admission to decide. */
+  hold?(selection: Selection): { code: string } | null;
   /** The same protected current-generation source used by PolicyOptions, independent of an old installed policy. */
   ownerGeneration: () => number;
   bot: Ref; selection: Selection;
@@ -51,10 +53,23 @@ export function createConversationPolicy(host: S15PolicyService, input: {
   // DELEG16-01: a delegated child runs inside the slice its parent was charged for, never above the configured limits.
   const limitsFor = (slice?: { modelCalls: number; toolCalls: number }) => ({ ...config.limits, ...(slice ? { modelCalls: Math.min(config.limits.modelCalls, slice.modelCalls), toolCalls: Math.min(config.limits.toolCalls, slice.toolCalls) } : {}) });
   const snapshot = (work: WorkAuthority, interpretation = false, slice?: { modelCalls: number; toolCalls: number }, route: ConversationAuthority["route"] = config.route): ConversationAuthority => ({ id: work.id, purposeId: work.request.purpose.id, policyRevision: work.policyRevision, resources: work.request.resources.map(resource => resource.id), route: { ...route }, limits: { ...limitsFor(slice), ...(interpretation ? { modelCalls: 1, toolCalls: 0, activeMs: Math.min(config.limits.activeMs, 30000) } : {}) } });
-  function resolve(request: import("./types").ConversationCommand, policy: { selections: Selection[] }) {
+  function resolve(request: import("./types").ConversationCommand, policy: { selections: Selection[] }, routine = false) {
+    const resolved = choose(request, policy, routine), held = input.hold?.(resolved.selection);
+    if (held) throw new AppError(held.code, 409);
+    return resolved;
+  }
+  function choose(request: import("./types").ConversationCommand, policy: { selections: Selection[] }, routine: boolean) {
     const bot = input.bots ? invoke(() => input.bots!.resolve(request.conversationId, policy.selections, request.text)) :
       { bot: config.bot, selection: config.selection, route: config.route, excluded: [] as readonly string[] };
+    // CLAUDE16-03: a routine uses the model that the owner reviewed with it. Without one it stays with Jit's default
+    // provider, so changing the Bot's model never sends the routine's data to another company.
+    if (routine && (!("choice" in request) || !request.choice)) return bot.route.provider === config.route.provider ? bot : { ...bot, selection: config.selection, route: config.route };
     if (!("choice" in request) || !request.choice) return bot;
+    if (routine && input.select) {
+      const picked = input.select(request.choice, config.selection);
+      if (!policy.selections.some(value => canonical(value) === canonical(picked.selection))) throw new AppError("selection_pinned", 409);
+      return { ...bot, ...picked };
+    }
     if (!input.select || bot.pinned || canonical(bot.bot) !== canonical(config.bot) || canonical(bot.selection) !== canonical(config.selection))
       throw new AppError("selection_pinned", 409);
     const picked = input.select(request.choice, bot.selection);
@@ -65,17 +80,17 @@ export function createConversationPolicy(host: S15PolicyService, input: {
     // Reading the owner's own conversations needs an authenticated owner, not a standing policy: a fresh install
     // with no policy yet must still render its pages (POLICY15-02). Admission keeps requiring the policy.
     requireOwner(actor) { invoke(() => host.owner.current(actor)); const generation = input.ownerGeneration(); integer(generation, 1); return { id: config.ownerId, generation }; },
-    prepareInterpretation(actor, request) {
+    prepareInterpretation(actor, request, routine) {
       try {
         // The standing expiry is stable across an interrupted local ingress commit; local phase deadlines stay finite.
-        const policy = current(actor), bot = resolve(request, policy);
+        const policy = current(actor), bot = resolve(request, policy, routine);
         const prepared = invoke(() => host.owner.prepareInterpretation(actor, { requestId: `ci_${digest(request.requestId)}`, selection: bot.selection, bot: bot.bot, expiresAt: Math.min(policy.expiresAt, policy.budget?.expiresAt ?? policy.expiresAt) }));
         return { state: "admitted", authority: snapshot(prepared.authority, true, undefined, bot.route), purposes: prepared.purposes.map(purpose => purpose.id), resources: policy.resources.map(resource => resource.id).filter(id => !bot.excluded.includes(id)) };
       } catch (error) { return { state: "held", code: mapped(error).code }; }
     },
     admit(actor, request, intent, reads) {
       try {
-        const policy = current(actor), scope = intent.scope, bot = resolve(request, policy);
+        const policy = current(actor), scope = intent.scope, bot = resolve(request, policy, reads?.routine);
         if (!scope) throw new AppError("outside_scope");
         if (scope.resourceIds.some(id => bot.excluded.includes(id))) throw new AppError("outside_scope");
         const purpose = policy.purposes.find(purpose => purpose.id === scope.purposeId);

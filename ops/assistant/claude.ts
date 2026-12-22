@@ -7,6 +7,7 @@ import { isDeepStrictEqual } from "node:util";
 import { startVmRegistryProxy, type VmRegistryProxyOptions } from "../../src/s15/vm/proxy";
 import { openClaudeAccount, type ClaudeAccount } from "../../src/s16/harness/claude-account";
 import { claudeBinaries, claudeEnvironment, claudeTurnLaunch, claudeVersion, type ClaudeEffort, type ClaudeHost, type ClaudeLaunch } from "../../src/s16/harness/claude-launch";
+import { computerSchema, interpretationSchema } from "../../src/s16/harness/codex";
 import { claudeStatus } from "../../src/s16/harness/claude-login";
 import { loadClaudeSdk, type ClaudeSdk } from "../../src/s16/harness/claude-sdk";
 
@@ -40,8 +41,10 @@ export function claudeLaunchAllowed(spec: ClaudeLaunch): boolean {
   if (["auth status --json", "auth login --claudeai", "auth logout"].some(args => isDeepStrictEqual(spec, { ...auth, args: args.split(" ") }))) return true;
   const value = (name: string) => spec.args.find(arg => arg.startsWith(`--${name}=`))?.slice(name.length + 3) ?? "";
   try {
-    return [[], ["any"]].some(tools => isDeepStrictEqual(spec, claudeTurnLaunch({ home, tools, model: value("model"),
-      effort: value("effort") as ClaudeEffort, maxTurns: Number(value("max-turns")) })));
+    const schema = value("json-schema") || undefined;
+    if (schema && ![interpretationSchema, computerSchema].some(shape => JSON.stringify(shape) === schema)) return false;
+    return [[], ["any"]].some(tools => !(schema && tools.length) && isDeepStrictEqual(spec, claudeTurnLaunch({ home, tools, model: value("model"),
+      effort: value("effort") as ClaudeEffort, maxTurns: Number(value("max-turns")), schema })));
   } catch { return false; }
 }
 

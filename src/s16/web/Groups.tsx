@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import type { BotGroup, GroupChange, GroupPreview } from "../bots/groups";
 import type { JitClient } from "../client";
 import type { ClientBot } from "../client/contracts";
+import { claudeRouteId } from "../client/chat-models";
 import type { Copy } from "./copy";
 
 /** The owner reviews membership and each earlier message before confirming one group change. */
@@ -15,6 +16,7 @@ export function Groups({ client, t, bots, open, changed, onFailure }: {
   const [busy, setBusy] = useState(false), [failed, setFailed] = useState(false);
   const eligible = bots.filter(bot => bot.state === "active");
   const label = (id: string) => eligible.find(bot => bot.id === id)?.name || (eligible.some(bot => bot.main && bot.id === id) ? t("s16.bots.mainName") : id);
+  const onClaude = draft?.members.filter(id => eligible.some(bot => bot.id === id && bot.selection?.route.id === claudeRouteId)) ?? [];
   function failure(error: unknown) {
     if (onFailure(error)) {
       setGroups([]); setEntries([]); change();
@@ -65,6 +67,7 @@ export function Groups({ client, t, bots, open, changed, onFailure }: {
       <p>{t("s16.groups.scope")}</p>
       {eligible.map(bot => <label className="check" key={bot.id}><input type="checkbox" disabled={draft.lead === bot.id} checked={draft.members.includes(bot.id)}
         onChange={e => change({ ...draft, share: null, members: e.target.checked ? [...draft.members, bot.id] : draft.members.filter(id => id !== bot.id) })} />{label(bot.id)} · @{bot.id}</label>)}
+      {!!onClaude.length && !draft.archived && <p>{t("s16.groups.claude", { names: onClaude.map(label).join(", ") })}</p>}
       {!!entries.length && !draft.archived && <details><summary>{t("s16.groups.share")}</summary>
         <select aria-label={t("s16.groups.recipient")} value={draft.share?.botId ?? ""} onChange={e => change({ ...draft, share: e.target.value ? { botId: e.target.value, requestIds: [] } : null })}>
           <option value="">{t("s16.groups.recipient")}</option>

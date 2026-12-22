@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { claudeLaunch, openClaudeSession, type ClaudeTurn } from "../src/s16/harness/claude";
 import { loadClaudeSdk } from "../src/s16/harness/claude-sdk";
+import { computerSchema, interpretationSchema } from "../src/s16/harness/codex";
 import type { HarnessEvent } from "../src/s16/harness/session";
 import { claudeApi, type Script } from "./fixtures/claude-api";
 import { installClaudeSdk } from "./fixtures/claude-sdk";
@@ -16,9 +17,9 @@ const root = mkdtempSync(join(tmpdir(), "jit-claude-"));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 
 const lookup = { name: "lookup", description: "Look up one value.", inputSchema: { type: "object", properties: { q: { type: "string" } } } };
-async function open(script: Script, tools: ClaudeTurn["tools"] = [lookup], without: string[] = []) {
+async function open(script: Script, tools: ClaudeTurn["tools"] = [lookup], without: string[] = [], shape: Pick<ClaudeTurn, "schema"> = {}) {
   const api = claudeApi(script), signal = new AbortController(), reasons: string[] = [];
-  const turn: ClaudeTurn = { home: "/providers/claude", model: "claude-opus-5-5", effort: "low", maxTurns: 6, tools };
+  const turn: ClaudeTurn = { home: "/providers/claude", model: "claude-opus-5-5", effort: "low", maxTurns: shape.schema ? 4 : 6, tools, ...shape };
   const spec = claudeLaunch(turn), dir = mkdtempSync(join(root, "run-"));
   const env: Record<string, string> = { ...spec.env, PATH: "/usr/bin:/bin", HOME: dir, CLAUDE_CONFIG_DIR: join(dir, "config"),
     ANTHROPIC_BASE_URL: api.origin, ANTHROPIC_API_KEY: "dummy-not-a-key", CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1" };
@@ -81,4 +82,22 @@ test.skipIf(!binary)("a file mention is not expanded even when every other layer
     expect((await events).at(-1)).toMatchObject({ status: "completed" });
     expect(JSON.stringify(run.api.bodies)).not.toContain("CANARY-7f3a");
   } finally { await run.session.close(); run.api.stop(); }
+}, 60_000);
+
+test.skipIf(!binary)("a turn with an answer shape returns that shape, also after a first answer that does not fit", async () => {
+  const work = { intent: "answer", purposeId: "general", resourceIds: [], access: "read", subject: null };
+  for (const [schema, answer] of [[interpretationSchema, work], [computerSchema, { mode: "other", url: null }]] as const) {
+    const run = await open((_body, n) => ({ tool: { id: `toolu_${n}`, name: "StructuredOutput", input: n === 1 ? { wrong: true } : answer } }),
+      [], [], { schema: JSON.stringify(schema) });
+    try {
+      const events = collect(run.session.events);
+      await run.session.startTurn('{"instruction":"Classify the message."}');
+      const all = await events;
+      expect({ reasons: run.reasons, types: all.map(event => event.type) }).toEqual({ reasons: [], types: ["started", "text", "terminal"] });
+      expect(JSON.parse((all[1] as { delta: string }).delta)).toEqual(answer);
+      expect(all.at(-1)).toMatchObject({ status: "completed" });
+      expect(run.api.bodies[0]!.tools!.map(tool => tool.name)).toEqual(["StructuredOutput"]);
+      expect(run.api.bodies.length).toBe(2);
+    } finally { await run.session.close(); run.api.stop(); }
+  }
 }, 60_000);

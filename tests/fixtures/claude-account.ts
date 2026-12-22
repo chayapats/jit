@@ -16,7 +16,7 @@ export function scriptedClaude(root: string, sdk: ClaudeSdk) {
     child.on("exit", () => active.delete(child));
     return child;
   }
-  function service(scenario = "normal", options: { db?: Database; state?: string; signInMs?: number } = {}) {
+  function service(scenario = "normal", options: { db?: Database; state?: string; signInMs?: number; now?: () => number } = {}) {
     const db = options.db ?? new Database(":memory:"), state = options.state ?? mkdtempSync(join(root, "state-"));
     const mode = { scenario }, owner = { generation: 1, present: true }, launches: string[][] = [];
     const host: ClaudeHost = { sha256: claudeBinaries["linux-x64"], home: "/providers/claude", sdk, launch(spec) {
@@ -25,7 +25,7 @@ export function scriptedClaude(root: string, sdk: ClaudeSdk) {
       return cli(mode.scenario, spec.args, state, spec.env.BROWSER ? { BROWSER: spec.env.BROWSER } : {});
     } };
     const account = openClaudeAccount({ db, instanceId: "claude", host, model: "claude-opus-5-5", effort: "medium", ownerGeneration: () => owner.generation,
-      ...(options.signInMs ? { signInMs: options.signInMs } : {}) });
+      ...(options.signInMs ? { signInMs: options.signInMs } : {}), ...(options.now ? { now: options.now } : {}) });
     const guard = () => { if (!owner.present) throw new Error("owner_left"); };
     const act = (action: string, extra = {}) => account.command({ action, revision: account.view().revision, ...extra }, guard);
     const connect = async () => { await act("start"); return act("code", { code: "good#state" }); };

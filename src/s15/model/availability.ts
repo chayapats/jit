@@ -1,9 +1,9 @@
 import { checkAuthReadiness, type HostAuthReadiness } from 'schway/host';
-import type { ApprovedModelRoute } from './types';
+import { schwayProvider, type ApprovedModelRoute } from './types';
 
 /** Reads one subscription route's local credential readiness (no network, no inference). */
 export type RouteReadinessCheck = (route: ApprovedModelRoute) => Promise<Pick<HostAuthReadiness, 'status'>>;
-const defaultCheck: RouteReadinessCheck = route => checkAuthReadiness({ route: route.provider, model: route.modelId }, { deadlineMs: 5000 });
+const defaultCheck: RouteReadinessCheck = route => checkAuthReadiness({ route: schwayProvider(route.provider), model: route.modelId }, { deadlineMs: 5000 });
 
 /**
  * Live availability for approved subscription routes. A route configured `available` is an approval to use it

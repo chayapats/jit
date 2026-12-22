@@ -20,8 +20,10 @@ export function ref(value: unknown): asserts value is Ref { exact(value, ['id', 
 export function selection(value: unknown): asserts value is Selection { exact(value, ['route', 'model', 'effort']); ref(value.route); ref(value.model); id(value.effort); }
 export const equal = (a: unknown, b: unknown): boolean => canonical(a) === canonical(b);
 export const contains = (set: readonly unknown[], item: unknown): boolean => set.some(x => equal(x, item));
-function array(value: unknown, visit: (v: unknown) => void, nonempty = false): asserts value is unknown[] { if (!Array.isArray(value) || value.length > 64 || (nonempty && !value.length)) fail('invalid_shape'); canonical(value); value.forEach(visit); if (new Set(value.map(canonical)).size !== value.length) fail('invalid_shape'); }
+function array(value: unknown, visit: (v: unknown) => void, nonempty = false, most = 64): asserts value is unknown[] { if (!Array.isArray(value) || value.length > most || (nonempty && !value.length)) fail('invalid_shape'); canonical(value); value.forEach(visit); if (new Set(value.map(canonical)).size !== value.length) fail('invalid_shape'); }
 export function refs(value: unknown): asserts value is Ref[] { array(value, ref); if (new Set(value.map(v => (v as Ref).id)).size !== value.length) fail('invalid_shape'); }
+/** Every model and effort pair of two providers. The Codex list alone fills the 64 entries that other lists may hold. */
+function selections(value: unknown): asserts value is Selection[] { array(value, selection, true, 128); }
 const dims = ['attempts', 'steps', 'calls', 'reads', 'outputBytes', 'activeMs', 'spendMinor'] as const;
 export function vector(value: unknown): asserts value is BudgetVector { exact(value, dims); for (const k of dims) k === 'spendMinor' ? minor(value[k]) : nat(value[k]); }
 export function usage(value: unknown): asserts value is Usage { exact(value, dims); for (const k of dims) if (value[k] !== null) k === 'spendMinor' ? minor(value[k]) : nat(value[k]); }
@@ -60,7 +62,7 @@ const ruleModes: readonly RuleMode[] = ['ordinary', 'communication', 'personal_g
 export function rule(v: unknown): asserts v is Rule {
   exact(v, ['id', 'mode', 'purposes', 'bots', 'resources', 'recipients', 'selections', 'adapters', 'operations', 'classes', 'expiresAt', 'recurrence'], ['github']); id(v.id);
   if (!ruleModes.includes(v.mode as RuleMode)) fail('invalid_rule');
-  refs(v.purposes); refs(v.bots); refs(v.resources); refs(v.recipients); array(v.selections, selection, true); array(v.adapters, id, true); array(v.operations, id, true); array(v.classes, x => { if (!classes.includes(x as ActionClass)) fail('invalid_rule'); }, true); nat(v.expiresAt, true);
+  refs(v.purposes); refs(v.bots); refs(v.resources); refs(v.recipients); selections(v.selections); array(v.adapters, id, true); array(v.operations, id, true); array(v.classes, x => { if (!classes.includes(x as ActionClass)) fail('invalid_rule'); }, true); nat(v.expiresAt, true);
   if (!(v.purposes as Ref[]).length || !(v.bots as Ref[]).length) fail('invalid_rule');
   if (v.mode === 'recurring_payment') {
     exact(v.recurrence, ['payee', 'account', 'currency', 'minorUnit', 'amountCeilingMinor', 'minIntervalMs', 'maxPayments', 'totalCeilingMinor', 'startsAt']);
@@ -69,7 +71,7 @@ export function rule(v: unknown): asserts v is Rule {
   if (v.mode === 'personal_github_publish' || v.mode === 'personal_github_merge') { exact(v.github, ['repository', 'target'], ['requiredChecks', 'requiredApprovals', 'requireCodeOwners']); if (v.github.requiredChecks !== undefined) { array(v.github.requiredChecks, x => { string(x); if (!x) fail('invalid_rule'); }); if (new Set(v.github.requiredChecks as string[]).size !== (v.github.requiredChecks as string[]).length) fail('invalid_rule'); } if (v.github.requiredApprovals !== undefined) nat(v.github.requiredApprovals); if (v.github.requireCodeOwners !== undefined && typeof v.github.requireCodeOwners !== 'boolean') fail('invalid_rule'); ref(v.github.repository); string(v.github.target); if (!v.github.target || !contains(v.resources as Ref[], v.github.repository)) fail('invalid_rule'); } else if (v.github !== undefined && v.github !== null) fail('invalid_rule');
 }
 export function policy(v: unknown): asserts v is PolicyInput {
-  exact(v, ['purposes', 'bots', 'resources', 'recipients', 'selections', 'budget', 'rules', 'expiresAt'], ['interpretationPurpose']); refs(v.purposes); refs(v.bots); refs(v.resources); refs(v.recipients); array(v.selections, selection, true); array(v.rules, rule); if (new Set((v.rules as Rule[]).map(x => x.id)).size !== (v.rules as Rule[]).length) fail('invalid_rule'); nat(v.expiresAt, true);
+  exact(v, ['purposes', 'bots', 'resources', 'recipients', 'selections', 'budget', 'rules', 'expiresAt'], ['interpretationPurpose']); refs(v.purposes); refs(v.bots); refs(v.resources); refs(v.recipients); selections(v.selections); array(v.rules, rule); if (new Set((v.rules as Rule[]).map(x => x.id)).size !== (v.rules as Rule[]).length) fail('invalid_rule'); nat(v.expiresAt, true);
   if (v.interpretationPurpose !== undefined && v.interpretationPurpose !== null) { ref(v.interpretationPurpose); if (!contains(v.purposes as Ref[], v.interpretationPurpose)) fail('outside_scope'); }
   if (v.budget !== null) { exact(v.budget, ['currency', 'startsAt', 'expiresAt', 'ceiling', 'concurrency']); currency(v.budget.currency); nat(v.budget.startsAt); nat(v.budget.expiresAt, true); vector(v.budget.ceiling); nat(v.budget.concurrency, true); if (v.budget.startsAt >= v.budget.expiresAt) fail('invalid_budget'); }
 }

@@ -29,6 +29,6 @@ keeps public delivery off. Keep the connector credential outside Jit.
 
 ## Upgrade and recovery
 
-A confirmed automatic schedule stamps the routine ledger as format 3. Enabling an automatic source requires format 4. The assistant reads formats 1 through 4 and never lowers the version. An older runtime must refuse the new format. Use a compatible release for recovery and never rewind policy or scheduling state. Pausing a schedule preserves its remaining limits. Stopping it permanently retires future occurrences.
+A confirmed automatic schedule stamps the routine ledger as format 3. Enabling an automatic source requires format 4. Saving a model in a routine requires format 5 ([ADR 0150](0150-claude-harness-on-an-owner-plan.md#going-back-to-an-earlier-release)). The assistant reads formats 1 through 5 and never lowers the version. An older runtime must refuse the new format. Use a compatible release for recovery and never rewind policy or scheduling state. Pausing a schedule preserves its remaining limits. Stopping it permanently retires future occurrences.
 
 The [schedule tests](../../tests/jit-schedules.test.ts) cover the protected assistant composition, signed and GitHub deliveries, file adoption, rotation, withdrawal, restart, limits and refusal conditions. The [browser journey](../../tests/jit-report.browser.test.ts) checks the save label and source activation. The [manual harness tests](../../tests/h16-11.test.ts) retain coverage for the other subscription mode.
