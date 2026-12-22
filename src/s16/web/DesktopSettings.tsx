@@ -32,12 +32,15 @@ export function DesktopSettings({ t, locale, onReconnect }: { t: Copy; locale: L
     } catch { if (alive.current && turn === epoch.current) setPromptState("failed"); }
   }
   return <section className="desktop-settings" aria-label={t("s16.desktop.title")}>
-    <h2>{t("s16.desktop.title")}</h2><p className="desktop-origin">{t("s16.desktop.service", { origin: location.origin })}</p>
     <p>{t(installed ? "s16.desktop.installed" : promptState === "dismissed" ? "s16.desktop.dismissed" : promptState === "failed" ? "s16.desktop.failed" : "s16.desktop.instructions")}</p>
     {!installed && promptState === "available" && <button type="button" onClick={() => void install()}>{t("s16.desktop.install")}</button>}
     <p>{t("s16.desktop.permissions")}</p>
     <p role="status" data-desktop-state={status.state}>{t(!online ? "s16.desktop.offline" : status.state === "update" ? "s16.desktop.update" : status.state === "ready" ? "s16.desktop.ready" : status.state === "preparing" ? "s16.desktop.preparing" : "s16.desktop.unavailable")}</p>
-    {status.release && <small className="desktop-version" title={status.release}>{status.release.slice(0, 12)}</small>}
+    <details>
+      <summary>{t("s16.common.details")}</summary>
+      <p className="desktop-origin">{t("s16.desktop.service", { origin: location.origin })}</p>
+      {status.release && <small className="desktop-version" title={status.release}>{status.release.slice(0, 12)}</small>}
+    </details>
     <button type="button" onClick={() => { setAttempt(value => value + 1); onReconnect(); }}>{t("s16.desktop.reconnect")}</button>
   </section>;
 }

@@ -20,7 +20,7 @@ interface RoutineDraft { contract: "s16-routine-draft/v1"; conversationId; name 
   scope: { purposeId; resourceIds: string[] /* 1..16 */; access: "read" | "reversible_write" | "effect" } }
 ```
 
-- `POST /api/s16/client/routines/proposals` (body: draft) validates against the live standing policy and TEAM registrations. It returns `s16-routine-proposal/v1`: the canonical draft, the next three instants with their local reading and DST resolution, the effective purpose/resources/access and which reaction kinds the scope allows, plus `proposalHash = sha256("s16.routine.proposal.v1", { draft, ownerGeneration, policyRevision })`. Nothing is stored.
+- `POST /api/s16/client/routines/proposals` (body: draft) validates against the live standing policy and TEAM registrations. It returns `s16-routine-proposal/v1`: the canonical draft, the next three instants with their local reading and DST resolution, the effective purpose/resources/access and which reaction kinds the scope allows, plus a proposal hash over the canonical draft, owner generation, policy revision and, when offered, `automaticSchedule: true`. Nothing is stored.
 - `GET /api/s16/client/routines/options` lists the selectable purposes (standing purposes except the interpretation purpose), registered active resources with their TEAM labels, the policy expiry, defaults and fixed limits.
 - `routine.confirm { requestId, draft, proposalHash }` recomputes the proposal and saves only an identical hash (`stale_proposal` otherwise). A routine records the owner snapshot `{ ownerId, generation }`, the conversation it was set up from, the policy revision it was reviewed under, `anchor = cursor = now`, `runsUsed = 0`. At most 32 active or paused routines per owner (`routine_capacity`).
 
@@ -48,8 +48,8 @@ interface RoutineOccurrence { id /* oc_… */; routineId; seq; trigger: "schedul
   state: "pending" | "dispatching" | "submitted" | "running" | "waiting_review" | "unknown" | "needs_you" | "succeeded" | "quiet" | "failed" | "denied" | "stopped" | "refused" | "dropped"; code; requestId; … acknowledged; notified }
 ```
 
-- **One coalescing slot.** A routine has at most one `pending` occurrence. Later due instants, Run now and reaction triggers while it exists merge into it (`coalesced++`, trigger list).
-- **One obligation at a time.** The next occurrence dispatches only when nothing of the routine is `dispatching`, `submitted`, `running`, `waiting_review` or an unacknowledged `unknown`. A review wait therefore holds the routine while scheduled instants coalesce into the single pending slot.
+- **Coalescing slots.** An automatic schedule has one pending slot for clock instants. Each enabled automatic source has its own slot keyed by source ID and revision. Repeated triggers coalesce only within the same slot. Manual work retains its own slot. Run now cannot claim a pending subscription occurrence.
+- **One obligation at a time.** The next occurrence dispatches only when nothing of the routine is `dispatching`, `submitted`, `running`, `waiting_review` or an unacknowledged `unknown`. Automatic schedules and reactions also wait for unresolved `needs_you` outcomes. A review wait therefore holds the routine while scheduled instants coalesce into their pending slot.
 - **Dispatch.** In one journal transaction the occurrence becomes `dispatching`, receives the deterministic CHAT request ID `ro_<occurrence>` and consumes one run. The service then calls `ConversationApplication.submitRoutine`. A process loss in between resubmits the same request ID on restart; CHAT's dedupe returns the original receipt, so exactly one responsibility exists. If CHAT refused before committing, the run is returned to the budget. Transient refusals (`conversation_unavailable`, `continuity_capacity`, `service_closed`) retry up to five times. CHAT keeps a queued request's runnable registration in process memory only, so a restarted service resubmits every `submitted`/`running` occurrence once with its original request ID, pin and the file receipts from CHAT's own saved command (never a fresh adoption); CHAT returns the original receipt and re-registers it if still queued. A `dispatching` claim that CHAT already saved is recovered the same way; if CHAT refuses to re-register it, the saved request is stopped so it settles instead of waiting forever.
 - **Owner authority.** Background dispatch and observation re-establish only the recorded owner snapshot through the protected composition seam. A changed owner generation makes the occurrence `refused` with `owner_changed` (no budget, display `blocked`); it never runs as the new owner.
 - **Budget and end.** `maxRuns` counts dispatched occurrences. No occurrence is admitted once the budget is spent or the end date passed (the pending slot is dropped). After the end date a claimed `dispatching` run is recovered only if CHAT already saved its request; otherwise it is refused with `expired` and its run returned. The routine becomes `ended` only after its outstanding run settles, so a final run can still be retried and stopped: budget spent, end date passed, or one-time schedule run with no active reaction source. Ended and stopped routines revoke their sources.
@@ -105,6 +105,15 @@ A reaction source belongs to exactly one routine (≤8 active). Its delivery is 
 
 ### Ingress
 
+An installation can opt into a separate public HTTPS delivery origin under
+[ADR 0142](../adr/0142-automatic-schedules.md). An active network source then
+includes `deliveryUrl` alongside its private relative `path`. Only the owner
+view and command response use this URL. No secret, calendar URL, session,
+assistant route or source configuration is available through the public
+listener. The dedicated endpoint accepts only HTTPS-forwarded POST with
+one signature format and calls the same receiver as private deliveries.
+See [operations](../../ops/assistant/tunnel/README.md).
+
 `POST /hooks/s16/routines/<sourceId>` on the service origin, no session. Each step refuses before the next and every refusal before a valid signature writes nothing:
 
 1. foreign `Host` → 403; not `POST` → 405; any `Origin`, `Sec-Fetch-Site` or `Cookie` → 403;
@@ -143,7 +152,9 @@ Contents: active scheduled routines, upcoming instants in `(max(cursor, now), mi
 
 ## Evidence
 
-Deterministic, scripted models and protocol fixtures with a fake clock; no live account:
+Deterministic, scripted models and protocol fixtures with a fake clock and no live account.
+
+- `tests/jit-schedules.test.ts` covers personal automatic starts, separate slots, duplicate deliveries, key rotation, committed file adoption, withdrawal, restart and legacy behavior.
 
 - `tests/s16-routine-schedule.test.ts`: DST gap/fold counts, weekday/weekly zones, interval across DST, downtime coalescing, one-time schedules, validation refusals.
 - `tests/s16-routines.test.ts`: review hash and replay, real CHAT run with pin and evidence; DST + downtime `coalesce`/`skip` counts; quiet vs needs-you (Needs you, attention, acknowledge); restart while an exact approval waits (one obligation, no model call, no live VM, one dispatch after approval); quoted, model and chat text cannot create/broaden/decide; pause/resume/run now/budget/stop; owner generation change; calendar feed contents, redaction, rotation, revocation and no writes; additive store on an existing installation.
@@ -156,12 +167,29 @@ Deterministic, scripted models and protocol fixtures with a fake clock; no live 
 - Notifications are in-app attention and Needs you only; Web Push delivery of routine outcomes belongs to NOTIFY16-01 [#441](https://github.com/chayapats/jit/issues/441) (S16-D10).
 - File reactions watch committed artifact lineages; host folder watching is not offered. Working-computer file output collection remains #433.
 - CI/review reactions wake a routine; they do not settle S15 WORK `ci`/`review` waits, which have no production driver yet.
-- Live GitHub webhook delivery, Linux x64/arm64 runs and owner-host activation are pending (#431/#432).
+- Record live GitHub delivery evidence separately for each installation. Linux x64/arm64 runs and owner-host activation remain tracked separately (#431/#432).
 
 ### H16-11 · Subscription occurrences
 
-In the selected Codex composition a pending schedule, signed event or file
-revision waits for the owner. The authenticated `routine.start` command
+The personal assistant offers `automaticSchedule: true` for clock schedules.
+After confirmation, the routine ledger uses format 3 and a timer start stores
+`{ schedule: proposalHash, dueAt, revision }`. Only the clock slot may receive
+that start. No per-run Start prompt or pending notice is produced. The
+confirmed scope, revision and current subscription limits still apply at use.
+See [ADR 0142](../adr/0142-automatic-schedules.md).
+
+Personal routine detail advertises `automaticReactions: true`. An authenticated
+`routine.source.create` stores `automatic: true` on a new source and raises
+the routine ledger to format 4. The automatic occurrence records
+`reaction: { sourceId, revision }`. The receipt `{ reaction: digest, revision }`
+binds the proposal, occurrence, source revision, trigger identities, count,
+due instant and optional file reference. Check this binding and the active
+source before inference. Revoke and rotate drop the affected pending work.
+Resume sets the file baseline to the current version. Earlier revisions
+exposed by withdrawal never qualify as new input. A watched file uses the
+normal attachment path within its confirmed resource and access ceiling.
+
+A legacy manual subscription schedule or source waits for the owner. The authenticated `routine.start` command
 includes the routine ID, expected revision, occurrence ID, coalesced count
 and request ID. The owner command and debit commit together before CHAT.
 A changed slot needs a fresh review. Run now can claim only its own fresh

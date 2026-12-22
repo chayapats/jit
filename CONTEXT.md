@@ -1,5 +1,7 @@
 # Jit
 
+**Owner direction, 2026-12-20.** [ADR 0136](docs/adr/0136-s16-simplicity-and-owner-control.md) applies across S16. Make Jit easy to use, extend and operate. Keep human takeover and work controls accessible even when the model stalls. Older architecture decisions may be revised explicitly. The delivery checks are proposed targets.
+
 Jit is a single-owner, self-hosted assistant with a team of persistent Bots, durable work and sourced memory. Schway is the existing execution engine. The [approved H16 amendment](docs/specs/S16-chat-first-harness.md) moves S16 inference to official harnesses in phases while Jit keeps authority and continuity.
 
 **Product target:** [S16](docs/specs/S16-rakazo-experience.md) is the owner-confirmed direction as of 2026-11-05: deliver the Rakazo-style persistent teammate experience comprehensively, retaining Jit + Schway and adapting useful upstream code/concepts. Files/artifacts, general browser/desktop work, connections/MCP/plugins/skills, delegation/routines/memory, voice and Web/desktop/mobile clients have required acceptance coverage. The owner explicitly permits changing existing stacks and incidental constraints for a simpler or better result; [ADR 0074](docs/adr/0074-rakazo-reuse-and-product-convergence.md) records engineering alternatives and reuse/license boundaries. Concrete stack choices are proposals, not accepted implementations.
@@ -23,6 +25,8 @@ S15/S16 target terms below refine product intent. Definitions explicitly marked 
 **Bot:** A persistent participant with a stable identity, responsibility, enabled generation, selected model/auth route and capability policy. It is not a model, provider session or container. Creating a permanent Bot requires owner acceptance of its exact proposal.
 
 **Model pin (S16, MODEL16-01):** An owner's exact Bot route/model/effort choice. An unavailable or withdrawn choice holds new work instead of silently selecting the installation default. An explicit profile update affects new admission; already admitted work retains its POLICY pin. Recorded usage distinguishes conservative charges, measured subtotals and unknown values; it is evidence rather than authority. See ADR 0093 and `s16-client-models/v1`.
+
+**Hands-off completion (S16, 2026-12-16).** An owner-started task reaches its verified result without another decision, clarification or required handoff. A public price read and an approved-scope private draft can finish this way. A payment awaiting a card cannot. Count the task once across retries and continuations. See [ADR 0136](docs/adr/0136a-s16-automatic-lookup-and-chat-desktop.md).
 
 **Jit (main Bot):** The default conversational assistant and coordinator. It understands requested outcomes, chooses tools and approved team/model resources, and remains responsible for authorized work and evidence. It cannot widen policy or approve its own held actions. In implemented S14, coordinator-only chat has no tools or warm computer; work uses its separate grant path.
 
@@ -93,6 +97,8 @@ S15/S16 target terms below refine product intent. Definitions explicitly marked 
 
 **Temporary worker (S16):** A short-lived helper a Bot starts through delegation. It works as the assigning Bot, with that Bot's route, only on the task text and inside the parent request's scope and charged slice; it has no memory and is never kept as a Bot. A *peer* assignment instead goes to another persistent Bot that accepts assignments (ADR 0088).
 
+**Delegated read (S16):** A temporary helper can use local arithmetic or a read exposed by its waiting parent for this work. A read reuses the parent’s permitted resource and is charged to the child assignment. It gives no independent account, guest lease, history or permission to change data. See [ADR 0138](docs/adr/0138-s16-delegated-reads.md).
+
 **Context handoff:** A labelled subset of accessible command, evidence and memory references supplied to a delegated run. It is not unrestricted transcript/session sharing.
 
 **Job:** A bounded, authorized unit of background execution, separate from an owner's obligation.
@@ -105,7 +111,7 @@ S15/S16 target terms below refine product intent. Definitions explicitly marked 
 
 **Routine:** An owner-authorized standing purpose with selected resources/Bots/tools, schedule/timezone/misfire policy and finite limits. Findings outside it are proposals, not new execution authority.
 
-**Routine occurrence (S16, ROUT16-01/02):** One scheduled, Run-now, signed-event or file-revision wake of an owner-confirmed routine. It enters CHAT through the protected `submitRoutine` ingress with an immutable purpose/resource/access pin and is admitted under the current standing policy; the routine itself grants nothing. A routine has at most one pending occurrence (later triggers coalesce into it) and runs one obligation at a time: an exact approval or unknown outcome holds the next run. See `src/s16/routines/` and the [routines contract](docs/contracts/s16-routines-v1.md).
+**Routine occurrence (S16, ROUT16-01/02):** One scheduled, Run-now, signed-event or file-revision wake of an owner-confirmed routine. It enters CHAT through the protected `submitRoutine` ingress with an immutable purpose/resource/access pin and is admitted under the current standing policy; the routine itself grants nothing. A confirmed automatic [personal schedule](docs/adr/0142-automatic-schedules.md) starts at each eligible instant even with chat closed. Enabling a personal webhook or watched file authorizes future verified events or new committed revisions. Each source coalesces independently of the clock and manual work. A routine runs one obligation at a time: an exact approval or unknown outcome holds the next run. See `src/s16/routines/` and the [routines contract](docs/contracts/s16-routines-v1.md).
 
 **Steer (S16, CHAT16-02):** An authenticated owner message that adjusts one unfinished request of the same conversation. It is owner input inside that request's frozen scope and never decides a held action. A live run applies it at its next boundary through Schway's `schway.host.steering/v1`; otherwise it becomes exactly one ordinary follow-up, or stays `unapplied`/`uncertain` when it cannot be resent safely. Requests of different conversations run concurrently. See the [steering contract](docs/contracts/s16-steering-v1.md).
 

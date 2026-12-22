@@ -15,7 +15,8 @@ import type { CodexLoginHost } from "../../src/s16/harness/account-protocol";
 
 /** Real owner route, policy, chat, budget and reload with an in-memory scripted app-server and a disposable store. */
 export async function trialFixture(origin = "http://localhost:3099", reader?: import("../../src/s16/assistant/web").PublicReader,
-  parserRuntime?: import("../../src/attachments/sanitizer-runtime").AttachmentSanitizerRuntime) {
+  parserRuntime?: import("../../src/attachments/sanitizer-runtime").AttachmentSanitizerRuntime,
+  screen?: import("../../src/s15/vm/screen").VmScreenDevice, clock?: import("schway/host").HostClock, webhookOrigin?: string) {
   const root = mkdtempSync(join(tmpdir(), "h16-chat-"));
   const db = new Database(":memory:");
   const proof = {}, revision = crypto.randomUUID(), cookie = crypto.randomUUID(), csrf = crypto.randomUUID();
@@ -31,9 +32,9 @@ export async function trialFixture(origin = "http://localhost:3099", reader?: im
     current: (kind, id) => rows.find(row => row.kind === kind && row.ref.id === id) ?? null, allows: () => true,
   };
   const vault = new ConnectionVault(join(root, "vault"), { forbidden: [join(root, "runtime")] });
-  const state = { generation: 1, now: Date.now(), balance: "0.00", account: "personal", user: "person",
+  const state = { generation: 1, now: clock?.now() ?? Date.now(), balance: "0.00", account: "personal", user: "person",
     quota: false, matched: true, negotiated: true, rollingCredits: false, checks: 0, turns: 0, choices: [] as string[], drop: false, downgrade: false, lost: false,
-    assistant: !!reader, lastInput: "", calls: [] as { tool: string; arguments: object }[], successes: [] as boolean[], warning: {} as Record<string, unknown>, moderation: {} as Record<string, unknown> };
+    childCalls: [] as { tool: string; arguments: object }[], mcpCalls: 0, appLink: "first", answer: "Synthetic answer", assistant: !!reader, offers: [] as string[][], publicQueries: [] as string[], webEvents: "normal", batch: false, missingHost: false, history: [] as string[], rpcResults: [] as number[], lastInput: "", retain: false, instruction: "", calls: [] as { tool: string; arguments: object }[], successes: [] as boolean[], warning: {} as Record<string, unknown>, moderation: {} as Record<string, unknown> };
   const host: CodexLoginHost = {
     home: "/providers/qualification", sha256: "3a06dba71debee8e224a2456767df20081b94478eae5341af05a8ba5f132885f",
     launch() {
@@ -42,10 +43,10 @@ export async function trialFixture(origin = "http://localhost:3099", reader?: im
         kill() { queueMicrotask(() => child.emit("close")); return true; } });
       const emit = (frame: object) => stdout.write(JSON.stringify(frame) + "\n");
       let next: (() => void) | undefined;
-      let checked = false, selected = "";
+      let checked = false, selected = "", web = false;
       stdin.on("data", chunk => {
         const { id, method, params } = JSON.parse(String(chunk));
-        if (!method && next) { state.successes.push(JSON.parse(String(chunk)).result.success); next(); return; }
+        if (!method && next) { state.rpcResults.push(id); state.successes.push(JSON.parse(String(chunk)).result.success); next(); return; }
         const reply = (result: object) => emit({ id, result });
         if (method === "initialize") return reply({ userAgent: "jit_h16/0.177.4 (fixture)", codexHome: host.home, platformOs: "linux" });
         if (method === "initialized") return;
@@ -65,14 +66,32 @@ export async function trialFixture(origin = "http://localhost:3099", reader?: im
               primary: { usedPercent: 8 }, secondary: null, credits: { unlimited: false, hasCredits: false, balance: state.balance } } });
         }
         const threadId = "thread", turnId = "turn";
-        if (method === "thread/start") selected = params.model + "/" + params.config.model_reasoning_effort;
+        if (method === "plugin/installed") return reply({ marketplaces: [] });
+        if (method === "mcpServerStatus/list") return reply({ data: [{ name: "codex_apps", runtimeStatus: "connected",
+          httpOrigin: "https://chatgpt.com", tools: Object.fromEntries(Array.from({ length: 35 }, (_, i) => {
+            const name = "tracker.get_" + i;
+            return [name, { name, title: "Look up event", inputSchema: { type: "object", properties: {} },
+              description: "x".repeat(2100), annotations: { readOnlyHint: i !== 0 },
+              _meta: { connector_id: "tracker", link_id: state.appLink } }];
+          })) }] });
+        if (method === "mcpServer/tool/call") {
+          state.mcpCalls++;
+          return reply({ content: [{ type: "text", text: "Observed event" }] });
+        }
+        if (method === "thread/start") {
+          selected = params.model + "/" + params.config.model_reasoning_effort;
+          web = params.config.web_search === "live";
+          if (web && (params.environments.length || params.dynamicTools.length || params.config.features.shell_tool)) throw Error("mixed_public_scope");
+          state.offers.push(params.dynamicTools.map((tool: { name: string }) => tool.name));
+        }
         if (method === "thread/start") return reply({ ...params, serviceTier: null, reasoningEffort: state.downgrade ? "low" : params.config.model_reasoning_effort,
           thread: { id: threadId, ephemeral: true, environments: state.negotiated ? [] : ["local"] },
           sandbox: { type: "readOnly", networkAccess: false }, runtimeWorkspaceRoots: [], instructionSources: [] });
         if (method !== "turn/start" || !checked) throw new Error("unverified_send");
         state.turns++; state.choices.push(selected);
-        // The pinned CLI reports its unavailable optional host before acknowledging turn/start.
-        emit({ method: "warning", params: { threadId,
+        // A missing companion is tolerated only on the old text-only path.
+        if (!state.assistant || state.missingHost || Object.keys(state.warning).length)
+          emit({ method: "warning", params: { threadId,
           message: "Code Mode is unavailable because failed to spawn code-mode host /bin/codex-code-mode-host: host executable was not found. Code mode will fail closed; enable `features.code_mode_host` and install `codex-code-mode-host`.",
           ...state.warning } });
         const turn = { id: turnId, status: "inProgress" };
@@ -81,12 +100,33 @@ export async function trialFixture(origin = "http://localhost:3099", reader?: im
         emit({ method: "account/rateLimits/updated", params: { rateLimits: { limitId: "codex",
           credits: state.rollingCredits ? { hasCredits: true } : null, primary: { usedPercent: 10 } } } });
         const prompt = JSON.parse(params.input[0].text);
+        if (web) {
+          state.publicQueries.push(params.input[0].text);
+          const item = { type: "webSearch", id: "ws1" };
+          const paramsWeb = { threadId, turnId, item };
+          if (state.webEvents !== "absent") emit({method: "item/started", params: paramsWeb});
+          if (state.webEvents === "normal") emit({method: "item/completed", params: paramsWeb});
+          emit({ method: "item/agentMessage/delta", params: { threadId, turnId, itemId: "s", delta: "Sourced evidence https://example.org/verified" } });
+          emit({ method: "turn/completed", params: { threadId, turn: { id: turnId, status: "completed", error: null } } });
+          return;
+        }
+        state.instruction = prompt.instruction;
+        state.history = prompt.history.map((item: {text: string}) => item.text);
         if (!prompt.data.purposes) state.lastInput = prompt.owner;
         const delta = prompt.data.purposes ? JSON.stringify({ intent: "answer", purposeId: "owner_requested_work",
-          resourceIds: [], access: "read", subject: null }) : "Synthetic answer";
+          resourceIds: [], access: "read", subject: null }) : state.answer;
+        const calls = prompt.instruction?.startsWith("Analyze this untrusted assignment") || prompt.instruction?.startsWith("Analyze only the assigned task") ? state.childCalls : state.calls;
         let index = 0;
+        if (state.batch && !prompt.data.purposes) {
+          for (const call of calls) {
+            index++;
+            emit({ id: 80 + index, method: "item/tool/call", params: { threadId, turnId, callId: "call_" + index, namespace: null, ...call } });
+          }
+        }
+        let remaining = index + 1;
         next = () => {
-          const invocation = !prompt.data.purposes && state.calls[index++];
+          if (--remaining > 0) return;
+          const invocation = !prompt.data.purposes && calls[index++];
           if (invocation) {
             emit({ id: 80 + index, method: "item/tool/call", params: { threadId, turnId, callId: "call_" + index, namespace: null, ...invocation } });
             return;
@@ -116,20 +156,29 @@ export async function trialFixture(origin = "http://localhost:3099", reader?: im
       },
     });
     return composeS15({
-      runtime: "s15", installationId: config.installationId, origin, create, directory: join(root, "runtime"),
+      runtime: "s15", ...(clock ? { clock } : {}), installationId: config.installationId, origin, create, directory: join(root, "runtime"),
       owner: { authenticate(token) { if (token !== cookie) throw new AppError("authentication_required", 401); return { proof, csrf }; },
         verifyOwner: p => p === proof ? { id: "owner", generation: state.generation, expiresAt: Date.now() + 3600000 } : null,
         generation: () => state.generation, verifyCsrf(expected, actual) { if (expected !== actual) throw new AppError("csrf_rejected", 403); } },
       catalogs, conversation: config.conversation, model: { limits: config.modelLimits, registry: { list: () => [], current: () => null, pins: trial.chat.registry.pins } },
       disclosure: trialDisclosure(config.disclosure!, route, catalogs, undefined, trial.approvals),
       codexAccount: trial.account, codexChat: trial.chat, proposedPolicy: null, ...(reader ? { defaultPolicy: { concurrency: 2 } } : {}),
-      subscriptionModels: s15SubscriptionModels(trial.chat.registry.list, state.assistant ? 2 : 1), team: { maxConcurrentOperations: 1, retention: () => null },
-      files: { memory: true, ...(parserRuntime ? { parserRuntime, imageProbes: [] } : {}) }, bots: {}, skills: {}, connections: { vault }, routines: {}, notifications: {}, computers: { idleStopMs: 1800000 },
-      vm: { id: config.vm.id, resource: config.vm.resource, managers: new Map(), managementVault: vault,
+      subscriptionModels: s15SubscriptionModels(trial.chat.registry.list, state.assistant ? 2 : 1), team: { maxConcurrentOperations: 1, retention: work => state.retain ? { kind: "bot", botId: work.request.bot.id, origin: "s15" } : null },
+      files: { memory: true, ...(parserRuntime ? { parserRuntime, imageProbes: [] } : {}) }, bots: {}, skills: {}, connections: { vault }, routines: webhookOrigin ? { webhookOrigin } : {}, notifications: {}, computers: { idleStopMs: 1800000 },
+      ...(screen ? { screen: {} } : {}),
+      vm: { id: config.vm.id, resource: config.vm.resource, managers: new Map<string, import("../../src/s15/vm/types").VmManagement>(), managementVault: vault,
         upperBound: () => config.vm.upperBound, destination: () => null },
     });
   }
   let service: Awaited<ReturnType<typeof composeS15>> = await start(true);
+  if (screen) {
+    const manager = { screen: () => screen, async inspect(): Promise<never> { throw Error("unexpected inspection"); },
+      async stop() {}, async snapshot() {}, async restore() {}, async retireSnapshot() {} };
+    service.vmManagers.set("fixture", manager);
+    service.vmStore.save({ id: config.vm.id, generation: 1, managerId: "fixture", state: "ready",
+      endpoint: { host: "fixture.invalid", port: 22, user: "jit", identityFile: "/protected/key", knownHostsFile: "/protected/known" },
+      networkCheckedAt: state.now, networkIsolated: true, maxSessions: 2, reason: null, machineIdentity: "fixture", boot: "boot", bindingMac: "52:54:00:12:34:56" });
+  }
   const request = (path: string, body?: unknown, headers?: Record<string, string>) => service.fetch(new Request(origin + "/api/s16/client/" + path, {
     method: body ? "POST" : "GET", headers: { cookie: "jit_s14=" + cookie, origin, "x-csrf-token": csrf, "content-type": "application/json", ...headers },
     ...(body ? { body: JSON.stringify(body) } : {}),

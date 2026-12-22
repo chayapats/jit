@@ -19,11 +19,15 @@ export interface ConversationOwnerRow {
   intentLine: "report_only" | "started_work" | "obligation_only" | "question" | null;
   scopeLine: { modelStepId?: string; authorityId: string; purposeId: string; policyRevision: number; resources: readonly string[]; access: ConversationScope["access"] } | null;
   /** Control progress never certifies completion; only observed committed evidence appears below. */
+  control?: { version: number; state: "available" | "paused" | "settling" | "review" };
   progress: { provisional: true; phase: "interpretation" | "work" | "decision"; active: boolean };
   evidence: ConversationEvidence[];
-  result: { status: "done"; text: string } | null;
+  result: { status: "done"; text: string; excerptStart?: number } | null;
   github?: NonNullable<ReturnType<import("../github/service").GithubService["chatProgress"]>>;
   githubReport?: boolean;
+  /** A service failure the owner cannot approve away. Show it inline and leave the decision queue alone. */
+  hiddenFromRecent?: true;
+  serviceNotice?: "harness_unavailable" | "capacity_busy" | "resource_busy" | "file_unavailable" | "file_read_required" | "public_search_unavailable" | "desktop_unavailable" | "desktop_incomplete";
   needsYou: ConversationNeedsYou | null;
   slips: ActionSlip[];
   memory: ConversationRequest["memory"] | null;
@@ -86,9 +90,20 @@ export function conversationOwnerView<Actor, Work>(app: ConversationApplication<
 
 /** One owner row; app.view rechecks the owner and reacquires publication guards for result and evidence. */
 function ownerRow<Actor, Work>(app: ConversationApplication<Actor, Work>, actor: Actor, id: string): ConversationOwnerRow {
-    const request = app.view(actor, id);
+    const request = app.view(actor, id), control = app.workControl(request);
+    // A failed, read-only answer has no owner decision. Never silence effects, protected
+    // work, pending slips, missing grants or a case that needs reconciliation.
+    const readOnly = app.options.harness?.assistant && !request.routine && !request.githubTarget &&
+      !request.delegation && !request.group && !request.computerContinuation && !request.actions.length &&
+      (request.intent.kind === "answer" || request.intent.kind === "inspect" && !!request.fileInputs?.length) &&
+      request.intent.scope?.access === "read" && !request.research?.desktop && !request.research?.workspace;
+    const serviceNotice = request.state === "held" && !request.slips.length &&
+      (readOnly && (request.code === "harness_unavailable" || request.code === "capacity_busy" || request.code === "resource_busy" ||
+        request.code === "file_unavailable" || request.code === "file_read_required") ||
+        request.code === "public_search_unavailable" || request.code === "desktop_unavailable" || request.code === "desktop_incomplete")
+      ? request.code : null;
     // Settled actions do not certify the interrupted model's entire completion rule.
-    const disposition = request.state === "held" && request.slips.length > 0 && request.slips.every(slip => slip.state === "succeeded") ? "partial" : state(request);
+    const disposition = serviceNotice ? "unsupported" : request.state === "held" && request.slips.length > 0 && request.slips.every(slip => slip.state === "succeeded") ? "partial" : state(request);
     const progress = request.result && request.authority && request.githubTarget?.mode === "pr" ?
       app.options.coding?.progress(request.authority.id) : null;
     const pendingSlip = request.slips.find(slip => slip.state === "pending" || slip.state === "unknown");
@@ -96,13 +111,17 @@ function ownerRow<Actor, Work>(app: ConversationApplication<Actor, Work>, actor:
     const question = request.state === "held" && request.code === "material_ambiguity" && request.phase === "interpretation"
       ? { candidates: [...new Set([...request.command.text.matchAll(/(?:issue\s*|#)(\d+)/gi)].map(match => `#${match[1]}`))].slice(0, 4) } : null;
     return { ...("choice" in request.command && request.command.choice ? { choice: request.command.choice } : {}),
+      ...(request.hiddenFromRecent ? { hiddenFromRecent: true as const } : {}),
+      ...(serviceNotice ? { serviceNotice } : {}),
       ...(request.group ? { responderId: request.group.botId } : {}), requestId: id, receipt: request.receipt, ownerMessage: request.command.text, revision: request.revision, subject: request.intent.subject, state: disposition,
       intentLine: request.phase === "decision" ? null : request.state === "accepted" ? "obligation_only" : request.phase === "interpretation" ? request.state === "held" ? "question" : null : request.intent.kind === "inspect" ? "report_only" : request.intent.kind === "execute" ? "started_work" : null,
       scopeLine: request.authority && request.intent.scope ? { ...(request.computerContinuation ? { modelStepId: conversationModelStepId(request) } : {}), authorityId: request.authority.id, purposeId: request.authority.purposeId, policyRevision: request.authority.policyRevision, resources: request.authority.resources, access: request.intent.scope.access } : null,
       ...(progress ? { github: request.code === "github_follow_unavailable" ? { ...progress, state: "stalled" as const } : progress } : {}),
       ...(request.result && request.githubTarget?.mode === "inspect" ? { githubReport: true } : {}),
+      ...(control ? { control } : {}),
       progress: { provisional: true, phase: request.phase, active: request.state === "running" }, evidence: request.evidence,
-      result: request.result === null ? null : { status: "done", text: request.result }, needsYou, slips: request.slips, memory: request.memory ?? null, question, ...(request.skillUses?.length ? { skills: request.skillUses } : {}),
+      result: request.result === null ? null : { status: "done", text: request.result,
+        ...(disposition === "done" && request.excerptStart ? { excerptStart: request.excerptStart } : {}) }, needsYou, slips: request.slips, memory: request.memory ?? null, question, ...(request.skillUses?.length ? { skills: request.skillUses } : {}),
       ...(request.fileInputs ? { files: { inputs: request.fileInputs, artifacts: request.result === null ? [] : request.artifacts ?? [] } } : {}),
       reply: request.interpretationRequest.requestId === request.command.requestId ? null : request.interpretationRequest.text,
       ...(request.computerContinuation ? { computerContinuation: { cardId: request.computerContinuation.cardId, originalRequestId: request.computerContinuation.originalRequestId } } : {}),
@@ -142,7 +161,11 @@ export function conversationPendingNeeds<Actor, Work>(app: ConversationApplicati
 export function conversationList<Actor, Work>(app: ConversationApplication<Actor, Work>, actor: Actor, limit = 32): ConversationListEntry[] {
   const owner = app.options.policy.requireOwner(actor);
   // Delegated child conversations open from their parent's card, never as top-level chats.
-  const rows = app.store.db.query<{ conversation_id: string; latest: number }, [number]>("SELECT conversation_id, max(rowid) AS latest FROM requests WHERE json_type(record_json,'$.delegation') IS NULL GROUP BY conversation_id ORDER BY latest DESC LIMIT ?").all(Math.max(1, Math.min(limit, 64)));
+  const rows = app.store.db.query<{ conversation_id: string; latest: number }, [number]>(`SELECT list.conversation_id, list.latest
+    FROM (SELECT conversation_id, max(rowid) AS latest FROM requests
+      WHERE json_type(record_json,'$.delegation') IS NULL GROUP BY conversation_id) AS list
+    JOIN requests AS last ON last.rowid=list.latest
+    WHERE json_extract(last.record_json, '$.hiddenFromRecent') IS NOT 1 ORDER BY list.latest DESC LIMIT ?`).all(Math.max(1, Math.min(limit, 64)));
   return rows.flatMap(row => {
     const first = app.store.db.query<{ id: string }, [string]>("SELECT id FROM requests WHERE conversation_id=? ORDER BY rowid LIMIT 1").get(row.conversation_id)!;
     const latest = app.store.db.query<{ id: string }, [number]>("SELECT id FROM requests WHERE rowid=?").get(row.latest)!;

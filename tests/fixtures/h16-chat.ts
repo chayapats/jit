@@ -13,7 +13,7 @@ export async function chatFixture(coding?: {
   profile?: "personal" | "default";
 }, research?: { tune: (current: S15CompositionOptions, original: S15CompositionOptions) => S15CompositionOptions; tools?: number }) {
   const offers: string[][] = [], replies: { success: boolean; contentItems: { text?: string; imageUrl?: string }[] }[] = [];
-  const script: { resources: string[]; calls: { tool: string; arguments: object }[]; access: string; after?(count: number): Promise<void> } = {
+  const script: { resources: string[]; calls: { tool: string; arguments: object }[]; childCalls?: { tool: string; arguments: object }[]; access: string; after?(count: number): Promise<void> } = {
     resources: [], calls: [], access: "read",
   };
   const prompts: { history: { role: string; text: string }[]; owner: string; data: { purposes?: string[]; memory?: string } }[] = [];
@@ -106,7 +106,8 @@ export async function chatFixture(coding?: {
             const complete = () => {
               if (config.surprise) return emit({ id: 42, method: "item/permissions/requestApproval", params: { threadId, turnId, itemId: "request" } });
               if (prompt.issue && coding || research && !prompt.data.purposes && !prompt.instruction.startsWith("Analyze this untrusted assignment")) {
-                const calls = coding ? coding.calls(!!prompt.findings.length) : script.calls;
+                const calls = coding ? coding.calls(!!prompt.findings.length) :
+                  prompt.instruction.startsWith("Analyze only the assigned task") ? script.childCalls ?? [] : script.calls;
                 let index = 0;
                 next = () => {
                   const call = calls[index++];

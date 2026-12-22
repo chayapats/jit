@@ -71,6 +71,8 @@ export function BotsView({ client, t, locale, available, modelsAvailable, page, 
     try { setProposal(bot ? await client.proposeBotEdit(bot.id, bot.revision, draft) : await client.proposeBot(draft)); setNotice(null); }
     catch (error) { if (fail(error)) return; setNotice({ kind: "error", code: code(error) }); }
   }
+  const reviewPanel = useRef<HTMLDivElement>(null);
+  useEffect(() => { if (proposal) reviewPanel.current?.focus(); }, [proposal]);
   async function duplicate(bot: ClientBot) {
     setNotice({ kind: "pending" });
     try { setProposal(await client.duplicateBot(bot.id, t("s16.bots.copyName", { name: botName(t, bot) }).slice(0, 60))); setNotice(null); }
@@ -110,7 +112,7 @@ export function BotsView({ client, t, locale, available, modelsAvailable, page, 
     <h1 id="bots-title" ref={heading} tabIndex={-1}>{t("s16.bots.new")}</h1>
     {loading}{status}
     {data && <BotForm key={JSON.stringify(page.seed ?? null)} t={t} data={data} initial={page.seed ?? null} onChange={() => setProposal(null)} busy={busy} submit={t("s16.bots.review")} creating onSubmit={draft => void review(draft)} />}
-    {proposal && proposalCard(proposal)}
+    {proposal && <div tabIndex={-1} ref={reviewPanel}>{proposalCard(proposal)}</div>}
   </section>;
 
   if (page.kind === "bot") {
@@ -126,7 +128,7 @@ export function BotsView({ client, t, locale, available, modelsAvailable, page, 
         {bot.state === "active" ? <BotForm key={JSON.stringify([bot.id, bot.revision, page.seed])} t={t} data={data} main={bot.main} onChange={() => setProposal(null)} initial={page.seed ?? { contract: "s16-bot-draft/v1", name: botName(t, bot), responsibility: bot.responsibility, selection: bot.selection, excluded: bot.excluded, assignments: bot.assignments, ...(bot.picture ? { picture: bot.picture } : {}), memory: bot.memory !== false }} busy={busy} submit={t("s16.bots.review")}
           onSubmit={draft => void review(draft, bot)} />
           : bot.responsibility && <p className="owner-text">{bot.responsibility}</p>}
-        {proposal?.edit && proposalCard(proposal)}
+        {proposal?.edit && <div tabIndex={-1} ref={reviewPanel}>{proposalCard(proposal)}</div>}
         {modelsAvailable && <ModelsPanel client={client} t={t} onFailure={onFailure} />}
         <div className="actions">
           {bot.state === "active" && <button type="button" className="primary" onClick={() => onStartChat(bot.id)}>{t("s16.bots.chat")}</button>}
@@ -144,7 +146,7 @@ export function BotsView({ client, t, locale, available, modelsAvailable, page, 
           <button type="button" className="primary" autoFocus disabled={busy} onClick={() => { setConfirm(false); void send({ contract: "s16-bot-command/v1", requestId: uid(), kind: "bot.archive", botId: bot.id, expectedRevision: bot.revision }, receipt => t("s16.bots.archiveDone", { stopped: receipt.stopped, paused: receipt.paused })); }}>{t("s16.bots.archive")}</button>
           <button type="button" onClick={() => setConfirm(false)}>{t("s16.bots.cancel")}</button>
         </div>}
-        {proposal && !proposal.edit && proposalCard(proposal)}
+        {proposal && !proposal.edit && <div tabIndex={-1} ref={reviewPanel}>{proposalCard(proposal)}</div>}
         <h2>{t("s16.bots.conversations")}</h2>
         {!detail.conversations.length && <p>{bot.main ? t("s16.bots.noConversations") : t("s16.bots.noConversations")}</p>}
         <ul className="bot-conversations">{detail.conversations.map(item => <li key={item.conversationId}><button type="button" className="memory-link" onClick={() => onOpenConversation(item.conversationId)}>{item.assignment && <span className="pill idle">{t("s16.bots.assignment")}</span>} {item.firstMessage.slice(0, 120)}</button> <span className="meta">{date(item.latestAt)}</span></li>)}</ul>
@@ -155,26 +157,28 @@ export function BotsView({ client, t, locale, available, modelsAvailable, page, 
   return <section className="bots" aria-labelledby="bots-title">
     <h1 id="bots-title" ref={heading} tabIndex={-1}>{t("s16.bots.title")}</h1>
     <p className="lead">{t("s16.bots.lead")}</p>
-    {modelsAvailable && <ModelsPanel client={client} t={t} onFailure={onFailure} />}
     {loading}{status}
     {data && <>
       <div className="actions">
-        {data.creation.available ? <button type="button" className="primary" onClick={() => onNavigate({ kind: "new" })}>＋ {t("s16.bots.new")}</button> : <p className="limits">{t("s16.bots.creationUnavailable", { reason: data.creation.code })}</p>}
+        {data.creation.available ? <button type="button" className="primary" onClick={() => onNavigate({ kind: "new" })}>{t("s16.bots.new")}</button> : <p className="limits">{t("s16.bots.creationUnavailable", { reason: data.creation.code })}</p>}
         {data.creation.available && <><button type="button" disabled={busy} onClick={() => importer.current?.click()}>{t("s16.bots.import")}</button>
           <input ref={importer} type="file" accept=".json,application/json" className="visually-hidden" tabIndex={-1} onChange={event => { void importFile(event.target.files?.[0]); event.target.value = ""; }} /></>}
       </div>
-      {proposal && proposalCard(proposal)}
+      {proposal && <div tabIndex={-1} ref={reviewPanel}>{proposalCard(proposal)}</div>}
       {!!data.proposals.length && <><h2>{t("s16.bots.pending")}</h2>{data.proposals.filter(item => item.id !== proposal?.id).map(proposalCard)}</>}
-      {data.groupsAvailable && <Groups onFailure={fail} client={client} t={t} bots={data.bots} open={onOpenConversation} changed={onChanged} />}
       <ul className="bot-list" aria-label={t("s16.bots.title")}>{data.bots.map(bot => <li key={bot.id}>
         <button type="button" className="bot-card" onClick={() => onNavigate({ kind: "bot", id: bot.id })}>
-          <span className="avatar" aria-hidden="true">{[...botName(t, bot)][0] ?? "?"}</span>
+          <span className="avatar" aria-hidden="true">{bot.picture ?? [...botName(t, bot)][0] ?? "?"}</span>
           <span className="body"><strong>{botName(t, bot)}</strong>{bot.main && <span className="pill ok">{t("s16.bots.mainBadge")}</span>}{bot.state === "archived" && <span className="pill idle">{t("s16.bots.archived")}</span>}
             {bot.responsibility && <span className="snippet">{bot.responsibility}</span>}
-            <span className="meta">{bot.selectionLabel ?? t(bot.main ? "s16.bots.modelInstallation" : "s16.bots.modelDefault")}</span></span>
+            {bot.selectionLabel && <span className="meta">{bot.selectionLabel}</span>}</span>
         </button>
+        {data.creation.available && bot.state === "active" && <button className="copy-assistant" type="button"
+          disabled={busy} onClick={() => void duplicate(bot)}>{t("s16.bots.duplicate")}<span className="visually-hidden"> {botName(t, bot)}</span></button>}
       </li>)}</ul>
+      {data.groupsAvailable && <Groups onFailure={fail} client={client} t={t} bots={data.bots} open={onOpenConversation} changed={onChanged} />}
     </>}
+    {modelsAvailable && <ModelsPanel client={client} t={t} onFailure={onFailure} />}
   </section>;
 }
 
@@ -196,14 +200,18 @@ function BotForm({ t, data, initial, busy, submit, creating = false, main = fals
     <label htmlFor="bot-name">{t("s16.bots.name")}</label>
     <input id="bot-name" value={name} maxLength={60} aria-invalid={invalid && !name.trim()} aria-describedby={invalid && !name.trim() ? "bot-name-error" : undefined} onChange={event => setName(event.target.value)} />
     {invalid && !name.trim() && <p id="bot-name-error" className="field-error">{t("s16.bots.nameRequired")}</p>}
+    <label htmlFor="bot-responsibility">{t("s16.bots.responsibility")}</label>
+    <textarea aria-invalid={!!roleTooLong} id="bot-responsibility" rows={4} maxLength={2000} value={responsibility} aria-describedby="bot-responsibility-hint" onChange={event => setResponsibility(event.target.value)} />
+    <p id="bot-responsibility-hint" className="limits">{t(roleTooLong ? "s16.bots.roleTooLong" : "s16.bots.responsibilityHint")}</p>
+    {creating && <p className="limits">{t("s16.start.botDefaults")}</p>}
+    <details className="advanced" open={!!unavailable}>
+      <summary>{t("s16.start.advanced")}</summary>
+      <div className="bot-options">
     <label htmlFor="bot-picture">{t("s16.bots.picture")}</label>
     <select id="bot-picture" value={picture ?? ""} onChange={event => setPicture(botPictures.find(item => item === event.target.value))}>
       <option value="">{t("s16.bots.initial")}</option>
       {botPictures.map(item => <option key={item} value={item}>{item}</option>)}
     </select>
-    <label htmlFor="bot-responsibility">{t("s16.bots.responsibility")}</label>
-    <textarea aria-invalid={!!roleTooLong} id="bot-responsibility" rows={4} maxLength={2000} value={responsibility} aria-describedby="bot-responsibility-hint" onChange={event => setResponsibility(event.target.value)} />
-    <p id="bot-responsibility-hint" className="limits">{t(roleTooLong ? "s16.bots.roleTooLong" : "s16.bots.responsibilityHint")}</p>
     <label htmlFor="bot-model">{t("s16.bots.model")}</label>
     <select id="bot-model" value={selection ? selectionKey(selection) : "default"} onChange={event => {
       if (event.target.value === "default") setSelection(null);
@@ -221,6 +229,8 @@ function BotForm({ t, data, initial, busy, submit, creating = false, main = fals
     </fieldset>}
     <label className="check"><input type="checkbox" checked={memory} onChange={event => setMemory(event.target.checked)} /> {t("s16.bots.memory")}</label>
     <label className="check"><input type="checkbox" checked={assignments} onChange={event => setAssignments(event.target.checked)} /> {t("s16.bots.assignments")}</label>
+      </div>
+    </details>
     <div className="actions"><button type="submit" className="primary" disabled={busy}>{submit}</button></div>
   </form>;
 }

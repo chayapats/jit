@@ -390,6 +390,16 @@ export class JitClient {
     if (!record(data) || data.contract !== "s16-native-notification-device/v1" || typeof data.subscribed !== "boolean" || Object.keys(data).sort().join() !== "contract,subscribed") return invalid();
     return data as unknown as NativeNotificationDevice;
   }
+  /** Send one revision-bound work control, without retrying an ambiguous acknowledgement. */
+  async controlWork(requestId: string, paused: boolean, version: number): Promise<void> {
+    const result = await this.call(`/requests/${id(requestId)}/${paused ? "pause" : "resume"}`, "POST", { version }, undefined, requestId);
+    if (!record(result) || result.version !== version + 1 || !(paused ? ["paused", "settling"].includes(String(result.state)) : result.state === "available")) invalid();
+  }
+  /** Hide or restore a settled conversation in navigation, bound to the current last request. */
+  async setRecent(requestId: string, visible: boolean, signal?: AbortSignal): Promise<void> {
+    const data = await this.call(`/requests/${id(requestId)}/recent`, "POST", { visible }, signal, requestId);
+    if (!record(data) || data.visible !== visible) throw new JitClientError("client_protocol_invalid", null, "unknown", requestId);
+  }
   /** Stops only the named work. The acknowledgement does not certify external process/effect settlement. */
   async stop(requestId: string, signal?: AbortSignal): Promise<void> {
     const data = await this.call(`/requests/${id(requestId)}/stop`, "POST", {}, signal, requestId);
@@ -690,7 +700,15 @@ export class JitClient {
   private skillRecord(value: unknown): value is import("../skills/types").SkillRecord {
     return record(value) && value.contract === "s16-skill/v1" && identifier(value.id) && count(value.revision) && count(value.ownerGeneration) && ["needs_review", "active", "revoked"].includes(value.state as string) && (value.activePin === null || sha256(value.activePin)) && (value.candidatePin === null || sha256(value.candidatePin)) && modelRef(value.resource) && modelRef(value.source) && (value.review === null || record(value.review) && sha256(value.review.pin) && sha256(value.review.recipientsHash) && Array.isArray(value.review.recipients) && value.review.recipients.every(modelRef) && record(value.review.availability) && ["team", "bots"].includes(value.review.availability.kind as string) && typeof value.review.executable === "boolean" && record(value.review.dependencies));
   }
-  /** CONN16-01 connections: GitHub, tool sources (with their review state) and open chat cards. Reading connects nothing. */
+  /** List the current ChatGPT account's available app names and tool counts without adding a source. */
+  async codexApps(signal?: AbortSignal) {
+    const data = await this.call("/connections/codex-apps", "GET", undefined, signal);
+    if (!record(data) || !Array.isArray(data.apps) || data.apps.length > 256 ||
+      !data.apps.every(app => record(app) && typeof app.name === "string" && /^[a-z0-9][a-z0-9_-]{0,63}$/.test(app.name) &&
+        count(app.tools) && typeof app.plugin === "boolean")) return invalid();
+    return data.apps as import("../harness/apps").AppEntry[];
+  }
+  /** CONN16-01 connections include GitHub, reviewed tool sources and open chat cards. Reading connects nothing. */
   async connections(signal?: AbortSignal): Promise<ClientConnectionsView> {
     const data = await this.call("/connections", "GET", undefined, signal);
     if (!record(data) || data.contract !== "s16-client-connections/v1" || data.github !== null && !record(data.github) || !Array.isArray(data.sources) || data.sources.length > 64 || !data.sources.every(source => this.sourceView(source)) || !Array.isArray(data.requests) || data.requests.length > 64 || !record(data.limits) || typeof data.oauthRedirect !== "string") return invalid();

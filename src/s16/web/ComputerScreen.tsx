@@ -9,6 +9,8 @@ import { editDraft, emptyDraft, liveDraft, screenInputQueue, screenPin, type Scr
 /** Props for one computer's live screen (DESK16-01). Every fact comes from `s16-computer-screen/v1`. */
 export interface ComputerScreenProps {
   client: JitClient; t: Copy; vmId: string; title: string;
+  /** Only a successful explicit needs-you command can supply an existing lease on mount. */
+  initialControl?: string | null;
   onClose(): void;
   /** Shared private-content withholding for authentication/authorization failures. */
   onFailure(error: unknown): void;
@@ -30,7 +32,9 @@ const named: Record<string, string> = { Enter: "ret", Escape: "esc", Backspace: 
  * connection keeps the computer fenced (nobody writes) until the owner takes over again or hands it back.
  * Frames stay in memory only; typed text is sent once and cleared from the field.
  */
-export function ComputerScreen({ client, t, vmId, title, onClose, onFailure }: ComputerScreenProps) {
+export function ComputerScreen({ client, t, vmId, title, onClose, onFailure, initialControl = null }: ComputerScreenProps) {
+  // A screen read can see another tab's lease. Watching alone never enables typing or starts renewal.
+  const [control, setControl] = useState(initialControl);
   const [view, setView] = useState<ScreenView | null>(null), [frame, setFrame] = useState<{ url: string; generation: number } | null>(null);
   const [error, setError] = useState<string | null>(null), [busy, setBusy] = useState(false), [refresh, setRefresh] = useState(0);
   const [draft, setDraft] = useState<ScreenDraft>(emptyDraft), [reveal, setReveal] = useState(false);
@@ -49,7 +53,7 @@ export function ComputerScreen({ client, t, vmId, title, onClose, onFailure }: C
   useEffect(() => {
     const stop = new AbortController(); let timer: ReturnType<typeof setTimeout> | undefined;
     const load = async () => {
-      try { const turn = commands.current, next = await client.screen(vmId, stop.signal); if (turn === commands.current) { viewRef.current = next; setView(next); setError(null); } timer = setTimeout(() => void load(), next.state === "settling" ? 1000 : 3000); }
+      try { const turn = commands.current, next = await client.screen(vmId, stop.signal); if (stop.signal.aborted) return; if (turn === commands.current) { viewRef.current = next; setView(next); setError(null); } timer = setTimeout(() => void load(), next.state === "settling" ? 1000 : 3000); }
       catch (failure) { if (stop.signal.aborted) return; fail(failure); timer = setTimeout(() => void load(), 5000); }
     };
     void load();
@@ -58,7 +62,10 @@ export function ComputerScreen({ client, t, vmId, title, onClose, onFailure }: C
   useEffect(() => { headingRef.current?.focus(); }, []);
 
   // Frames under the generation last seen; a stale frame reloads the state instead of showing an old screen.
-  const generation = view?.available ? view.generation : null, driving = view?.state === "owner", takeoverId = view?.takeoverId ?? null;
+  const generation = view?.available ? view.generation : null, takeoverId = view?.takeoverId ?? null;
+  const heldHere = !!takeoverId && control === takeoverId;
+  const driving = heldHere && view?.state === "owner" && view.available;
+  const observing = !!takeoverId && !heldHere;
   useEffect(() => {
     if (generation === null) { setFrame(null); return; }
     const stop = new AbortController(); let timer: ReturnType<typeof setTimeout> | undefined, url: string | null = null;
@@ -79,21 +86,33 @@ export function ComputerScreen({ client, t, vmId, title, onClose, onFailure }: C
 
   // Owner control lasts only while this page renews it.
   useEffect(() => {
-    if (view?.state !== "owner" && view?.state !== "settling") return;
+    if (!heldHere || (view?.state !== "owner" && view?.state !== "settling")) return;
     const timer = setInterval(() => void send({ kind: "renew" }, true), 10_000);
     return () => clearInterval(timer);
-  }, [view?.state, view?.generation, view?.takeoverId]);
+  }, [heldHere, view?.state, view?.generation, view?.takeoverId]);
 
   /** Sends one command under the control last seen; input is sent under the control it was made in (`pin`). */
   async function send(command: Command, quiet = false, pin?: ScreenPin): Promise<boolean> {
     const seen = viewRef.current; if (!seen) return false;
     const current = pin ?? seen;
+    // A late timer or queued key must never borrow a different tab's new takeover.
+    if ((quiet || command.kind === "input") && (!control || control !== current.takeoverId)) return false;
     const base = { contract: "s16-screen-command/v1" as const, requestId: uid(), vmId, generation: current.generation };
     const body: ScreenCommand = command.kind === "takeover" ? { ...base, kind: "takeover" } : command.kind === "hand_back" ? { ...base, kind: "hand_back", takeoverId: current.takeoverId }
       : command.kind === "renew" ? { ...base, kind: "renew", takeoverId: current.takeoverId ?? "" } : { ...base, kind: "input", takeoverId: current.takeoverId ?? "", input: command.input };
     if (!quiet) setBusy(true);
     commands.current++;
-    try { const result = await client.screenCommand(body); commands.current++; viewRef.current = result.view; setView(result.view); setError(null); return true; }
+    try {
+      const result = await client.screenCommand(body);
+      commands.current++;
+      // An older renewal or input can finish after hand-back or a new takeover.
+      if (result.view.generation < (viewRef.current?.generation ?? 0)) return false;
+      // Results carry the latest screen, which may already be beyond the command's own generation.
+      if (command.kind === "takeover" && result.view.generation === current.generation + 1) setControl(result.view.takeoverId);
+      if (command.kind === "renew" && !quiet && result.view.takeoverId === current.takeoverId) setControl(current.takeoverId);
+      if (command.kind === "hand_back") setControl(null);
+      viewRef.current = result.view; setView(result.view); setError(null); return true;
+    }
     catch (failure) { fail(failure); return false; }
     finally { if (!quiet) setBusy(false); }
   }
@@ -151,18 +170,20 @@ export function ComputerScreen({ client, t, vmId, title, onClose, onFailure }: C
 
   const state = view?.state;
   return <section className="computer-screen" aria-labelledby={`screen-${vmId}`}>
-    <header className="screen-bar" data-driver={state === "owner" ? "owner" : "bot"}>
+    <header className="screen-bar" data-driver={driving ? "owner" : observing ? "watching" : state}>
       <h3 id={`screen-${vmId}`} ref={headingRef} tabIndex={-1}>{t("s16.screen.title", { computer: title })}</h3>
-      <span className={`pill ${state === "owner" ? "busy" : state === "fenced" ? "warn" : "ok"}`} role="status">{view ? t(`s16.screen.state.${view.state}` as MessageKey) : t("s16.common.loading")}</span>
+      <span className={`pill ${state === "owner" ? "busy" : state === "fenced" ? "warn" : "ok"}`} role="status">{observing ? t("s16.workspace.watching") : view ? t(`s16.screen.state.${view.state}` as MessageKey) : t("s16.common.loading")}</span>
       <div className="actions">
         {view?.available && (state === "agent" || state === "yield" || state === "fenced") && <button type="button" className="primary" disabled={busy} onClick={() => void send({ kind: "takeover" }).then(ok => { if (ok) screenRef.current?.focus(); })}>{t(state === "fenced" ? "s16.screen.takeBack" : "s16.screen.takeOver")}</button>}
-        {(state === "owner" || state === "settling" || state === "fenced") && <button type="button" disabled={busy} onClick={() => void send({ kind: "hand_back" })}>{t(state === "settling" ? "s16.screen.cancel" : "s16.screen.handBack")}</button>}
+        {observing && view?.available && <button type="button" className="primary" disabled={busy} onClick={() => void send({ kind: "renew" })}>{t("s16.workspace.useHere")}</button>}
+        {(heldHere || state === "fenced") && <button type="button" disabled={busy} onClick={() => void send({ kind: "hand_back" })}>{t(state === "settling" ? "s16.screen.cancel" : "s16.screen.handBack")}</button>}
         <button type="button" onClick={onClose}>{t("s16.screen.close")}</button>
       </div>
     </header>
     <div aria-live="polite">
       {state === "settling" && <p className="notice">{t("s16.screen.settling")}</p>}
-      {state === "owner" && <p className="notice">{t("s16.screen.driving")}</p>}
+      {observing && <p className="notice">{t("s16.workspace.watchOnly")}</p>}
+      {driving && <p className="notice">{t("s16.screen.driving")}</p>}
       {state === "fenced" && <p className="notice warn" role="alert">{t("s16.screen.fenced")}</p>}
       {view && !view.available && <p className="notice warn">{t("s16.screen.unavailable", { reason: view.code ?? "vm_desktop_unavailable" })}</p>}
       {error && <p className="notice warn" role="alert">{t("s16.screen.failed", { reason: error })}</p>}

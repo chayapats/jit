@@ -86,12 +86,18 @@ export function CodexSettings({ reviewWork, client, t, onFailure, onState, onClo
         t("s16.codex.pendingElsewhere") : view ? t(`s16.codex.${view.state}`) : t("s16.common.loading")}</p>
       {view?.email && <p className="account-email">{view.email}</p>}
       {view?.trialUntil && <div className="account-scope">
+        <strong>{t("s16.start.permissions")}</strong>
         <p>{t(view.workspace ? "s16.assistant.scope" : "s16.codex.trialScope")}</p>
+        {view.workspace && <p>{t("s16.start.approvals")}</p>}
+        <details>
+          <summary>{t("s16.start.limits")}</summary>
+          <p>{t(view.workspace ? "s16.assistant.limits" : "s16.codex.trialLimits")}</p>
+          {view.workspace && <p>{t("s16.start.searchEngines")}</p>}
+        </details>
         {view.choices && <details>
           <summary>{t("s16.picker.scope", { count: view.choices.length })}</summary>
           {view.choices.map(item => <p key={item.model}>{modelName(item.model)} · {item.efforts.map(effortName).join(", ")}</p>)}
         </details>}
-        <p>{t(view.workspace ? "s16.assistant.limits" : "s16.codex.trialLimits")}</p>
         <p>{t("s16.codex.trialUntil", { time: new Date(view.trialUntil).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }) })}</p>
       </div>}
       {reviewing && <>

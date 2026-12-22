@@ -20,6 +20,8 @@ import { validateVmm } from "../../src/s15/vm/vmm";
 import { githubConnectionRuntime } from "../../src/s15/github/runtime";
 import { s15GithubRecipient } from "../../src/s15/github/connection";
 import { openProvider } from "./provider";
+import { webhookHandler, webhookOrigin } from "./webhook";
+import { routineLimits } from "../../src/s16/routines/service";
 import { AppError } from "../../src/errors";
 
 process.umask(0o077);
@@ -27,6 +29,8 @@ const [mode, location, profiles, listenPort] = process.argv.slice(2);
 if (process.getuid!() === 0 || !location || !profiles || !["open", "serve"].includes(mode!))
   throw Error("assistant_mode");
 const base = resolve(location);
+// An offline recovery handoff must never trigger first-run initialization or dispatch.
+if (existsSync(join(base, "recovery.hold"))) throw Error("recovery_hold");
 const root = join(base, "trial"),
   port = Number(listenPort ?? 3016);
 if (!Number.isInteger(port) || port < 1024 || port > 65535) throw Error("assistant_port");
@@ -45,6 +49,7 @@ if (
 )
   throw Error("assistant_origin_invalid");
 const host = canonical.host;
+const hooks = webhookOrigin(base, origin);
 const tlsDir = join(base, "mobile", "live");
 const tls = { cert: readFileSync(join(tlsDir, "tls.crt")), key: readFileSync(join(tlsDir, "tls.key")) };
 const create = !existsSync(root);
@@ -166,7 +171,7 @@ const options: S15CompositionOptions = {
   skills: {},
   bots: {},
   connections: { vault },
-  routines: {},
+  routines: hooks ? { webhookOrigin: hooks } : {},
   notifications: {},
   computers: { idleStopMs: 1800000 },
   ...(vmm ? { screen: {} } : {}),
@@ -227,6 +232,7 @@ const server = Bun.serve({
         p === "/s15/forms/rules/review" ||
         p === "/s15/forms/rules/install" ||
         p.startsWith("/api/s16/client/") ||
+        (request.method === "POST" && /^\/hooks\/s16\/routines\/rs_[a-f0-9]{32}$/.test(p)) ||
         (request.method === "GET" && p === "/rules")
       ) {
         const response = await service.fetch(request);
@@ -245,11 +251,30 @@ const server = Bun.serve({
     }
   },
 });
+// Tunnel connections terminate on a separate loopback socket with no owner routes.
+const hookServer = hooks ? Bun.serve({
+  hostname: "127.0.0.1",
+  port: 3017,
+  idleTimeout: 10,
+  maxRequestBodySize: routineLimits.hookBodyBytes,
+  fetch: webhookHandler(hooks, (id, request) => service.routines!.receive(id, request), () => service.drain()),
+}) : null;
 if (create) writeFileSync(join(root, "complete"), "s16-owner\n", { flag: "wx" });
 // Provision the default computer only after explicit workspace enrollment. A failed setup
 // stays visible for review. Neither a page read nor a model response triggers a retry.
+// A transient upstream failure can clear after startup. Keep local readiness current
+// without logging any account, connection or conversation data or dispatching work.
+let readiness = codexAccount.view().state;
+console.log("S16 assistant ready", readiness);
 let workspaceStarted = false;
 const drain = setInterval(() => {
+  if (readiness === "unavailable") {
+    const current = codexAccount.view().state;
+    if (current !== readiness) {
+      readiness = current;
+      console.log("S16 assistant ready", current);
+    }
+  }
   if (!workspaceStarted && service.provisioning && assistant.chat.assistant?.workspaceReady()) {
     workspaceStarted = true;
     try { service.provisioning.ensure(); } catch { console.warn("workspace_provisioning_unavailable"); }
@@ -258,6 +283,7 @@ const drain = setInterval(() => {
 }, 1000);
 async function shutdown() {
   clearInterval(drain);
+  await hookServer?.stop(false);
   await server.stop(false);
   await service.close();
   await owner.signIns.close();
@@ -267,5 +293,3 @@ for (const signal of ["SIGINT", "SIGTERM"] as const)
   process.once(signal, () => {
     void shutdown().finally(() => process.exit(0));
   });
-// Local-only readiness. No email, account identifier, chat content or connection details.
-console.log("S16 assistant ready", codexAccount.view().state);

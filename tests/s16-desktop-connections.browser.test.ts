@@ -25,13 +25,14 @@ browserTest("actual native MCP discovery exceeds thirty seconds and still return
     commands++; try { return await f.service.fetch(request); } finally { finished.resolve(); }
   };
   try {
-    await page.goto(native.origin + "/s16/connections"); await page.getByRole("tab", { name: /Tool sources/ }).click();
+    await page.goto(native.origin + "/s16/connections"); await page.locator("#tab-sources").click();
+    await page.locator(".custom-service > summary").click();
     const form = page.locator("form.connection-form");
     await form.getByLabel(en["s16.connections.label"], { exact: true }).fill("Slow desktop source");
     await form.getByLabel(en["s16.connections.endpoint"], { exact: true }).fill(`http://slow-source.example.test:${mcp.port}/mcp`);
     await form.getByLabel(en["s16.connections.auth"], { exact: true }).selectOption("none");
     const began = performance.now(); await form.getByRole("button", { name: en["s16.connections.submit"], exact: true }).click();
-    await page.getByRole("heading", { name: "Review the tools of Slow desktop source", exact: true }).waitFor({ timeout: 65000 });
+    await page.getByRole("heading", { name: en["s16.connections.reviewTitle"].replace("{name}", "Slow desktop source"), exact: true }).waitFor({ timeout: 65000 });
     expect(performance.now() - began).toBeGreaterThan(30000); expect(commands).toBe(1);
     expect(methods).toEqual(["initialize", "notifications/initialized", "tools/list", "DELETE"]); expect(cookies.every(value => !value)).toBe(true);
     const response = await native.session.context.request.get(native.origin + "/api/s16/client/connections");

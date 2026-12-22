@@ -4,14 +4,14 @@ import type { ComputerNeedsYouCard as Card } from "../computers/needs-you-types"
 import type { Copy } from "./copy";
 
 /** Origin-only owner handoff. The existing screen owns input, renewal and hand-back; this card holds no secrets. */
-export function ComputerNeedsYouCard({ card, botName, client, t, refresh, onFailure, onWatch, onViewContinuation }: { card: Card; botName: string; client: JitClient; t: Copy; refresh(): void; onFailure(error: unknown): void; onWatch(vmId: string, title: string, cardId: string): void; onViewContinuation(requestId: string): void }) {
+export function ComputerNeedsYouCard({ card, botName, client, t, refresh, onFailure, onWatch, onViewContinuation }: { card: Card; botName: string; client: JitClient; t: Copy; refresh(): void; onFailure(error: unknown): void; onWatch(vmId: string, title: string, cardId: string, takeoverId: string | null): void; onViewContinuation(requestId: string): void }) {
   const [busy, setBusy] = useState(false), [failed, setFailed] = useState(false);
   async function command(kind: "watch" | "decline") {
     if (busy || card.generation === null) return;
     setBusy(true); setFailed(false);
     try {
       const result = await client.needsYou({ contract: "s16-computer-needs-you/v1", requestId: crypto.randomUUID().replaceAll("-", ""), conversationId: card.conversationId, cardId: card.id, kind, generation: card.generation });
-      if (kind === "watch" && result.screen) onWatch(card.vmId, title, card.id);
+      if (kind === "watch" && result.screen) onWatch(card.vmId, title, card.id, result.screen.takeoverId);
       refresh();
     } catch (error) { setFailed(true); onFailure(error); }
     finally { setBusy(false); }

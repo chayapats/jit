@@ -77,6 +77,7 @@ browserTest.each([1440, 390])("actual S16 memory search, inspect, correct, forge
     await dialog.getByRole("button", { name: copy["s16.common.close"], exact: true }).click();
 
     await page.getByRole("searchbox", { name: copy["s16.memory.search"] }).fill("");
+    await page.locator(".search-options summary").click();
     await page.getByLabel(copy["s16.memory.filterState"]).selectOption("inactive");
     await page.getByText(fill("s16.memory.count", { from: 1, to: 2, total: 2 }), { exact: true }).waitFor();
     expect(await page.locator(".memory-list .memory-erased").count()).toBe(2);

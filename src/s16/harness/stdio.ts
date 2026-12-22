@@ -1,11 +1,14 @@
 import type { ChildProcessWithoutNullStreams } from "node:child_process";
 
-const maxLine = 64 * 1024;
-const maxTotal = 2 * 1024 * 1024;
+const writeLimit = 64 * 1024;
+
 const fatalUtf8 = new TextDecoder("utf-8", { fatal: true });
 
 /** Private child channel. All limits apply even when the peer never finishes a line or reads its input. */
-export function childLines(child: ChildProcessWithoutNullStreams, receive: (frame: unknown) => void, lost: () => void) {
+export function childLines(child: ChildProcessWithoutNullStreams, receive: (frame: unknown) => void, lost: () => void, profile: "chat" | "directory" = "chat") {
+  // Only the separate no-turn broker accepts the full first-party MCP inventory.
+  const maxLine = profile === "directory" ? 6 * 1024 * 1024 : writeLimit;
+  const maxTotal = profile === "directory" ? 16 * 1024 * 1024 : 2 * 1024 * 1024;
   const line = Buffer.alloc(maxLine);
   let length = 0, total = 0, closed = false;
   const exited = new Promise<void>(resolve => child.once("close", () => { lost(); resolve(); }));
@@ -36,7 +39,7 @@ export function childLines(child: ChildProcessWithoutNullStreams, receive: (fram
   return {
     write(frame: unknown) {
       const encoded = JSON.stringify(frame) + "\n";
-      if (closed || !child.stdin.writable || child.stdin.writableLength + Buffer.byteLength(encoded) > maxLine) {
+      if (closed || !child.stdin.writable || child.stdin.writableLength + Buffer.byteLength(encoded) > writeLimit) {
         throw new Error("harness_write_unavailable");
       }
       child.stdin.write(encoded);

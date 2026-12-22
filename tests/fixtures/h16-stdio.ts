@@ -60,8 +60,16 @@ for await (const line of lines) {
       if (scenario === "wrong-turn") { notify("turn/completed", { threadId, turn: { id: "other", status: "completed" } }); continue; }
       if (scenario === "wrong-thread") { notify("item/agentMessage/delta", { ...scope, threadId: "other", delta: "private" }); continue; }
       if (scenario === "unsupported") { emit({ id: 45, method: "item/tool/call", params: scope }); continue; }
+      if (scenario === "burst") {
+        const deltas = Array.from({ length: 320 }, (_, i) => JSON.stringify({
+          method: "item/agentMessage/delta", params: { ...scope, itemId: i < 80 ? "intro" : "answer", delta: "café " },
+        }));
+        process.stdout.write(deltas.join("\n") + "\n");
+        completed("completed");
+        break;
+      }
       if (scenario === "flood") {
-        for (let i = 0; i < 90; i++) notify("item/agentMessage/delta", { ...scope, delta: "." });
+        for (let i = 0; i < 90; i++) notify("item/agentMessage/delta", { ...scope, itemId: "item" + i, delta: "." });
         continue;
       }
       if (scenario === "eof") { process.stdout.write('{"method":"turn/comp'); process.exit(1); }

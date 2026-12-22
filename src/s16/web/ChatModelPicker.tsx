@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { chatModels, effortName, modelName, type ChatChoice, type ChatModel } from "../client/chat-models";
+import { chatEfforts, chatModels, effortName, modelName, type ChatChoice, type ChatModel } from "../client/chat-models";
 import { Icon } from "./icons";
 import type { Copy } from "./copy";
 
@@ -33,13 +33,21 @@ export function ChatModelPicker({ models, choice, onPick, disabled, t }: {
     } catch { setMemoryOnly(true); }
   }
   useEffect(() => { if (disabled) dialog.current?.close(); }, [disabled]);
+  const mode = (value: string) => {
+    const effort = chatEfforts.find(option => option === value);
+    return effort ? t(`s16.start.${effort}`) : t("s16.picker.unavailable");
+  };
+  const everyday = current?.efforts.slice(0, 3) ?? [];
+  const advanced = current?.efforts.slice(3) ?? [];
+  const option = (effort: string) => <button key={effort} type="button" aria-pressed={choice.effort === effort}
+    title={effortName(effort)} onClick={() => pick(choice.model, effort)}>{mode(effort)}</button>;
   const label = valid ? modelName(choice.model) + " · " + effortName(choice.effort) : t("s16.picker.unavailable");
   return <>
-    <button type="button" className="trial-mode" id="chat-model" aria-haspopup="dialog" aria-label={t("s16.picker.title") + " · " + label}
+    <button type="button" className="trial-mode" id="chat-model" aria-haspopup="dialog" title={label} aria-label={(valid ? mode(choice.effort) : t("s16.picker.title")) + " · " + label}
       disabled={disabled} onClick={() => {
         setAll(!models.slice(0, 3).some(m => m.model === choice.model));
         dialog.current?.showModal();
-      }}><span>{label}</span><Icon name="chevron" /></button>
+      }}><span>{valid ? mode(choice.effort) : label}</span><Icon name="chevron" /></button>
     <dialog ref={dialog} className="account-sheet model-sheet" aria-labelledby="picker-heading"
       onClick={event => { if (event.target === event.currentTarget) dialog.current?.close(); }}>
       <div className="model-body">
@@ -47,22 +55,28 @@ export function ChatModelPicker({ models, choice, onPick, disabled, t }: {
           <button type="button" className="icon-button" aria-label={t("s16.common.close")} onClick={() => dialog.current?.close()}><Icon name="close" /></button>
         </div>
         <div className="model-layout">
-          <div className="model-list" role="group" aria-label={t("s16.picker.model")}>
-            {(all ? models : models.slice(0, 3)).map(item => <button type="button" key={item.model}
-              aria-pressed={choice.model === item.model} onClick={() =>
-                pick(item.model, item.efforts.includes(choice.effort) ? choice.effort : item.efforts[0]!)}>
-              <span>{modelName(item.model)}</span>{choice.model === item.model && <Icon name="check" />}
-            </button>)}
-            {!all && models.length > 3 && <button type="button" className="model-more" onClick={() => setAll(true)}>
-              {t("s16.picker.more", { count: models.length - 3 })}<Icon name="chevron" /></button>}
-          </div>
           <div className="model-efforts">
             <h3 id="effort-label">{t("s16.picker.effort")}</h3>
-            <div role="group" aria-labelledby="effort-label">{current?.efforts.map(effort =>
-              <button key={effort} type="button" aria-pressed={choice.effort === effort}
-                onClick={() => pick(choice.model, effort)}>{effortName(effort)}</button>)}</div>
+            <div role="group" aria-labelledby="effort-label">{everyday.map(option)}</div>
             <p role="status">{t(!valid ? "s16.picker.unavailable" : memoryOnly ? "s16.picker.memoryOnly" : "s16.picker.hint")}</p>
           </div>
+          <details className="advanced model-options" open={!valid || advanced.includes(choice.effort)}>
+            <summary>{t("s16.start.model")}<small>{valid && label}</small></summary>
+            {!!advanced.length && <div className="model-efforts">
+              <h3>{t("s16.start.extraThinking")}</h3>
+              <div role="group" aria-label={t("s16.start.extraThinking")}>{advanced.map(option)}</div>
+            </div>}
+            <h3>{t("s16.picker.model")}</h3>
+            <div className="model-list" role="group" aria-label={t("s16.picker.model")}>
+              {(all ? models : models.slice(0, 3)).map(item => <button type="button" key={item.model}
+                aria-pressed={choice.model === item.model} onClick={() =>
+                  pick(item.model, item.efforts.includes(choice.effort) ? choice.effort : item.efforts[0]!)}>
+                <span>{modelName(item.model)}</span>{choice.model === item.model && <Icon name="check" />}
+              </button>)}
+              {!all && models.length > 3 && <button type="button" className="model-more" onClick={() => setAll(true)}>
+                {t("s16.picker.more", { count: models.length - 3 })}<Icon name="chevron" /></button>}
+            </div>
+          </details>
         </div>
         <button type="button" className="account-primary" onClick={() => dialog.current?.close()}>{t("s16.picker.apply")}</button>
       </div>

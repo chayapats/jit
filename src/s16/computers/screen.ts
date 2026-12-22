@@ -144,6 +144,11 @@ export class ScreenControl<Owner> {
     const state = this.row(vm).state;
     if (state !== "agent") throw new AppError(state === "yield" ? "computer_yielded" : "takeover_active", 409);
   }
+  /** A visual turn cannot continue across takeover and hand-back, even with the same VM boot. */
+  agentGeneration(vm: string): number {
+    this.assertAgent(vm);
+    return this.row(vm).generation;
+  }
   agentInput(vm: string): ScreenAgentTicket {
     const admitted = this.row(vm);
     if (admitted.state !== "agent") throw new AppError(admitted.state === "yield" ? "computer_yielded" : "takeover_active", 409);

@@ -146,11 +146,11 @@ browserTest("native install grants no media/push permission; denial and offline 
     const initial = await permissions(); expect(initial.notification).not.toBe("granted"); expect(initial.microphone).not.toBe("granted");
     await native.session.cdp.send("Browser.setPermission", { permission: { name: "notifications" }, setting: "denied", origin: native.origin });
     await native.session.cdp.send("Browser.setPermission", { permission: { name: "microphone" }, setting: "denied", origin: native.origin });
-    await page.reload(); await page.locator(".notify-control").getByText(en["s16.notify.denied"], { exact: false }).waitFor();
+    await page.reload(); await page.locator(".settings-entry").click(); await page.locator(".notify-control").getByText(en["s16.notify.denied"], { exact: false }).waitFor();
     expect(await permissions()).toEqual({ notification: "denied", microphone: "denied" });
     expect(await page.locator(".notify-control").getByRole("button").count()).toBe(0);
     await native.session.cdp.send("Browser.setPermission", { permission: { name: "notifications" }, setting: "prompt", origin: native.origin });
-    await page.reload(); await page.locator(".notify-control").getByRole("button", { name: en["s16.notify.enable"], exact: true }).waitFor();
+    await page.reload(); await page.locator(".settings-entry").click(); await page.locator(".notify-control").getByRole("button", { name: en["s16.notify.enable"], exact: true }).waitFor();
     await page.goto(native.origin + "/s16/chat/conversation");
     await page.locator('input[type="file"]').setInputFiles({ name: "private-note.txt", mimeType: "text/plain", buffer: Buffer.from("Controlled private desktop input") });
     await page.getByText(en["s16.files.ready"], { exact: true }).waitFor();
@@ -164,6 +164,7 @@ browserTest("native install grants no media/push permission; denial and offline 
     await preview.waitFor();
     await native.session.context.setOffline(true);
     await preview.waitFor({ state: "detached" });
+    if (!await page.locator(".preferences").isVisible()) await page.locator(".settings-entry").click();
     await page.locator(".desktop-panel > summary").click();
     await page.getByText(en["s16.desktop.offline"], { exact: true }).waitFor();
     expect(native.messages).toHaveLength(1); expect(native.decisions).toEqual([]);

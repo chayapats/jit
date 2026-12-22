@@ -33,7 +33,7 @@ const ignored = new Set([
   "thread/readState/changed", "account/rateLimits/updated", "thread/tokenUsage/updated",
   "item/reasoning/summaryTextDelta", "item/reasoning/summaryPartAdded", "item/reasoning/textDelta",
 ]);
-// Codex 0.177.4 reports this even for a tool-free turn. The isolated launcher intentionally omits that binary.
+// Older text-only installations can answer without a Code Mode host. Never ignore its loss on a tool turn.
 const absentCodeHost = "Code Mode is unavailable because failed to spawn code-mode host /bin/codex-code-mode-host: host executable was not found. Code mode will fail closed; enable `features.code_mode_host` and install `codex-code-mode-host`.";
 
 /** Trusted host inputs only. The launcher owns qualification of the binary, account and isolated environment. */
@@ -44,6 +44,8 @@ export interface CodexAttempt extends HarnessScope {
   readonly promptBytes?: 8192 | 24576;
   /** Protected host registrations only. Native execution environments remain empty. */
   readonly tools?: readonly { name: string; description: string; inputSchema: object }[];
+  /** Only a separate, public-only research turn can use the provider's hosted search. */
+  readonly publicSearch?: { observed(): void };
   /** Revalidate tool metadata after asynchronous account negotiation, immediately before registration. */
   readonly beforeRegister?: () => void;
   /** Check the same child before each turn. A later account or usage change fences that session. */
@@ -70,7 +72,10 @@ export async function openCodexSession(input: CodexAttempt): Promise<HarnessSess
   const seen = new Set<RequestId>();
   const tools = new Set(input.tools?.map(tool => tool.name));
   const calls = new Set<string>();
-  let awaiting: { call: HarnessToolCall; id: RequestId } | undefined;
+  const searches = new Map<string, boolean>();
+  // Code Mode may issue several independent calls before the first response. Retain
+  // exact RPC identities and serialize host dispatch through the event consumer.
+  const awaiting: { call: HarnessToolCall; id: RequestId }[] = [];
   const decisions = codexDecisionChannel({ instanceId, attemptId }, send);
   let stream!: ReadableStreamDefaultController<HarnessEvent>;
   const events = new ReadableStream<HarnessEvent>({
@@ -85,6 +90,8 @@ export async function openCodexSession(input: CodexAttempt): Promise<HarnessSess
     if (!closed) {
       closed = true;
       clearTimeout(timer);
+      clearTimeout(flushTimer);
+      pendingText = undefined;
       signal.removeEventListener("abort", fail);
       callbacks.clear();
       const error = new Error(dispatched ? "harness_outcome_unknown" : "harness_unavailable");
@@ -109,7 +116,37 @@ export async function openCodexSession(input: CodexAttempt): Promise<HarnessSess
     send({ id: n, method, params });
     return response.promise;
   }
+  // A native read can contain hundreds of tiny deltas. Charge contiguous text
+  // in bounded chunks before the consumer journals it, preserving item order,
+  // callback boundaries and the existing queue limit for distinct events.
+  let pendingText: Extract<HarnessObservation, { type: "text" }> | undefined;
+  let flushTimer: ReturnType<typeof setTimeout> | undefined;
+  let textBytes = 0;
+  function flushText() {
+    clearTimeout(flushTimer);
+    flushTimer = undefined;
+    const chunk = pendingText;
+    pendingText = undefined;
+    textBytes = 0;
+    if (chunk && !closed) enqueue(chunk);
+  }
   function emit(data: HarnessObservation) {
+    if (data.type !== "text") {
+      flushText();
+      enqueue(data);
+      return;
+    }
+    if (!data.delta.isWellFormed()) throw new Error("invalid_text");
+    const size = Buffer.byteLength(data.delta);
+    if (pendingText && (pendingText.itemId !== data.itemId || textBytes + size > 2048)) flushText();
+    if (!pendingText) {
+      pendingText = data;
+      flushTimer = setTimeout(() => { try { flushText(); } catch { fail(); } }, 16);
+    } else pendingText.delta += data.delta;
+    textBytes += size;
+    if (textBytes >= 2048) flushText();
+  }
+  function enqueue(data: HarnessObservation) {
     if ((stream.desiredSize ?? 0) < 1) throw new Error("overflow");
     stream.enqueue({ ...data, instanceId, attemptId, sequence: ++sequence, threadId, turnId });
   }
@@ -188,14 +225,14 @@ export async function openCodexSession(input: CodexAttempt): Promise<HarnessSess
         frame.method === "item/fileChange/requestApproval" ? "file" :
         frame.method === "item/permissions/requestApproval" ? "permissions" : null;
       const requestId = rpcId(frame.id);
-      if (!started || interrupted || params.turnId !== turnId || seen.has(requestId) || seen.size >= 64 || awaiting) return fail();
+      if (!started || interrupted || params.turnId !== turnId || seen.has(requestId) || seen.size >= 64 || awaiting.length >= 16 || (awaiting.length && frame.method !== "item/tool/call")) return fail();
       if (frame.method === "item/tool/call") {
         const name = id(params.tool), callId = id(params.callId);
         if (params.namespace !== null || !tools.has(name) || calls.has(callId)) return fail();
         seen.add(requestId);
         calls.add(callId);
         const call = Object.freeze({ name, arguments: object(params.arguments) });
-        awaiting = { call, id: requestId };
+        awaiting.push({ call, id: requestId });
         emit({ type: "tool", call });
         return;
       }
@@ -213,7 +250,7 @@ export async function openCodexSession(input: CodexAttempt): Promise<HarnessSess
     switch (frame.method) {
       case "warning":
         // Never suppress an unrelated warning or accept a request as a notification.
-        if (hostNotice || !input.verifyUsage || !dispatched || started || interrupted ||
+        if (tools.size || input.publicSearch || hostNotice || !input.verifyUsage || !dispatched || started || interrupted ||
             Object.keys(params).length !== 2 || params.message !== absentCodeHost) return fail();
         hostNotice = true;
         return;
@@ -225,13 +262,26 @@ export async function openCodexSession(input: CodexAttempt): Promise<HarnessSess
         return;
       case "serverRequest/resolved": {
         const resolved = rpcId(params.requestId);
-        if (!seen.has(resolved) || awaiting?.id === resolved) return fail();
+        if (!seen.has(resolved) || awaiting.some(entry => entry.id === resolved)) return fail();
         decisions.resolved(resolved);
         for (const [request, n] of callbacks) if (n === resolved) callbacks.delete(request);
         return;
       }
       case "item/started":
       case "item/completed":
+        if (object(params.item).type === "webSearch") {
+          if (!input.publicSearch || !started || interrupted || params.turnId !== turnId) return fail();
+          const key = id(object(params.item).id);
+          if (frame.method === "item/started") {
+            if (searches.has(key) || searches.size >= 16) return fail();
+            searches.set(key, false);
+          } else {
+            if (searches.get(key) !== false) return fail();
+            searches.set(key, true);
+            input.publicSearch.observed();
+          }
+          return;
+        }
         if (object(params.item).type === "dynamicToolCall") {
           const item = object(params.item);
           if (!started || params.turnId !== turnId || item.namespace !== null || !tools.has(id(item.tool))) return fail();
@@ -249,10 +299,10 @@ export async function openCodexSession(input: CodexAttempt): Promise<HarnessSess
         return;
       case "turn/completed": {
         const turn = object(params.turn);
-        if (!started || !acknowledged || turn.id !== turnId || callbacks.size || awaiting) return fail();
+        if (!started || !acknowledged || turn.id !== turnId || callbacks.size || awaiting.length) return fail();
         const status = turn.status;
         if (status !== "completed" && status !== "failed" && status !== "interrupted") return fail();
-        if (status === "completed" && (interrupted || turn.error != null)) return fail();
+        if (status === "completed" && (interrupted || turn.error != null || [...searches.values()].includes(false))) return fail();
         emit({ type: "terminal", status: status satisfies TurnStatus });
         // An interrupted terminal for this turn can race ahead of the empty RPC acknowledgement.
         if (status === "interrupted" && interrupted && expected === 5 && pending) {
@@ -276,7 +326,9 @@ export async function openCodexSession(input: CodexAttempt): Promise<HarnessSess
     send({ method: "initialized" });
     await call(2, "account/read", { refreshToken: false });
     if (tools.size > 32 || tools.size !== (input.tools?.length ?? 0) || tools.size && !input.connection) throw new Error("invalid_tools");
+    if (input.publicSearch && (tools.size || !input.connection || !input.verifyUsage)) throw new Error("invalid_search_scope");
     const profile = codexIsolationProfile("interpret");
+    if (input.publicSearch) profile.config.web_search = "live";
     input.beforeRegister?.();
     await call(3, "thread/start", { ...policy, ...profile, dynamicTools: (input.tools ?? []).map(tool => ({
       type: "function", name: id(tool.name), description: tool.description, inputSchema: tool.inputSchema,
@@ -301,14 +353,13 @@ export async function openCodexSession(input: CodexAttempt): Promise<HarnessSess
       await call(4, "turn/start", { threadId, environments: codexEnvironments("interpret"), input: [{ type: "text", text, text_elements: [] }] });
     },
     toolResult(call, text, success, images = []) {
-      if (closed || interrupted || signal.aborted || !awaiting || awaiting.call !== call ||
+      if (closed || interrupted || signal.aborted || awaiting[0]?.call !== call ||
           typeof text !== "string" || Buffer.byteLength(text) > 16384) throw new Error("tool_reply_refused");
       if (images.length > 8 || images.some(url => !/^data:image\/(png|jpeg);base64,[a-zA-Z0-9+/]+=*$/.test(url)) ||
           images.join("").length > 32768) throw new Error("tool_reply_refused");
       const response: DynamicToolCallResponse = { success, contentItems: [{ type: "inputText", text },
         ...images.map(imageUrl => ({ type: "inputImage" as const, imageUrl }))] };
-      const request = awaiting;
-      awaiting = undefined;
+      const request = awaiting.shift()!;
       send({ id: request.id, result: response });
     },
     respond(request, decision) {

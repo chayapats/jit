@@ -113,6 +113,7 @@ export interface GithubAppView {
 /** A connection a Bot suggested in chat. It is inert: pressing it only opens the owner's protected form. */
 export interface ConnectionRequestView { id: string; conversationId: string; requestId: string; kind: "github" | SourceKind; endpoint: string | null; label: string | null; createdAt: number; state: "open" | "done" | "dismissed"; sourceId: string | null }
 export interface ConnectionsView {
+  codexApps?: true;
   contract: "s16-client-connections/v1";
   github: GithubAppView | null;
   sources: SourceView[];

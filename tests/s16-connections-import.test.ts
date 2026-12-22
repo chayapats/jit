@@ -186,3 +186,20 @@ test('MCP16-01: an event stream ends at its matching reply; a failed open ends t
   await expect(McpHttpSession.open(network, url('/mcp'), async () => ({}))).rejects.toMatchObject({ code: 'source_protocol_error' });
   expect(deletes).toEqual(['held-open', 'held-open']);
 });
+
+test("the report example adds a bounded read through normal MCP discovery and owner review", async () => {
+  const { campaignSource, rows } = await import("../examples/report-source");
+  const { network, url } = fixtureNetwork(campaignSource);
+  const session = await McpHttpSession.open(network, url("/mcp"), async () => ({}));
+  try {
+    const { tools } = await session.listTools();
+    const catalog = buildCatalog("mcp", url("/mcp"), mcpCandidates(tools, false, { name: "campaign", version: "1.0.0", protocol: "2025-06-18" }), 1);
+    expect(catalog.tools.map(tool => tool.name)).toEqual(["campaign_week"]);
+    expect(() => reviewDecisions(catalog, {})).toThrow();
+    expect(reviewDecisions(catalog, { campaign_week: "read" })).toEqual({ campaign_week: "read" });
+    expect(() => validateArguments(catalog.tools[0]!.inputSchema, { week: 3 })).toThrow();
+    expect(await session.call("campaign_week", { week: 2 })).toMatchObject({ outcome: "succeeded", result: { content: [{ text: JSON.stringify(rows[1]) }] } });
+    const invalid = await session.call("campaign_week", { week: 1, extra: 2 });
+    expect(JSON.stringify(invalid)).not.toContain("1200");
+  } finally { await session.close(); }
+});

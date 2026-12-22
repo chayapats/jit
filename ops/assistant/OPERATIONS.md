@@ -1,0 +1,94 @@
+# S16 assistant operator guide
+
+The Linux assistant runs as one unprivileged systemd user on the installation host.
+This guide only applies to the assistant service described in [README](README.md).
+The S15 installation, a working guest disk and the user's provider profile have
+different lifetimes. Never point the assistant at their state directories.
+
+## Prepare once
+
+Use the existing private BASE, provider, TLS, HTTPS origin and profile prerequisites
+from [README](README.md). Use a different absolute directory for PROFILES. Keep
+the profile and BASE mode 0700. Install Bun 1.4.2, systemd, util-linux, curl,
+trusted CA roots and the documented provider sandbox dependencies. Run the following
+as the service user with noninteractive sudo access to the systemd and unit file
+operations on that host. The launcher serializes commands with flock on BASE.
+It never takes a password or login token. A status of 75 means another operation is running.
+
+Stage each reviewed release in a *new* directory. From the Git checkout on the host:
+
+```sh
+export BASE=/path/to/private/base PROFILES=/path/to/private/profiles
+umask 077
+release=$(git rev-parse --short=16 HEAD)
+mkdir -p "$BASE/releases"
+mkdir "$BASE/releases/$release"
+git archive HEAD src ops vendor third_party bun.lock package.json LICENSE NOTICE | tar -x -C "$BASE/releases/$release"
+(cd "$BASE/releases/$release" && bun install --frozen-lockfile --ignore-scripts)
+jit="$BASE/releases/$release/ops/assistant/jit"
+```
+
+On a **new** installation only, run `"$jit" install "$BASE" "$release" "$PROFILES"`.
+This registers the unit, binds TLS to loopback port 3016 and checks the login and
+private endpoints. Arrange HTTPS ingress separately. In a private terminal use
+`bun "$BASE/releases/$release/ops/assistant/serve.ts" open "$BASE" "$PROFILES"`
+to enroll the first owner. Never copy enrollment output into logs. Existing
+installations keep their systemd environment and provider bindings.
+
+## Daily operation
+
+```sh
+"$jit" doctor "$BASE"
+"$jit" backup "$BASE"
+"$jit" verify "$BASE" POINT
+"$jit" update "$BASE" "$release"
+"$jit" doctor "$BASE"
+```
+
+Doctor checks the effective release, maintenance state, TLS login and rejection
+of an unauthenticated API request. Verify the signed-in account separately. Let
+active work settle before maintenance. The service briefly stops for a consistent
+backup. Updates take their own backup. Use a migration-specific plan for changes
+to dependencies or storage formats. Failed health checks select the previous
+executable while keeping current control state. For interrupted selection, run
+`"$jit" recover "$BASE"` and then doctor. If a check refuses a change, preserve both
+release directories and inspect the service state before retrying.
+
+## Recover without replay
+
+For a planned handoff on the same installation, choose a maintenance window:
+
+```sh
+"$jit" park "$BASE"
+"$jit" verify "$BASE" POINT
+"$jit" restore "$BASE" POINT
+"$jit" doctor "$BASE"
+"$jit" activate "$BASE" POINT
+"$jit" doctor "$BASE"
+```
+
+Use the point ID returned by park. Park prevents systemd activation. Restore
+verifies the manifest, store integrity, release and host binding, retains the
+original directory and leaves dispatch off. An interrupted restore can be
+retried with the same parked point. Activate starts exactly one service.
+Check owner sign-in, workspace, connections and routine status. Reconnect via
+the protected account view if needed. Confirmed automatic schedules run after activation under their saved misfire rules.
+Newly enabled sources automatically start on verified deliveries or revisions of the selected file.
+By default senders must reach the private origin. To make only signed routine
+deliveries public, follow [the tunnel guide](tunnel/README.md). The optional receiver
+binds a separate loopback port with no route to the owner application.
+Legacy manual sources retain their original behavior. Use a release that supports
+routine ledger format 3 after saving an automatic schedule and format 4 after enabling
+an automatic source. Do not repeat an uncertain external action.
+
+Points contain private controller data including the owner database and vault.
+Keep them under BASE on protected storage. They are **not export archives**.
+The digest detects accidental change within this trusted directory. It does
+not protect against a hostile service account. The image covers trial, including
+history, grants, file bytes, skills, schedules and controller ledgers. External
+credentials, TLS configuration, infrastructure, provider profiles and VM disks
+are separate. Keep the original host and its bindings available. A previous
+online backup can be verified and inspected offline. It cannot overwrite later
+authority. A missing machine, lost provider credentials or migration to a
+different host requires separate custody and single-writer recovery evidence.
+Do not use these commands to clone a running assistant.

@@ -6,6 +6,7 @@ import { appIcon } from "../../web-logo";
  * (src/web-layout.ts). Icons are decorative; the control that holds one carries the accessible name.
  */
 const paths = {
+  sidebar: <><rect x="3" y="4" width="18" height="16" rx="3" /><path d="M9 4v16" /></>,
   plus: <path d="M12 5v14M5 12h14" />,
   compose: <><path d="M12 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-6" /><path d="m18.4 3.6 2 2L12 14l-3 1 1-3Z" /></>,
   search: <><circle cx="11" cy="11" r="6.5" /><path d="m16 16 4.5 4.5" /></>,
@@ -56,7 +57,21 @@ export function JitMark({ className }: { className?: string }) {
   return <svg className={className ? `jit-mark ${className}` : "jit-mark"} viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" focusable="false"><g transform="translate(0 -1.1)"><path d={appIcon.body} /><path fillRule="evenodd" d={appIcon.head} /><circle cx={appIcon.dot.cx} cy={appIcon.dot.cy} r={appIcon.dot.r} /></g></svg>;
 }
 
-/** A Bot's avatar: the Jit mark for the main Bot, otherwise the first letter of its name on a quiet tile. */
-export function BotAvatar({ name, main, className, picture }: { picture?: string | undefined; name: string; main?: boolean; className?: string }) {
+/** Decorative conversation character. The adjacent heading or Bot name supplies its accessible text. */
+export function JitBloom({ className }: { className?: string }) {
+  return <svg className={className ? `jit-bloom ${className}` : "jit-bloom"} aria-hidden="true" focusable="false" viewBox="0 0 64 64">
+    <g fill="currentColor">
+      {Array.from({ length: 12 }, (_, i) => <ellipse key={i} cx="32" cy="17" rx="7.8" ry="16" transform={`rotate(${30 * i} 32 32)`} />)}
+    </g>
+    <g fill="none" stroke="var(--bloom-ink)" strokeLinecap="round" strokeWidth="4.5">
+      <path className="bloom-eyes" d="M25 25v7m14-7v7" />
+      <path d="M26 40q6 6 12 0" strokeWidth="3.3" />
+    </g>
+  </svg>;
+}
+
+/** Respect a custom picture. Use the chat character only for the main Bot in a conversation. */
+export function BotAvatar({ name, main, className, picture, chat }: { chat?: boolean; picture?: string | undefined; name: string; main?: boolean; className?: string }) {
+  if (chat && main && !picture) return <JitBloom />;
   return <span className={`bot-avatar${main ? " bot-avatar-main" : ""}${className ? " " + className : ""}`} aria-hidden="true">{picture ?? (main ? <JitMark /> : [...name.trim()][0]?.toUpperCase() ?? "•")}</span>;
 }

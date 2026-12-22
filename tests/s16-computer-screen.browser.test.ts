@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { chromium, type Browser } from "playwright-core";
+import { chromium, webkit, type Browser } from "playwright-core";
 import { composedFixture } from "./fixtures/s15-composition";
 import type { VmScreenDevice, VmScreenInput } from "../src/s15/vm/screen";
 import { en } from "../src/i18n/en";
@@ -16,8 +16,8 @@ afterAll(async () => { await browser?.close(); }, 30000);
 async function inputs(sent: unknown[], count: number): Promise<void> { for (let i = 0; i < 100 && sent.length < count; i++) await Bun.sleep(50); expect(sent).toHaveLength(count); }
 
 /** A real 1280×800 PNG (solid colour) so the browser decodes and lays out an actual frame. */
-async function frame(): Promise<Uint8Array> {
-  const page = await browser.newPage();
+async function frame(engine: Browser = browser): Promise<Uint8Array> {
+  const page = await engine.newPage();
   try {
     const data = await page.evaluate(() => { const c = document.createElement("canvas"); c.width = 1280; c.height = 800; const g = c.getContext("2d")!; g.fillStyle = "#2b6cb0"; g.fillRect(0, 0, 1280, 800); return c.toDataURL("image/png"); });
     return new Uint8Array(Buffer.from(data.split(",")[1]!, "base64"));
@@ -99,3 +99,161 @@ browserTest.each([1440, 390])("actual S16 computer screen: watch, take over, cli
     expect(errors).toEqual([]); expect(external).toEqual([]);
   } finally { await context.close(); await f.close(); }
 }, 60000);
+
+browserTest.each([1440, 390])("chat workspace separates stopping work from control at width %i", width => checkWorkspace(browser, width), 45000);
+
+const webkitTest = process.env.JIT_WEBKIT_EXECUTABLE ? browserTest : test.skip;
+webkitTest("the phone workspace preserves exclusive control and native dialog focus in WebKit", async () => {
+  const engine = await webkit.launch({ executablePath: process.env.JIT_WEBKIT_EXECUTABLE!, headless: true });
+  try { await checkWorkspace(engine, 375); } finally { await engine.close(); }
+}, 45000);
+
+async function checkWorkspace(engine: Browser, width: number) {
+  const png = await frame(engine), sent: VmScreenInput[] = [], errors: string[] = [], stops: string[] = [];
+  const device: VmScreenDevice = { async unavailable() { return null; }, async capture() { return png; }, async send(input) { sent.push(input); } };
+  const gate = Promise.withResolvers<void>(), started = Promise.withResolvers<void>();
+  const f = await composedFixture("default", false, undefined, o => ({
+    ...o, computers: { idleStopMs: 30 * 60_000, sweepMs: 0 }, screen: {},
+    model: { ...o.model, scripted: route => {
+      const original = o.model.scripted!(route);
+      return { ...original, async *stream(request, call) {
+        started.resolve(); await gate.promise;
+        yield* original.stream(request, call);
+      } };
+    } },
+    vm: { ...o.vm, managers: new Map([...o.vm.managers].map(([id, manager]) => [id, Object.assign(manager, { screen: () => device })])) },
+  }));
+  const copy = width === 1440 ? en : th;
+  const context = await engine.newContext({ viewport: { width, height: 850 }, locale: width === 1440 ? "en-US" : "th-TH", reducedMotion: "reduce" });
+  let signedOut = false, inventoryReads = 0, screenReads = 0;
+  await context.route("**/*", async route => {
+    const request = route.request(), url = new URL(request.url());
+    if (url.origin !== "http://localhost:3099") { errors.push(url.origin); await route.abort(); return; }
+    // WebKit also routes object URLs created from the authenticated frame response.
+    if (url.protocol === "blob:") { await route.continue(); return; }
+    if (url.pathname.endsWith("/computers")) inventoryReads++;
+    if (url.pathname.endsWith("/screen")) screenReads++;
+    if (url.pathname.endsWith("/stop")) stops.push(url.pathname);
+    const headers = { ...request.headers(), host: "localhost:3099", ...(signedOut ? { cookie: "" } : {}) };
+    const response = await f.request(url.pathname + url.search, request.method(), request.method() === "POST" ? request.postDataJSON() : undefined, headers);
+    await route.fulfill({ status: response.status, headers: Object.fromEntries(response.headers), body: Buffer.from(await response.arrayBuffer()) });
+  });
+  context.setDefaultTimeout(8000);
+  const page = await context.newPage(), chat = "http://localhost:3099/s16/chat/conversation";
+  page.on("pageerror", error => errors.push(error.message));
+  const workspace = page.locator(".chat-workspace"), launch = page.locator(".workspace-toggle"), draft = page.locator("#message");
+  const button = (name: string) => workspace.getByRole("button", { name, exact: true });
+  const fits = () => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth &&
+    [...document.querySelectorAll(".chat-workspace, .composer")].every(element => element.scrollWidth <= element.clientWidth + 1));
+  let drain: Promise<unknown> | undefined;
+  try {
+    await page.goto(chat);
+    await page.locator(".chat-empty .empty-mark").waitFor();
+    expect(await page.locator(".empty-mark").evaluate(e => getComputedStyle(e).animationName)).toBe("none");
+    expect(inventoryReads).toBe(0);
+    await draft.fill("Check the results in my workspace.");
+    await page.locator(".send").click();
+    await page.waitForFunction(() => !(document.getElementById("message") as HTMLTextAreaElement).value);
+    drain = f.service.conversation.drain();
+    await started.promise;
+    const active = page.locator(".exchange:has(.work-controls)");
+    await active.waitFor();
+    const id = (await active.getAttribute("id"))!.slice("request-".length);
+    await draft.fill("Keep this draft.");
+    if (width === 1440) {
+      const toggle = page.locator(".rail-toggle");
+      await toggle.click();
+      expect(await page.locator("#chat-navigation").isVisible()).toBe(false);
+      await toggle.click();
+      expect(await page.locator("#chat-navigation").isVisible()).toBe(true);
+    }
+    await active.locator(".view-work").click();
+    await workspace.locator(".screen-picker strong").waitFor();
+    expect(await workspace.evaluate(node => getComputedStyle(node).animationName)).toBe("none");
+    await page.keyboard.press("Escape");
+    await page.waitForFunction(() => document.activeElement?.matches(".view-work"));
+    expect(await draft.inputValue()).toBe("Keep this draft.");
+    await launch.click();
+    await workspace.locator(".screen-picker strong").waitFor();
+    expect(await workspace.locator("h2").evaluate(node => document.activeElement === node)).toBe(true);
+    expect(screenReads).toBe(0);
+    await workspace.locator(".screen-picker button").first().click();
+    await workspace.locator("img").waitFor();
+    expect(await workspace.evaluate(e => e.matches(":modal"))).toBe(width <= 900);
+    expect(await fits()).toBe(true);
+    expect(sent).toEqual([]);
+
+    // Real host gate holds the transition until the earlier operation settles.
+    const ticket = f.service.screen!.agentInput("vm");
+    try {
+      await button(copy["s16.screen.takeOver"]).click();
+      await workspace.getByText(copy["s16.screen.state.settling"], { exact: true }).waitFor();
+      expect(await workspace.locator(".screen-type").count()).toBe(0);
+      expect(() => f.service.screen!.agentInput("vm")).toThrow();
+      expect(await button(copy["s16.chat.stop"]).isEnabled()).toBe(true);
+    } finally { ticket.end(); }
+    const field = workspace.getByLabel(copy["s16.screen.typeLabel"]);
+    await field.fill("unsent");
+    await page.setViewportSize({ width: width === 1440 ? 360 : 1080, height: 810 });
+    await page.waitForFunction(modal => document.querySelector(".chat-workspace")?.matches(":modal") === modal, width > 900);
+    expect(await field.inputValue()).toBe("unsent");
+    if (width < 900) expect(await page.locator(".header-new").isVisible()).toBe(true);
+    expect(await fits()).toBe(true);
+    await page.setViewportSize({ width, height: 850 });
+    await page.waitForFunction(modal => document.querySelector(".chat-workspace")?.matches(":modal") === modal, width <= 900);
+
+    // Watching from a second tab must neither accept input nor adopt the first tab's control.
+    const other = await context.newPage();
+    await other.goto(chat);
+    await other.locator(".workspace-toggle").click();
+    await other.locator(".screen-picker button").first().click();
+    await other.getByText(copy["s16.workspace.watching"], { exact: true }).waitFor();
+    await other.locator(".screen-frame img").click();
+    expect(await other.locator(".screen-type").count()).toBe(0);
+    if (width === 1440) {
+      await other.locator(".rail-new").click();
+      await other.locator(".chat-workspace").waitFor({ state: "detached" });
+      expect(await other.locator(".screen-frame").count()).toBe(0);
+    }
+    await other.close();
+    await page.bringToFront();
+    await button(copy["s16.control.pause"]).click();
+    await button(copy["s16.control.resume"]).waitFor();
+    await button(copy["s16.screen.handBack"]).click();
+    await button(copy["s16.screen.takeOver"]).waitFor();
+    expect(await button(copy["s16.control.resume"]).isVisible()).toBe(true);
+    await button(copy["s16.control.resume"]).click();
+    await button(copy["s16.control.pause"]).waitFor();
+    await button(copy["s16.screen.takeOver"]).click();
+    await field.fill("unsent");
+    await button(copy["s16.chat.stop"]).click();
+    await page.waitForFunction(() => !document.querySelector(".workspace-request") && document.querySelector(".status-stopped"));
+    await workspace.locator(".workspace-ack").waitFor();
+    expect(await workspace.locator(".workspace-ack").textContent()).toBe(copy["s16.workspace.requested"]);
+    expect(stops).toEqual([`/api/s16/client/requests/${id}/stop`]);
+    expect(await field.inputValue()).toBe("unsent");
+    expect(sent).toEqual([]);
+    // Escape on the guest keyboard belongs to the guest. It must not dismiss the native dialog.
+    await workspace.locator(".screen-frame").focus();
+    await page.keyboard.press("Escape");
+    await inputs(sent, 1);
+    expect(sent).toEqual([{ kind: "key", keys: ["esc"] }]);
+    expect(await workspace.isVisible()).toBe(true);
+    await button(copy["s16.screen.handBack"]).click();
+    await button(copy["s16.screen.takeOver"]).waitFor();
+    await button(copy["s16.screen.close"]).click();
+    await page.waitForFunction(() => document.activeElement?.matches(".workspace-toggle"));
+    expect(await draft.inputValue()).toBe("Keep this draft.");
+
+    await launch.click();
+    await workspace.locator(".screen-picker button").first().click();
+    await workspace.locator("img").waitFor();
+    signedOut = true;
+    await workspace.waitFor({ state: "detached" });
+    expect(await page.locator(".screen-frame").count()).toBe(0);
+    expect(await draft.inputValue()).toBe("");
+    expect(errors).toEqual([]);
+  } finally {
+    gate.resolve(); await drain?.catch(() => {}); await context.close(); await f.close();
+  }
+}

@@ -41,18 +41,20 @@ export function BotProposalCard({ client, t, proposal, choices, onAccepted, onEd
     catch (error) { if (privateFailure(error)) { onFailure(error); return; } setState({ kind: "error", code: error instanceof JitClientError ? error.code : "client_unavailable" }); }
   }
   const busy = state.kind === "pending";
+  const inChat = proposal.source.kind === "chat" && !proposal.edit;
   return <section className="action-card bot-proposal" aria-labelledby={`bot-proposal-${proposal.id}`}>
     <h3 id={`bot-proposal-${proposal.id}`}>{t(proposal.edit ? "s16.bots.editTitle" : "s16.bots.proposalTitle", { name: draft.name })}</h3>
     {proposal.source.kind === "chat" && <p className="meta">{t("s16.bots.proposalChat")}</p>}
     {proposal.source.kind === "import" && <p className="meta">{t("s16.bots.proposalImport")}</p>}
     {proposal.source.kind === "duplicate" && <p className="meta">{t("s16.bots.proposalDuplicate")}</p>}
+    {inChat && draft.responsibility && <p className="owner-text">{draft.responsibility}</p>}
     <dl>
-      <dt>{t("s16.bots.picture")}</dt><dd>{draft.picture ?? t("s16.bots.initial")}</dd>
+      {!inChat && draft.responsibility && <><dt>{t("s16.bots.responsibility")}</dt><dd className="owner-text">{draft.responsibility}</dd></>}
+      <dt>{t("s16.bots.resources")}</dt><dd>{uses.length ? uses.map(resource => resource.label).join(", ") : t("s16.bots.noResources")}</dd>
       <dt>{t("s16.bots.memory")}</dt><dd>{t(draft.memory === false ? "s16.bots.off" : "s16.bots.on")}</dd>
       <dt>{t("s16.bots.assignments")}</dt><dd>{t(draft.assignments ? "s16.bots.on" : "s16.bots.off")}</dd>
-      {draft.responsibility && <><dt>{t("s16.bots.responsibility")}</dt><dd className="owner-text">{draft.responsibility}</dd></>}
-      <dt>{t("s16.bots.model")}</dt><dd>{model ?? t("s16.bots.modelDefault")}</dd>
-      <dt>{t("s16.bots.resources")}</dt><dd>{uses.length ? uses.map(resource => resource.label).join(", ") : t("s16.bots.noResources")}</dd>
+      {(!inChat || draft.selection) && <><dt>{t("s16.bots.model")}</dt><dd>{model ?? t("s16.bots.modelDefault")}</dd></>}
+      {(!inChat || draft.picture) && <><dt>{t("s16.bots.picture")}</dt><dd>{draft.picture ?? t("s16.bots.initial")}</dd></>}
     </dl>
     {!!proposal.missing.length && <p className="notice warn">{t("s16.bots.missing", { items: proposal.missing.join(", ") })}</p>}
     <p className="limits">{proposal.edit ? t(proposal.edit.restricts ? "s16.bots.stopImpact" : "s16.bots.nextWork", { count: proposal.edit.impact.running.length }) : t("s16.bots.proposalBody")}</p>
