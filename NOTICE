@@ -18,3 +18,15 @@ No upstream endorsement is implied.
 React, React DOM and Scheduler
 Copyright Meta Platforms, Inc. and affiliates.
 MIT licenses are included in third_party/react/.
+
+T3 Code
+Copyright (c) 2026 T3 Tools Inc.
+https://github.com/pingdotgg/t3code
+Licensed under the MIT License, included at third_party/t3code/LICENSE.
+Adapted source and local modifications: third_party/t3code/README.md.
+No upstream endorsement is implied.
+
+Claude Agent SDK
+Copyright Anthropic PBC. All rights reserved.
+Installed from the npm registry under Anthropic's own terms. It is not part of this distribution.
+See third_party/claude-agent-sdk/README.md.

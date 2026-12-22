@@ -8,7 +8,8 @@ import type { SandboxMode } from "../../../third_party/codex/types/v2/SandboxMod
 import type { PermissionGrantScope } from "../../../third_party/codex/types/v2/PermissionGrantScope";
 import type { TurnInterruptParams } from "../../../third_party/codex/types/v2/TurnInterruptParams";
 import type { TurnStatus } from "../../../third_party/codex/types/v2/TurnStatus";
-import type { HarnessEvent, HarnessObservation, HarnessRequest, HarnessScope, HarnessSession, HarnessToolCall } from "./session";
+import { harnessObservations } from "./observations";
+import type { HarnessRequest, HarnessScope, HarnessSession, HarnessToolCall, TransportEvent } from "./session";
 import { checkCodexSelection, codexEnvironments, codexIsolationProfile } from "./isolation";
 import { childLines } from "./stdio";
 import { codexInitialization, initialRoutingPlan } from "./account-protocol";
@@ -69,10 +70,6 @@ const interpretationSchema = {
   required: ["intent", "purposeId", "resourceIds", "access", "subject"],
 };
 
-/** Closed diagnostics, independent of the remote exception and any private text. */
-export type TransportEvent = "reconnecting" | "provider_error" | "protocol" | "protocol_identity" | "protocol_callback" |
-  "protocol_item" | "protocol_terminal" | "protocol_method" | "protocol_reply" | "stream_lost" | "deadline" | "aborted";
-
 /** Trusted host inputs only. The launcher owns qualification of the binary, account and isolated environment. */
 export interface CodexAttempt extends HarnessScope {
   readonly child: ChildProcessWithoutNullStreams;
@@ -112,7 +109,7 @@ export interface CodexAttempt extends HarnessScope {
  */
 export async function openCodexSession(input: CodexAttempt): Promise<HarnessSession> {
   const { signal, instanceId, attemptId, model, userId, cwd, timeoutMs } = input;
-  let threadId = "", turnId = "", sequence = 0;
+  let threadId = "", turnId = "";
   let dispatched = false, acknowledged = false, started = false, interrupted = false, closed = false;
   let expected = 0, routingReady = false, hostNotice = false;
   let observationsOnly = true;
@@ -126,11 +123,8 @@ export async function openCodexSession(input: CodexAttempt): Promise<HarnessSess
   // exact RPC identities and serialize host dispatch through the event consumer.
   const awaiting: { call: HarnessToolCall; id: RequestId }[] = [];
   const decisions = codexDecisionChannel({ instanceId, attemptId }, send);
-  let stream!: ReadableStreamDefaultController<HarnessEvent>;
-  const events = new ReadableStream<HarnessEvent>({
-    start(controller) { stream = controller; },
-    cancel() { return stop(false); },
-  }, { highWaterMark: 64 });
+  const { events, emit, end } = harnessObservations({ instanceId, attemptId }, () => ({ threadId, turnId }),
+    { cancel: () => stop(false), fail: () => fail() });
   let rejection: TransportEvent = "protocol";
   const channel = childLines(input.child, raw => {
     // Only closed host categories may reach the phase timer. Never log
@@ -150,16 +144,13 @@ export async function openCodexSession(input: CodexAttempt): Promise<HarnessSess
       closed = true;
       clearTimeout(timer);
       clearTimeout(startup);
-      clearTimeout(flushTimer);
-      pendingText = undefined;
       signal.removeEventListener("abort", aborted);
       callbacks.clear();
       const error = new Error(dispatched ? "harness_outcome_unknown" : "harness_unavailable");
       decisions.close(error);
       pending?.reject(error);
       pending = undefined;
-      if (complete) stream.close();
-      else stream.error(error);
+      end(complete ? undefined : error);
     }
     // A broken child can fail to emit close even after SIGKILL. Returning from
     // cleanup never proves exit. CHAT checks independent process events.
@@ -185,40 +176,6 @@ export async function openCodexSession(input: CodexAttempt): Promise<HarnessSess
     expected = n;
     send({ id: n, method, params });
     return response.promise;
-  }
-  // A native read can contain hundreds of tiny deltas. Charge contiguous text
-  // in bounded chunks before the consumer journals it, preserving item order,
-  // callback boundaries and the existing queue limit for distinct events.
-  let pendingText: Extract<HarnessObservation, { type: "text" }> | undefined;
-  let flushTimer: ReturnType<typeof setTimeout> | undefined;
-  let textBytes = 0;
-  function flushText() {
-    clearTimeout(flushTimer);
-    flushTimer = undefined;
-    const chunk = pendingText;
-    pendingText = undefined;
-    textBytes = 0;
-    if (chunk && !closed) enqueue(chunk);
-  }
-  function emit(data: HarnessObservation) {
-    if (data.type !== "text") {
-      flushText();
-      enqueue(data);
-      return;
-    }
-    if (!data.delta.isWellFormed()) throw new Error("invalid_text");
-    const size = Buffer.byteLength(data.delta);
-    if (pendingText && (pendingText.itemId !== data.itemId || textBytes + size > 2048)) flushText();
-    if (!pendingText) {
-      pendingText = data;
-      flushTimer = setTimeout(() => { try { flushText(); } catch { fail(); } }, 16);
-    } else pendingText.delta += data.delta;
-    textBytes += size;
-    if (textBytes >= 2048) flushText();
-  }
-  function enqueue(data: HarnessObservation) {
-    if ((stream.desiredSize ?? 0) < 1) throw new Error("overflow");
-    stream.enqueue({ ...data, instanceId, attemptId, sequence: ++sequence, threadId, turnId });
   }
   function bindTurn(turn: RecordValue) {
     const nativeId = id(turn.id);

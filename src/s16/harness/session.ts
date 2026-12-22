@@ -27,6 +27,10 @@ export type HarnessObservation =
   | { type: "request"; request: HarnessRequest }
   | { type: "terminal"; status: "completed" | "interrupted" | "failed" };
 
+/** Closed diagnostics, independent of the remote exception and any private text. */
+export type TransportEvent = "reconnecting" | "provider_error" | "protocol" | "protocol_identity" | "protocol_callback" |
+  "protocol_item" | "protocol_terminal" | "protocol_method" | "protocol_reply" | "stream_lost" | "deadline" | "aborted";
+
 /** One exact dynamic callback. The opaque object never crosses the owner projection. */
 export interface HarnessToolCall { readonly name: string; readonly arguments: unknown; }
 

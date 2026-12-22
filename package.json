@@ -32,9 +32,23 @@
     "typescript": "7.0.2"
   },
   "dependencies": {
+    "@anthropic-ai/claude-agent-sdk": "0.3.348",
     "playwright-core": "1.64.1",
     "react": "19.3.0",
     "react-dom": "19.3.0",
     "schway": "file:vendor/schway-1.0.0-rc.2-39194f7.tgz"
+  },
+  "overrides": {
+    "@anthropic-ai/claude-agent-sdk-darwin-arm64": "file:third_party/claude-agent-sdk/not-installed",
+    "@anthropic-ai/claude-agent-sdk-darwin-x64": "file:third_party/claude-agent-sdk/not-installed",
+    "@anthropic-ai/claude-agent-sdk-linux-arm64": "file:third_party/claude-agent-sdk/not-installed",
+    "@anthropic-ai/claude-agent-sdk-linux-arm64-musl": "file:third_party/claude-agent-sdk/not-installed",
+    "@anthropic-ai/claude-agent-sdk-linux-x64": "file:third_party/claude-agent-sdk/not-installed",
+    "@anthropic-ai/claude-agent-sdk-linux-x64-musl": "file:third_party/claude-agent-sdk/not-installed",
+    "@anthropic-ai/claude-agent-sdk-win32-arm64": "file:third_party/claude-agent-sdk/not-installed",
+    "@anthropic-ai/claude-agent-sdk-win32-x64": "file:third_party/claude-agent-sdk/not-installed",
+    "@anthropic-ai/sdk": "file:third_party/claude-agent-sdk/not-installed",
+    "@modelcontextprotocol/sdk": "file:third_party/claude-agent-sdk/not-installed",
+    "zod": "file:third_party/claude-agent-sdk/not-installed"
   }
 }

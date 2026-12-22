@@ -1,4 +1,4 @@
-import type { TransportEvent } from "../harness/codex";
+import type { TransportEvent } from "../harness/session";
 import type { HarnessStage } from "../../s15/conversation/types";
 
 type Phase = HarnessStage | "preparation" | "finalResponse";
