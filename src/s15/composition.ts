@@ -609,6 +609,7 @@ export async function composeS15(options: S15CompositionOptions) {
       catch { return undefined; }
     };
     const harness = options.codexChat ? openCodexChat({
+      workingScreen: !!options.screen,
       path: join(root, 'harness-budget.sqlite'), create: options.create || created.includes('harness-budget.sqlite'), installationId: options.installationId,
       profile(id) {
         const record = bots?.profile(id);
@@ -664,10 +665,11 @@ export async function composeS15(options: S15CompositionOptions) {
             check();
             const ticket = screen.agentInput(vm);
             try {
-              await (options.screen?.native ?? runNativeApp)(initial.endpoint, task, () => {
+              const outcome = await (options.screen?.native ?? runNativeApp)(initial.endpoint, task, () => {
                 check(); ticket.current(); disclosure.vmInput(actor, vm);
               }, signal);
               check(); ticket.current(); disclosure.vmOutput(actor, vm);
+              return outcome;
             } finally { ticket.end(); }
           } : undefined;
         const generation = initial.generation;
@@ -675,13 +677,14 @@ export async function composeS15(options: S15CompositionOptions) {
         const device = screen && disclosure && options.codexChat?.assistant && screen.options.device(vm);
         const visual = device && screen && disclosure ? (() => {
           const epoch = screen.agentGeneration(vm);
-          return visualPort(device, {
-            signal, ticket: () => screen.agentInput(vm),
-            check() { check(); if (screen.agentGeneration(vm) !== epoch) throw new AppError("takeover_active", 409); },
+          const current = () => { check(); if (screen.agentGeneration(vm) !== epoch) throw new AppError("takeover_active", 409); };
+          return { page: (url: string) => run.visualPage(url, current), ...visualPort(device, {
+            signal, ticket: () => screen.agentInput(vm), check: current,
             input: () => disclosure.vmInput(actor, vm), output: () => disclosure.vmOutput(actor, vm),
-          });
+          }) };
         })() : undefined;
-        return { ...(visual ? { visual } : {}), ...(native ? { native } : {}), tools: run.tools(), completionHold: () => run.completionHold(), close: () => run.close() };
+        return { ...(options.codexChat?.assistant ? { initialBrowserGeneration: run.initialGeneration } : {}),
+          ...(visual ? { visual } : {}), ...(native ? { native } : {}), tools: run.tools(), completionHold: () => run.completionHold(), close: () => run.close() };
       } } : {}) }) };
     const githubPorts = new Map<string, ConversationToolPort<ConversationPolicyWork>>();
     // Repository ports follow the live selection; each stays scoped to its one repository resource.

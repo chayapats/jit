@@ -257,10 +257,11 @@ export async function openProvider(
     ];
     attach(live, env);
     // A dedicated read-only mount for an independently verified profile. No provider state enters the guest.
+    let chatLeaseUntil = 0;
     const chatHost: CodexLoginHost = {
       sha256: cli,
       home,
-      launch(spec) {
+      launch(spec, screenTurn) {
         check(
           !stop.signal.aborted &&
             isDeepStrictEqual(spec, {
@@ -273,7 +274,11 @@ export async function openProvider(
         checkPrivate(managed, true);
         const auth = join(managed, "auth.json");
         checkPrivate(auth, false);
-        lease.renew!(Date.now() + 120000);
+        // The harness enforces its admitted deadline. Keep the outer watchdog alive through
+        // a five-minute visual turn, including concurrent account or short chat launches.
+        const timeout = screenTurn ? 315000 : 105000;
+        chatLeaseUntil = Math.max(chatLeaseUntil, Date.now() + timeout + 15000);
+        lease.renew!(chatLeaseUntil);
         // Sol and Astra route dynamic calls through the first-party JS isolate. Only the chat
         // launcher needs this companion. Never mount an operator installation or an exec-server.
         const scoped = [...ro(codeMode, "/bin/codex-code-mode-host"), "--tmpfs", home, ...ro(auth, home + "/auth.json"), ...live.slice(3)];
@@ -281,7 +286,7 @@ export async function openProvider(
           cwd: "/",
           env,
           stdio: "pipe",
-          timeout: 105000,
+          timeout,
           killSignal: "SIGKILL",
           signal: stop.signal,
         });

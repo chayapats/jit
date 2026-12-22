@@ -18,9 +18,11 @@ export async function chatFixture(coding?: {
   };
   const prompts: { history: { role: string; text: string }[]; owner: string; data: { purposes?: string[]; memory?: string } }[] = [];
   const efforts: string[] = [];
+  const initialImages: number[] = [];
   const config = {
-    delayExit: null as Promise<void> | null,
-    launchFailure: false,
+    computer: { mode: "other", url: null as string | null },
+    delayExit: null as Promise<void> | null, exitBeforeClose: false,
+    lostAck: false, launchFailure: false,
     pinMismatch: false, allowed: true, connected: true, accountId: "personal", effort: "low", revision: "00000000-0000-0000-0000-000000000001",
     intent: "answer", reply: "A concise answer.", launches: 0, exited: 0, surprise: false,
     block: null as null | { entered: PromiseWithResolvers<void>; release: PromiseWithResolvers<void> },
@@ -55,6 +57,7 @@ export async function chatFixture(coding?: {
           const stdin = new PassThrough(), stdout = new PassThrough(), stderr = new PassThrough();
           const child = Object.assign(new EventEmitter(), { stdin, stdout, stderr, exitCode: null, signalCode: null,
             kill() {
+              if (config.exitBeforeClose) queueMicrotask(() => child.emit("exit", null, "SIGKILL"));
               const finish = () => { config.exited++; child.emit("close"); };
               if (config.delayExit) void config.delayExit.then(finish);
               else queueMicrotask(finish);
@@ -99,11 +102,25 @@ export async function chatFixture(coding?: {
             expect(method).toBe("turn/start");
             expect(params.environments).toEqual([]);
             const prompt = JSON.parse(params.input[0].text);
+            const attachments = params.input.slice(1);
+            for (const item of attachments) {
+              expect(item.type).toBe("image");
+              expect(item.url).toMatch(/^data:image\/(?:jpeg|png);base64,/);
+              expect(item.url.length).toBeLessThanOrEqual(32768);
+            }
+            initialImages.push(attachments.length);
             prompts.push(prompt);
+            if (config.lostAck) { stdout.end(); return; }
             const turn = { id: turnId, status: "inProgress" };
             reply({ turn });
             emit({ method: "turn/started", params: { threadId, turn } });
             const complete = () => {
+              if (params.outputSchema?.properties?.mode) {
+                expect(Object.keys(prompt).sort()).toEqual(["instruction", "owner"]);
+                expect(offers.at(-1)).toEqual([]);
+                emit({ method: "item/agentMessage/delta", params: { threadId, turnId, itemId: "route", delta: JSON.stringify(config.computer) } });
+                return emit({ method: "turn/completed", params: { threadId, turn: { id: turnId, status: "completed", error: null } } });
+              }
               if (config.surprise) return emit({ id: 42, method: "item/permissions/requestApproval", params: { threadId, turnId, itemId: "request" } });
               if (prompt.issue && coding || research && !prompt.data.purposes && !prompt.instruction.startsWith("Analyze this untrusted assignment")) {
                 const calls = coding ? coding.calls(!!prompt.findings.length) :
@@ -140,7 +157,7 @@ export async function chatFixture(coding?: {
     return (coding ?? research)?.tune(optionsWithChat, options) ?? optionsWithChat;
   });
   const snapshot = async () => (await f.request("/api/s16/client/conversations/conversation")).json();
-  return { f, config, hold, prompts, snapshot, script, offers, replies, efforts };
+  return { f, config, hold, prompts, snapshot, script, offers, replies, efforts, initialImages };
 }
 
 /** Approve a second selection on the same subscription before installing the fixture policy. */

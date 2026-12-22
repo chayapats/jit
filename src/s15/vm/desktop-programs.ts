@@ -1,5 +1,5 @@
 /** Fixed guest programs for the watched desktop browser (ADR 0092). No TCP DevTools listener. */
-export const desktopSessionRevision = "cdp-2";
+export const desktopSessionRevision = "cdp-4";
 
 /** The session loop runs this, not Chromium directly. A disconnect never ends the browser. */
 export const desktopCdpRelay = String.raw`#!/usr/bin/python3 -Iu

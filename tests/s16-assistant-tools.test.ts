@@ -119,3 +119,81 @@ test("workspace tasks run shell and filesystem tools only on the admitted workin
     expect(f.vmCalls.filter(s => s === "spawn")).toHaveLength(1);
   } finally { await f.close(); }
 }, 20000);
+
+test("freshness of the working display is not a request to search or disclose it", () => {
+  for (const message of [
+    "Read the latest screenshot on the working computer and tell me the score",
+    "Check this tab for the latest technology update",
+    "Show the current window with today's headlines",
+    "Read the active tab",
+  ]) {
+    expect(lookupPlan(message)).toBeNull();
+    expect(publicTools(message)).toBeUndefined();
+  }
+  expect(lookupPlan("Latest computer news")).toMatchObject({ kind: "feed", topic: "technology" });
+  expect(publicTools("Search for screenshot software")).toBeDefined();
+});
+
+test("equity news starts with a company-specific public query and screens out private context", async () => {
+  const { hasNewsEvidence } = await import("../src/s16/assistant/figures");
+  const th = "\u0e2b\u0e32\u0e02\u0e48\u0e32\u0e27\u0e40\u0e01\u0e35\u0e48\u0e22\u0e27\u0e01\u0e31\u0e1a\u0e2b\u0e38\u0e49\u0e19 META";
+  expect(lookupPlan(th)).toEqual({ kind: "search", query: "Meta Platforms META stock news", dated: true });
+  expect(lookupPlan("Stock news for NVDA in my private account")).toMatchObject({ query: "NVIDIA NVDA stock news" });
+  expect(lookupPlan("Latest META stock news on the current screen")).toBeNull();
+  expect(lookupPlan('Explain the phrase "META stock news"')).toBeNull();
+  expect(lookupPlan("No web search for META stock news")).toBeNull();
+  const source = { url: "https://example.org/story", summary: true as const, title: "Example", excerpt: "A headline", published: null };
+  expect(hasNewsEvidence("Example [1]", [source], new Map())).toBe(false);
+  expect(hasNewsEvidence("Example [1]", [source], new Map([[1, ["article"]]]))).toBe(true);
+  expect(hasNewsEvidence("Example [1] [2]", [source,source], new Map([[1, ["article"]]]))).toBe(false);
+  expect(hasNewsEvidence("Example [1]", [{title: source.title, excerpt: source.excerpt, url: source.url, published: 1}], new Map())).toBe(true);
+});
+
+test("stock news with only hosted summaries stays partial and never acquires a computer", async () => {
+  const f = await trialFixture(undefined, { lookup: async () => [] });
+  try {
+    const { revision } = await (await f.request("codex-account")).json();
+    await f.request("codex-account", { action: "enableWorkspace", revision });
+    f.state.answer = "Recent headline [1]";
+    f.state.calls = [{ tool: "jit_search", arguments: { focus: "recent" } }];
+    const row = await f.message("Latest META stock news", "market", choice);
+    expect(row.state).toBe("partial");
+    expect(row.result?.text).toContain("could not verify");
+    expect(row.result?.text).toContain("example.org");
+    expect(row.evidence.map((e: {tool: string}) => e.tool)).toEqual(["jit_search"]);
+    expect(f.state.offers.flat()).not.toContain("computer_use");
+  } finally { await f.close(); }
+}, 20000);
+
+test("stock feeds exclude unrelated, duplicate and stale titles before the source limit", async () => {
+  const { publicReader } = await import("../src/s16/assistant/web");
+  const now = Date.parse("2026-08-21T12:00:00Z");
+  const items = ["Meta rises - Wire", "Meta rises - Agency", ...Array(6).fill("Other stock - Meta"),
+    "META update - Local", "Meta old news"].map((title, index) =>
+      `<item><title>${title}</title><link>https://example.org/${index}</link><pubDate>${new Date(now - (index === 9 ? 40 : index) * 3600000).toUTCString()}</pubDate></item>`);
+  const reader = publicReader(async url => {
+    expect(new URL(url).searchParams.get("q")).toBe("Meta Platforms META stock news when:1d");
+    return new Response("<rss>" + items.join("") + "</rss>");
+  }, () => now);
+  const rows = await reader.lookup("Latest META stock news", new AbortController().signal);
+  expect(rows?.map(row => row.title)).toEqual(["Meta rises - Wire", "META update - Local"]);
+});
+
+test("an unsupported stock figure discards the draft and publishes only safe dated titles as partial", async () => {
+  const item = { title: "META announces a launch", excerpt: "A launch", url: "https://example.org/read", published: Date.parse("2026-08-21T12:00:00Z") };
+  const f = await trialFixture(undefined, { lookup: async () => [
+    { ...item, title: "META [8](https://wrong.example.org/)" }, item,
+    { ...item, title: "META unconfirmed", summary: true }, { ...item, title: "Unrelated stock" },
+  ] });
+  try {
+    const { revision } = await (await f.request("codex-account")).json();
+    await f.request("codex-account", { action: "enableWorkspace", revision });
+    f.state.answer = "Invented price 55555 [2].";
+    const row = await f.message("META stock news", "unverified", choice);
+    expect(row.state).toBe("partial");
+    expect(row.result?.text).toContain("META announces a launch [2]");
+    expect(row.result?.text).toContain("https://example.org/read");
+    expect(row.result?.text).not.toMatch(/55555|Invented|wrong|unconfirmed|Unrelated/);
+    expect(row.evidence).toEqual([]);
+  } finally { await f.close(); }
+}, 20000);

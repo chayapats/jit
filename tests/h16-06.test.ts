@@ -1,7 +1,8 @@
 import { afterEach, expect, test } from "bun:test";
 import { join } from "node:path";
 import { fixture } from "./fixtures/s15-policy";
-import { openHarnessBudget, type HarnessAdoption, type HarnessLimits } from "../src/s16/harness/budget";
+import { canonical, digest } from "../src/s15/policy/validation";
+import { confirmDrainedChat, openHarnessBudget, type HarnessAdoption, type HarnessLimits } from "../src/s16/harness/budget";
 
 const cleanup: (() => void)[] = [];
 afterEach(() => { for (const close of cleanup.splice(0).reverse()) close(); });
@@ -46,6 +47,60 @@ function setup() {
     withdraw() { available = false; }, archive() { archived = true; },
   };
 }
+
+test("512 retained chat roots still admit work without evicting facts or resetting a lost acknowledgement", () => {
+  const p = setup();
+  p.adoption.limits.turns = 6;
+  const db = p.ledger.maintenanceSource();
+  const fixtureRoot = {pin: "a".repeat(64), stopped:false, remaining:p.adoption.limits, concurrency:2,
+    parentReserve:unit(), attempts:[], children:[]};
+  const insert = db.query("INSERT INTO records VALUES (?,?)");
+  db.transaction(() => {
+    for (let n=0;n<512;n++) {
+      const id = "previous_" + n;
+      insert.run(id, JSON.stringify({...fixtureRoot,id}));
+    }
+  })();
+  p.restart();
+  p.ledger.admit(p.actor);
+  p.ledger.allocate(p.actor, "member", unit());
+  p.reserve("pending", "member");
+  p.restart();
+  expect(p.turn("pending")).toMatchObject({state:"unknown",fenced:true});
+  expect(() => p.reserve("again")).toThrow("reconciliation_required");
+  expect(p.ledger.inspect("previous_511").remaining.turns).toBe(6);
+  expect(p.ledger.maintenanceSource().query("SELECT count(*) AS n FROM records").get()).toEqual({n:513});
+}, 15000);
+
+test("six full attempts and six child allocations fit the smaller slot with publication readbacks", () => {
+  const max = Number.MAX_SAFE_INTEGER, key = "x".repeat(128);
+  const counters = {turns:1,activeMs:86400000,inputBytes:max,outputBytes:max,tools:max};
+  const attempts = Array.from({length:6}, () => ({
+    id:key,child:key,state:"reserved",limit:counters,startedAt:max,deadline:max,
+    inputBytes:max,outputBytes:max,tools:max,terminal:"interrupted",fenced:false,publication:"published",
+    readback:key,observation:{processExited:false,leaseReleased:false,effectsKnown:false,providerTokens:max},
+  }));
+  const root = {id:key,pin:key,parentReserve:counters,stopped:false,remaining:counters,
+    concurrency:max,children:attempts.map(() => ({id:key,remaining:counters})),attempts};
+  expect(Buffer.byteLength(canonical(root))).toBeLessThan(16384);
+});
+
+test("the full slot remains reserved for large work and the journal stays finite", () => {
+  const p = setup();
+  p.adoption.limits.turns = 64;
+  const db = p.ledger.maintenanceSource();
+  const insert = db.query("INSERT INTO records VALUES (?,?)");
+  db.transaction(() => {
+    for (let n=0;n<512;n++) {
+      const id = "large_" + n;
+      insert.run(id, JSON.stringify({id,pin:"a".repeat(64),stopped:false,remaining:p.adoption.limits,
+        concurrency:2,parentReserve:unit(),attempts:[],children:[]}));
+    }
+  })();
+  expect(() => p.ledger.admit(p.actor)).toThrow("continuity_capacity");
+  p.ledger.stop("large_0");
+  expect(p.ledger.inspect("large_0").stopped).toBe(true);
+});
 
 test("old calls, missing owner adoption, metered billing and unbounded limits cannot reserve", () => {
   for (const patch of [{ contract: "legacy" }, { billing: "api" }, { calls: 4 }, { limits: { calls: 4 } },
@@ -251,4 +306,50 @@ test("a delayed publisher cannot start a write after stop or account withdrawal"
     expect(p.turn("first").publication).toBe("none");
     await expect(p.publish("first")).rejects.toThrow();
   }
+});
+
+test("cold drain proves only exit for one fenced chat of this generation", async () => {
+  for (const proof of [full, { ...full, leaseReleased: false }, { ...full, effectsKnown: false }]) {
+    const p = setup();
+    p.ledger.admit(p.actor);
+    const key = digest("h16.chat.attempt", { workId: p.workId, phase: "work" });
+    const run = p.reserve(key);
+    await run.start(p.port(key), "test");
+    run.terminal("completed");
+    p.ledger.settle(p.workId, key, { ...proof, processExited: false }, "live");
+    run.stop();
+    const before = p.ledger.inspect(p.workId);
+    const input = {
+      path: join(p.f.dir, "h16.sqlite"), installationId: "test_installation", attemptId: key,
+      serviceStartedAt: p.turn(key).startedAt, assertDrained() {},
+    };
+    expect(() => confirmDrainedChat(input)).toThrow();
+    p.ledger.close();
+    expect(() => confirmDrainedChat({ ...input, serviceStartedAt: input.serviceStartedAt + 1 })).toThrow("settlement_required");
+    expect(() => confirmDrainedChat({ ...input, attemptId: "f".repeat(64) })).toThrow("attempt_context_lost");
+    if (proof === full) {
+      let checks = 0;
+      expect(() => confirmDrainedChat({ ...input, assertDrained() {
+        if (++checks > 1) throw new Error("service restarted");
+      } })).toThrow("service restarted");
+      confirmDrainedChat(input);
+      before.attempts[0]!.state = "settled";
+      before.attempts[0]!.observation.processExited = true;
+    }
+    expect(() => confirmDrainedChat(input)).toThrow("settlement_required");
+    p.restart();
+    expect(p.ledger.inspect(p.workId)).toEqual(before);
+    await expect(p.publish(key)).rejects.toThrow("publication_withheld");
+  }
+});
+
+test("a single tool result charges both its text and its image bytes before disclosure", async () => {
+  const p = setup();
+  p.ledger.admit(p.actor);
+  const run = p.reserve("image");
+  await run.start(p.port("image"), "ok");
+  run.toolInput("meta", "image");
+  expect(p.turn("image").inputBytes).toBe(11);
+  expect(() => run.toolInput("ok", "more")).toThrow("harness_budget_exhausted");
+  expect(p.turn("image").fenced).toBe(true);
 });

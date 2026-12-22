@@ -76,6 +76,18 @@ release directories and inspect the service state before retrying.
 
 ## Recover without replay
 
+If the sole missing fact is provider exit, inspect the protected receipts for
+that work before updating. For one identified parent chat from the current
+service generation only, use
+`"$jit" update "$BASE" "$release" --confirm-exit="$attempt_digest"`.
+Use the new release's wrapper. The service must own its systemd cgroup.
+The command requires a verified cold backup, an inactive fenced service and
+an empty or removed cgroup. It refuses incomplete tool or lease evidence,
+publication attempts, child turns and ambiguous start times. A failure
+selects no new executable. A confirmed exit releases concurrency while
+retaining the charge, the held request and the publication fence. Never
+rerun the action to repair an acknowledgement.
+
 For a planned handoff on the same installation, choose a maintenance window:
 
 ```sh
@@ -193,3 +205,28 @@ and source, and a paused routine.
 The fixture omits the optional GitHub connection ledger. The source and target
 are disposable. Never substitute a real point. There is no production command
 for releasing a machine binding or transferring live writer authority.
+
+## Verify or roll back the assistant revision
+
+Before a separately authorized rollout, identify the running unit from its current
+MainPID and working directory. Compare its source manifest with the candidate,
+including any changes since the last review. Stop on an unreviewed difference.
+Pin the exact tested revision and keep the previous compatible release, verified
+Codex and Code Mode host pair, dependency lock, desktop session revision and
+protected state recovery point. Never package runtime data, credentials or
+private evidence with source.
+
+Use a disposable synthetic profile first. Verify the signed-in route is included
+only, no paid fallback is available, an unauthorized client is refused, the
+model picker preserves a manual choice, a generated file reads back, a stalled
+turn can be paused and stopped, and takeover and hand-back preserve exclusive input.
+After a permitted cutover, check the new process identity and release manifest,
+readiness, retained records, pending cards and aggregate interruption stages.
+
+For a rollback, stop new admission and drain or fence pending work. Reconcile
+unknown actions against existing receipts and external observations. Never replay
+a command, reuse a callback or restore an older approval. Switch only the single
+writer to the previous compatible release after checking its supported store
+contracts and VM session version. If it cannot open the current state, stay
+parked and use the isolated recovery procedure. Never rewind live state to make
+an older binary start. Repeat the readiness and control checks before resuming.

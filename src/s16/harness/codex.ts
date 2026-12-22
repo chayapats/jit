@@ -36,6 +36,25 @@ const ignored = new Set([
 // Older text-only installations can answer without a Code Mode host. Never ignore its loss on a tool turn.
 const absentCodeHost = "Code Mode is unavailable because failed to spawn code-mode host /bin/codex-code-mode-host: host executable was not found. Code mode will fail closed; enable `features.code_mode_host` and install `codex-code-mode-host`.";
 
+/** Only the pinned server can reconnect a live turn. Neither error text nor
+ * a response from a different thread is evidence of a safe continuation. */
+function transientNotice(params: RecordValue) {
+  if (params.willRetry !== true || Object.keys(params).length !== 4) return false;
+  const error = object(params.error);
+  if (typeof error.message !== "string" || error.misalignment != null ||
+      error.additionalDetails != null && typeof error.additionalDetails !== "string") return false;
+  const info = error.codexErrorInfo;
+  if (info === "serverOverloaded" || info === "internalServerError") return true;
+  if (!info || typeof info !== "object" || Array.isArray(info)) return false;
+  const [key] = Object.keys(info);
+  if (!key || Object.keys(info).length !== 1 ||
+      !["responseStreamDisconnected", "responseStreamConnectionFailed", "httpConnectionFailed"].includes(key)) return false;
+  const details = object(object(info)[key]);
+  const status = details.httpStatusCode;
+  return Object.keys(details).length === 1 && (status === null || status === 408 ||
+    typeof status === "number" && [500, 502, 503, 504].includes(status));
+}
+
 // The saved instruction may ask for a literal answer. Keep that text out of
 // the classification response until CHAT has checked the proposal and scope.
 const interpretationSchema = {
@@ -50,16 +69,24 @@ const interpretationSchema = {
   required: ["intent", "purposeId", "resourceIds", "access", "subject"],
 };
 
+/** Closed diagnostics, independent of the remote exception and any private text. */
+export type TransportEvent = "reconnecting" | "provider_error" | "protocol" | "protocol_identity" | "protocol_callback" |
+  "protocol_item" | "protocol_terminal" | "protocol_method" | "protocol_reply" | "stream_lost" | "deadline" | "aborted";
+
 /** Trusted host inputs only. The launcher owns qualification of the binary, account and isolated environment. */
 export interface CodexAttempt extends HarnessScope {
   readonly child: ChildProcessWithoutNullStreams;
   readonly model: string;
+  /** Fixed output shape for the tool-free working-screen selector. */
+  readonly computerSelection?: true;
   /** A larger owner message requires a connected workspace with an independently reserved input budget. */
   readonly promptBytes?: 8192 | 24576;
   /** Only for the tool-free proposal before a routine can be admitted. */
   readonly routineInterpretation?: true;
   /** Protected host registrations only. Native execution environments remain empty. */
   readonly tools?: readonly { name: string; description: string; inputSchema: object }[];
+  /** One host-guarded, charged observation for an explicitly requested screen read. */
+  readonly initialScreen?: () => Promise<string>;
   /** Only a separate, public-only research turn can use the provider's hosted search. */
   readonly publicSearch?: { observed(): void };
   /** Revalidate tool metadata after asynchronous account negotiation, immediately before registration. */
@@ -71,6 +98,11 @@ export interface CodexAttempt extends HarnessScope {
   readonly connection?: { accountId: string; plan: string; home: string; effort: string };
   readonly cwd: string;
   readonly timeoutMs: number;
+  /** Independent startup/acknowledgement deadline, always inside the admitted attempt. */
+  readonly startupMs?: number;
+  /** Opt-in for the enrolled assistant only. No provider payload crosses this boundary. */
+  readonly transportEvent?: (event: TransportEvent) => void;
+  readonly onHandshake?: () => void;
   readonly signal: AbortSignal;
 }
 
@@ -83,6 +115,7 @@ export async function openCodexSession(input: CodexAttempt): Promise<HarnessSess
   let threadId = "", turnId = "", sequence = 0;
   let dispatched = false, acknowledged = false, started = false, interrupted = false, closed = false;
   let expected = 0, routingReady = false, hostNotice = false;
+  let observationsOnly = true;
   let pending: PromiseWithResolvers<void> | undefined;
   const callbacks = new Map<HarnessRequest, RequestId>();
   const seen = new Set<RequestId>();
@@ -98,17 +131,28 @@ export async function openCodexSession(input: CodexAttempt): Promise<HarnessSess
     start(controller) { stream = controller; },
     cancel() { return stop(false); },
   }, { highWaterMark: 64 });
-  const channel = childLines(input.child, receive, fail);
-  const timer = setTimeout(fail, timeoutMs > 0 && timeoutMs <= 3_600_000 ? timeoutMs : 1);
-  signal.addEventListener("abort", fail, { once: true });
+  let rejection: TransportEvent = "protocol";
+  const channel = childLines(input.child, raw => {
+    // Only closed host categories may reach the phase timer. Never log
+    // provider methods, arguments, exception strings or identifiers.
+    rejection = "protocol";
+    try { receive(raw); } catch { fail(); }
+    finally { rejection = "protocol"; }
+  }, () => fail("stream_lost"));
+  let startup = input.startupMs ? setTimeout(() => fail("deadline"), input.startupMs) : undefined;
+  const timer = setTimeout(() => fail("deadline"), timeoutMs > 0 && timeoutMs <= 3_600_000 ? timeoutMs : 1);
+  const aborted = () => fail("aborted");
+  signal.addEventListener("abort", aborted, { once: true });
 
+  let closing: Promise<void> | undefined;
   function stop(complete: boolean) {
     if (!closed) {
       closed = true;
       clearTimeout(timer);
+      clearTimeout(startup);
       clearTimeout(flushTimer);
       pendingText = undefined;
-      signal.removeEventListener("abort", fail);
+      signal.removeEventListener("abort", aborted);
       callbacks.clear();
       const error = new Error(dispatched ? "harness_outcome_unknown" : "harness_unavailable");
       decisions.close(error);
@@ -117,9 +161,19 @@ export async function openCodexSession(input: CodexAttempt): Promise<HarnessSess
       if (complete) stream.close();
       else stream.error(error);
     }
-    return channel.close();
+    // A broken child can fail to emit close even after SIGKILL. Returning from
+    // cleanup never proves exit. CHAT checks independent process events.
+    const exit = channel.close();
+    if (!input.startupMs) return exit;
+    return closing ??= new Promise<void>(resolve => {
+      const wait = setTimeout(resolve, 2000);
+      void exit.then(() => { clearTimeout(wait); resolve(); });
+    });
   }
-  function fail() { void stop(false); }
+  function fail(reason: TransportEvent = rejection) {
+    if (!closed) input.transportEvent?.(reason);
+    void stop(false);
+  }
   function send(frame: unknown) {
     try { channel.write(frame); }
     catch { fail(); }
@@ -219,7 +273,7 @@ export async function openCodexSession(input: CodexAttempt): Promise<HarnessSess
   function receive(raw: unknown) {
     if (closed) return;
     const frame = object(raw);
-    if (!("method" in frame)) return reply(frame);
+    if (!("method" in frame)) { rejection = "protocol_reply"; return reply(frame); }
     if (typeof frame.method !== "string" || "result" in frame || "error" in frame) return fail();
     const params = object(frame.params);
     if (input.verifyUsage && frame.method === "account/rateLimits/updated") {
@@ -234,9 +288,10 @@ export async function openCodexSession(input: CodexAttempt): Promise<HarnessSess
       routingReady = true;
       return; // The account reply must still prove the exact user, workspace, plan and origin.
     }
-    if (!threadId || params.threadId !== threadId) return fail();
+    if (!threadId || params.threadId !== threadId) return fail("protocol_identity");
 
     if ("id" in frame) {
+      rejection = "protocol_callback";
       const kind = frame.method === "item/commandExecution/requestApproval" ? "command" :
         frame.method === "item/fileChange/requestApproval" ? "file" :
         frame.method === "item/permissions/requestApproval" ? "permissions" : null;
@@ -245,15 +300,20 @@ export async function openCodexSession(input: CodexAttempt): Promise<HarnessSess
       if (frame.method === "item/tool/call") {
         const name = id(params.tool), callId = id(params.callId);
         if (params.namespace !== null || !tools.has(name) || calls.has(callId)) return fail();
+        // A move must follow its observation. Do not queue guessed future frame numbers.
+        if (tools.has("computer_use") && awaiting.length) return fail();
         seen.add(requestId);
         calls.add(callId);
         const call = Object.freeze({ name, arguments: object(params.arguments) });
+        if (name !== "computer_use" || call.arguments.action !== "screenshot" ||
+            Object.keys(call.arguments).length !== 1) observationsOnly = false;
         awaiting.push({ call, id: requestId });
         emit({ type: "tool", call });
         return;
       }
       if (!kind) return fail();
       seen.add(requestId);
+      observationsOnly = false;
       const request: HarnessRequest = Object.freeze({
         kind, itemId: id(params.itemId), callbackId: params.approvalId == null ? null : id(params.approvalId),
       });
@@ -264,6 +324,15 @@ export async function openCodexSession(input: CodexAttempt): Promise<HarnessSess
       return;
     }
     switch (frame.method) {
+      case "error":
+        // Native reconnect is informational. Keep the original attempt, clock,
+        // usage proof, callback identities and process. Never issue turn/start again.
+        if (!input.transportEvent || !acknowledged || !started || interrupted || pending ||
+            params.turnId !== turnId || !observationsOnly || awaiting.length || callbacks.size ||
+            !transientNotice(params)) return fail("provider_error");
+        input.transportEvent("reconnecting");
+        emit({ type: "reconnecting" });
+        return;
       case "warning":
         // Never suppress an unrelated warning or accept a request as a notification.
         if (tools.size || input.publicSearch || hostNotice || !input.verifyUsage || !dispatched || started || interrupted ||
@@ -285,6 +354,7 @@ export async function openCodexSession(input: CodexAttempt): Promise<HarnessSess
       }
       case "item/started":
       case "item/completed":
+        rejection = "protocol_item";
         if (object(params.item).type === "webSearch") {
           if (!input.publicSearch || !started || interrupted || params.turnId !== turnId) return fail();
           const key = id(object(params.item).id);
@@ -314,6 +384,7 @@ export async function openCodexSession(input: CodexAttempt): Promise<HarnessSess
         if (!started || params.turnId !== turnId || Object.keys(params).length !== 3 || !("metadata" in params)) return fail();
         return;
       case "turn/completed": {
+        rejection = "protocol_terminal";
         const turn = object(params.turn);
         if (!started || !acknowledged || turn.id !== turnId || callbacks.size || awaiting.length) return fail();
         const status = turn.status;
@@ -328,7 +399,7 @@ export async function openCodexSession(input: CodexAttempt): Promise<HarnessSess
         void stop(true);
         return;
       }
-      default: fail();
+      default: fail("protocol_method");
     }
   }
 
@@ -338,10 +409,14 @@ export async function openCodexSession(input: CodexAttempt): Promise<HarnessSess
         !cwd.startsWith("/") || cwd.includes("\0") || !Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 3_600_000) {
       throw new Error("invalid_attempt");
     }
+    input.onHandshake?.();
     await call(1, "initialize", codexInitialization());
     send({ method: "initialized" });
     await call(2, "account/read", { refreshToken: false });
     if (tools.size > 32 || tools.size !== (input.tools?.length ?? 0) || tools.size && !input.connection) throw new Error("invalid_tools");
+    if (input.computerSelection && (tools.size || input.publicSearch || !input.connection)) throw new Error("invalid_computer_scope");
+    if (input.initialScreen && (!tools.has("computer_use") || !input.connection || input.routineInterpretation))
+      throw new Error("invalid_computer_scope");
     if (input.publicSearch && (tools.size || !input.connection || !input.verifyUsage)) throw new Error("invalid_search_scope");
     const profile = codexIsolationProfile("interpret");
     if (input.publicSearch) profile.config.web_search = "live";
@@ -352,6 +427,7 @@ export async function openCodexSession(input: CodexAttempt): Promise<HarnessSess
       ...(input.connection ? { config: { ...profile.config, model_reasoning_effort: input.connection.effort } } : {}) });
     if (input.verifyUsage) await call(6, "account/rateLimits/read", {});
     if (closed) throw new Error("harness_unavailable");
+    clearTimeout(startup);
   } catch {
     await stop(false);
     throw new Error("harness_unavailable");
@@ -366,15 +442,25 @@ export async function openCodexSession(input: CodexAttempt): Promise<HarnessSess
         throw new Error("turn_refused");
       }
       dispatched = true;
+      const image = input.initialScreen ? await input.initialScreen() : undefined;
+      if (closed || interrupted || signal.aborted || input.initialScreen &&
+          (!image || image.length > 32768 || !/^data:image\/(png|jpeg);base64,[a-zA-Z0-9+/]+=*$/.test(image)))
+        throw new Error("turn_refused");
+      if (input.startupMs) startup = setTimeout(() => fail("deadline"), input.startupMs);
       await call(4, "turn/start", { threadId, environments: codexEnvironments("interpret"),
         ...(input.routineInterpretation ? { outputSchema: interpretationSchema } : {}),
-        input: [{ type: "text", text, text_elements: [] }] });
+        ...(input.computerSelection ? { outputSchema: { type: "object", additionalProperties: false, required: ["mode", "url"],
+          properties: { mode: { type: "string", enum: ["other", "observe", "control", "browse", "operate", "app"] },
+            url: { type: ["string", "null"] } } } } : {}),
+        input: [{ type: "text", text, text_elements: [] }, ...(image ? [{type: "image", url: image}] : [])] });
+      clearTimeout(startup);
     },
     toolResult(call, text, success, images = []) {
       if (closed || interrupted || signal.aborted || awaiting[0]?.call !== call ||
           typeof text !== "string" || Buffer.byteLength(text) > 16384) throw new Error("tool_reply_refused");
       if (images.length > 8 || images.some(url => !/^data:image\/(png|jpeg);base64,[a-zA-Z0-9+/]+=*$/.test(url)) ||
           images.join("").length > 32768) throw new Error("tool_reply_refused");
+      if (!success) observationsOnly = false;
       const response: DynamicToolCallResponse = { success, contentItems: [{ type: "inputText", text },
         ...images.map(imageUrl => ({ type: "inputImage" as const, imageUrl }))] };
       const request = awaiting.shift()!;

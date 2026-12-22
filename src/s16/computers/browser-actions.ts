@@ -36,10 +36,15 @@ export const browserDomHelpers = `
    const s=getComputedStyle(p);if(s.display==='none'||s.visibility==='hidden')continue;
    if(n.nodeType===3)parts.push(n.textContent||'');else if(n.tagName==='IMG')parts.push(n.getAttribute('alt')||'');
   }while((n=w.nextNode()));return parts.join(' ').trim();};
+ const heading=e=>e.tagName==='TH'||e.getAttribute('role')==='columnheader';
+ const sortDirection=e=>{
+  const value=e.closest('th,[role="columnheader"]')?.getAttribute('aria-sort');
+  return value==='ascending'||value==='descending'?value:undefined;
+ };
  const name=(e,inputButtons=false)=>{const type=(e.getAttribute('type')||'').toLowerCase();const button=e.tagName==='BUTTON'||(e.tagName==='INPUT'&&['submit','button','reset','image'].includes(type));
  if(!button&&editable(e))return '';const labelled=(e.getAttribute('aria-labelledby')||'').split(/\\s+/).filter(Boolean).map(id=>document.getElementById(id)).filter(Boolean).map(n=>safeText(n)).join(' ');
  const labels=Array.from(e.labels||document.querySelectorAll('label')).filter(l=>l.control===e||(e.id&&l.getAttribute('for')===e.id)||l.contains(e)).map(n=>safeText(n)).join(' ');
- const content=(e.tagName==='BUTTON'||e.tagName==='A'||e.getAttribute('role')==='button')?safeText(e,button):(e.tagName==='INPUT'&&type==='image')?(e.getAttribute('alt')||''):(inputButtons&&e.tagName==='INPUT'&&['submit','button','reset'].includes(type))?String(e.value||''):'';
+ const content=(e.tagName==='BUTTON'||e.tagName==='A'||heading(e)||e.getAttribute('role')==='button')?safeText(e,button):(e.tagName==='INPUT'&&type==='image')?(e.getAttribute('alt')||''):(inputButtons&&e.tagName==='INPUT'&&['submit','button','reset'].includes(type))?String(e.value||''):'';
  return [labelled,e.getAttribute('aria-label')||'',labels,content,e.getAttribute('title')||'',e.getAttribute('name')||''].find(value=>value.trim())||'';};
  if(globalThis.__jitComputerNodes?.document!==document)globalThis.__jitComputerNodes={document,nodes:new Map(),ids:new WeakMap()};
  const registry=globalThis.__jitComputerNodes;
@@ -54,7 +59,7 @@ export const browserDomHelpers = `
   if(n.tagName==='LABEL')return {control:n.control,label:n};
   if(n.tagName==='A')return {control:n};
   return {};};
- const controlFacts=e=>({ref:ref(e),name:name(e,true),tag:e.tagName.toLowerCase(),type:(e.getAttribute('type')||'').toLowerCase(),id:e.getAttribute('id'),htmlName:e.getAttribute('name')||'',href:e.getAttribute('href'),target:e.getAttribute('target'),form:e.getAttribute('form'),formaction:e.getAttribute('formaction'),formmethod:e.getAttribute('formmethod'),formtarget:e.getAttribute('formtarget'),formenctype:e.getAttribute('formenctype'),formnovalidate:e.hasAttribute('formnovalidate'),disabled:!!e.disabled,readOnly:!!e.readOnly});
+ const controlFacts=e=>({ref:ref(e),name:name(e,true),sort:sortDirection(e),tag:e.tagName.toLowerCase(),type:(e.getAttribute('type')||'').toLowerCase(),id:e.getAttribute('id'),htmlName:e.getAttribute('name')||'',href:e.getAttribute('href'),target:e.getAttribute('target'),form:e.getAttribute('form'),formaction:e.getAttribute('formaction'),formmethod:e.getAttribute('formmethod'),formtarget:e.getAttribute('formtarget'),formenctype:e.getAttribute('formenctype'),formnovalidate:e.hasAttribute('formnovalidate'),disabled:!!e.disabled,readOnly:!!e.readOnly});
  // Inspection and submit dispatch must share the native owner, including null for unresolved form=.
  const nativeContext=e=>{const {control,label}=activationContext(e);return {control,label,form:control&&'form' in control?control.form:(e.form||e.closest('form'))};};
  const submitControl=e=>{const type=(e.getAttribute('type')||'').toLowerCase();return e.tagName==='BUTTON'?!['button','reset'].includes(type):e.tagName==='INPUT'&&['submit','image'].includes(type);};
@@ -72,8 +77,25 @@ export const browserDomHelpers = `
 export const computerBrowserObservation = `(() => {${browserDomHelpers}
  const text=[];const walker=document.createTreeWalker(document.body||document.documentElement,NodeFilter.SHOW_TEXT);let node,length=0;
  while((node=walker.nextNode())&&length<12000){const p=node.parentElement;if(!p||p.closest(excluded)||editable(p))continue;const s=getComputedStyle(p);if(s.display==='none'||s.visibility==='hidden')continue;const t=(node.textContent||'').trim().slice(0,12000-length);if(t){text.push(t);length+=t.length;}}
- const elements=Array.from(document.querySelectorAll('a,button,input,select,textarea,[role="button"],[contenteditable]')).slice(0,100).map(e=>({ref:ref(e),tag:e.tagName.toLowerCase(),type:(e.getAttribute('type')||'').toLowerCase(),name:name(e).slice(0,128)}));
- return {url:location.href,text:text.join('\\n'),truncated:length>=12000,elements};
+ // Report the visible heading and declared direction as data, including for read-only tasks.
+ const visibleHeader=e=>!editable(e)&&getComputedStyle(e).visibility!=='hidden'&&e.getClientRects().length>0;
+ const sorting=Array.from(document.querySelectorAll('th[aria-sort],[role="columnheader"][aria-sort]'))
+  .filter(e=>sortDirection(e)&&visibleHeader(e)).slice(0,6)
+  .map(e=>({column:safeText(e).slice(0,80),direction:sortDirection(e)})).filter(v=>v.column);
+ const controls='a,button,input,select,textarea,[role="button"],[contenteditable]';
+ // Include script-driven headers, but keep the real control when a header wraps a button.
+ const elements=Array.from(document.querySelectorAll(controls+',th,[role="columnheader"]')).filter(e=>{
+  if(!heading(e)||e.matches(controls))return true;
+  const style=getComputedStyle(e);
+  // Delegated listeners need no inline handler, role or pointer cursor.
+  return visibleHeader(e)&&!e.querySelector(controls)&&
+   (e.closest('thead')||style.cursor==='pointer'||e.hasAttribute('tabindex')||e.hasAttribute('aria-sort')||e.hasAttribute('onclick'));
+ }).slice(0,100).map(e=>({ref:ref(e),tag:e.tagName.toLowerCase(),type:(e.getAttribute('type')||'').toLowerCase(),name:name(e).slice(0,128)}));
+ const firstHeading=Array.from(document.querySelectorAll('h1,[role="heading"][aria-level="1"]')).find(visibleHeader);
+ const pageTitle=document.querySelector('head title');
+ const title=pageTitle&&!editable(pageTitle)?(pageTitle.textContent||'').trim().slice(0,256):'';
+ const h1=firstHeading?safeText(firstHeading).slice(0,256):'';
+ return {url:location.href,title,h1,text:text.join('\\n'),truncated:length>=12000,elements,sorting};
 })()`;
 export function inspectBrowserTarget(ref: string): string {
   return `(() => {${browserDomHelpers}const e=registry.nodes.get(${JSON.stringify(ref)})?.deref();if(!e||!e.isConnected||e.ownerDocument!==document)return {code:'computer_browser_stale'};if(secret(e))return {code:'computer_browser_secret_field'};return facts(e);})()`;

@@ -188,7 +188,7 @@ export class AssistantOperations {
     requireState(await this.host.healthy(), "service_unhealthy");
   }
   /** A normal backup restarts the same writer. Park keeps it fenced for an explicit restore and activation. */
-  async maintain(action: "backup" | "park" | "update", next?: string) {
+  async maintain(action: "backup" | "park" | "update", next?: string, afterBackup?: () => undefined) {
     const state = this.state();
     requireState(!this.host.held() && (!state || state.phase === "active"), "recover_first");
     requireState(await this.host.healthy(), "service_unhealthy");
@@ -205,7 +205,11 @@ export class AssistantOperations {
       point = await this.capture();
       this.record({ phase: action === "park" ? "paused" : "updating", point });
       if (action === "park") return { point: point.id, paused: true };
-      if (action === "update") this.host.select(next!);
+      if (action === "update") {
+        // Optional protected accounting maintenance runs only on the forward path.
+        afterBackup?.();
+        this.host.select(next!);
+      }
       await this.start();
       this.record({ phase: "active", point });
       return { point: point.id, release: this.host.release(), healthy: true };

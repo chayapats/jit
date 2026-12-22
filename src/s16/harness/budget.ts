@@ -68,8 +68,51 @@ function find(root: Root, attemptId: string) {
   if (!attempt) fail("attempt_context_lost");
   return attempt;
 }
+const budgetJournalId = 0x48423136;
+// Allocation moves whole turns into children. Each reservation converts
+// exactly one remaining turn into a permanent attempt. The sum never changes,
+// even across Stop, a lost ack, recovery or publication. Six attempts plus
+// six children with maximal identifiers and counters fit in 16 KiB.
+function budgetSlot(value: unknown): number {
+  const root = value as Root;
+  const turns = root.remaining.turns + root.attempts.length +
+    root.children.reduce((sum, child) => sum + child.remaining.turns, 0);
+  return turns >= 1 && turns <= 6 && root.children.length <= turns ? 16 * 1024 : 128 * 1024;
+}
+
+function budgetJournal(path: string, installationId: string, create: boolean) {
+  return new DurableJournal(path, installationId, create, budgetJournalId, undefined, undefined, budgetSlot);
+}
+
 const held = (a: Attempt) => a.state !== "settled";
 const uncertain = (a: Attempt) => a.state === "unknown" || a.publication === "claimed";
+
+/** Offline maintenance after a verified drain of the exact service generation.
+ * Never repair missing tool or lease evidence, refund usage, or reopen publication. */
+export function confirmDrainedChat(input: {
+  path: string; installationId: string; attemptId: string; serviceStartedAt: number; assertDrained(): void;
+}) {
+  hash(input.attemptId);
+  nat(input.serviceStartedAt, true);
+  input.assertDrained();
+  const journal = budgetJournal(input.path, input.installationId, false);
+  try {
+    journal.tx(() => {
+      const roots = journal.all<Root>().filter(r => r.attempts.some(a => a.id === input.attemptId));
+      if (roots.length !== 1) fail("attempt_context_lost");
+      const root = roots[0]!, attempt = find(root, input.attemptId);
+      if (attempt.id !== digest("h16.chat.attempt", { workId: root.id, phase: "work" }) ||
+          attempt.child !== null || attempt.state !== "unknown" || attempt.fenced !== true ||
+          !Number.isSafeInteger(attempt.startedAt) || attempt.startedAt < input.serviceStartedAt || attempt.terminal !== "completed" ||
+          attempt.publication !== "none" || attempt.observation.processExited !== false ||
+          attempt.observation.leaseReleased !== true || attempt.observation.effectsKnown !== true) fail("settlement_required");
+      input.assertDrained();
+      attempt.observation.processExited = true;
+      attempt.state = "settled";
+      journal.put(root.id, root);
+    });
+  } finally { journal.close(); }
+}
 
 /**
  * Separate unit journal under the same protected POLICY work. Claims commit before external writes.
@@ -77,7 +120,7 @@ const uncertain = (a: Attempt) => a.state === "unknown" || a.publication === "cl
  * Callers still own the WORK attempt, VM limits and protected publication path.
  */
 export function openHarnessBudget(options: Options) {
-  const journal = new DurableJournal(options.path, options.installationId, options.create, 0x48423136);
+  const journal = budgetJournal(options.path, options.installationId, options.create);
   const publishing = new Set<string>();
   const active = new Map<string, { workId: string; stop(): void; release(): void }>();
   const clock = () => { const now = options.now(); nat(now); return now; };
@@ -105,11 +148,14 @@ export function openHarnessBudget(options: Options) {
   try {
     journal.tx(() => {
       for (const root of journal.all<Root>()) {
+        let changed = false;
         for (const attempt of root.attempts) {
-          if (held(attempt)) { attempt.state = "unknown"; attempt.fenced = true; }
-          if (attempt.publication === "claimed") attempt.fenced = true;
+          if (held(attempt) && (attempt.state !== "unknown" || !attempt.fenced)) {
+            attempt.state = "unknown"; attempt.fenced = true; changed = true;
+          }
+          if (attempt.publication === "claimed" && !attempt.fenced) { attempt.fenced = true; changed = true; }
         }
-        save(root);
+        if (changed) save(root);
       }
     });
   } catch (error) { journal.close(); throw error; }
@@ -221,7 +267,12 @@ export function openHarnessBudget(options: Options) {
       },
       output(text: string) { change("running", a => bytes(a, "outputBytes", text)); },
       /** Charge a mediated result before returning it to the provider. */
-      toolInput(text: string) { change("running", a => bytes(a, "inputBytes", text)); },
+      toolInput(text: string, ...attachments: string[]) {
+        change("running", a => {
+          bytes(a, "inputBytes", text);
+          for (const item of attachments) bytes(a, "inputBytes", item);
+        });
+      },
       async tool<T>(invoke: () => Promise<T>): Promise<T> {
         change("running", a => { if (++a.tools > a.limit.tools) fail("harness_budget_exhausted"); });
         try {

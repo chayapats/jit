@@ -16,7 +16,10 @@ export class DurableJournal {
   #closed = false;
   #released = false;
   #capacity: { records: number; bytes: number };
-  constructor(path: string, installation: string, create: boolean, applicationId: number, capacity = maximumCapacity, formats: readonly number[] = [1]) {
+  constructor(path: string, installation: string, create: boolean, applicationId: number, capacity = maximumCapacity, formats: readonly number[] = [1],
+    // Optional, immutable per-record ceiling for a journal with a provable
+    // smaller state space. Unspecified ledgers keep the full canonical slot.
+    private readonly slotBytes?: (value: unknown) => number) {
     if (!formats.includes(1) || !formats.length || formats.some(v => !Number.isSafeInteger(v) || v < 1 || v > 32)) fail('invalid_shape');
     nat(capacity.records, true); nat(capacity.bytes, true);
     if (capacity.records > maximumCapacity.records || capacity.bytes > maximumCapacity.bytes || capacity.bytes < 2 * recordBytes) fail('invalid_capacity');
@@ -79,7 +82,23 @@ export class DurableJournal {
     id(key); const json = canonical(value);
     const old = this.db.query<{ bytes: number }, [string]>('SELECT length(CAST(json AS BLOB)) AS bytes FROM records WHERE id=?').get(key);
     const used = this.#usage(), nextCount = used.n + (old ? 0 : 1), nextBytes = used.bytes - (old?.bytes ?? 0) + Buffer.byteLength(json);
-    if (!old && (nextCount > this.#capacity.records || Math.max(nextBytes, nextCount * recordBytes) + used.commandBytes > this.#capacity.bytes)) fail('continuity_capacity');
+    let reserved = nextCount * recordBytes;
+    if (this.slotBytes) {
+      const slot = this.slotBytes(value);
+      nat(slot, true);
+      if (slot > recordBytes || Buffer.byteLength(json) > slot) fail('continuity_capacity');
+      if (old) {
+        if (slot !== this.slotBytes(this.get(key))) fail('continuity_capacity');
+      } else {
+        reserved = this.all().reduce<number>((sum, row) => {
+          const bytes = this.slotBytes!(row);
+          nat(bytes, true);
+          if (bytes > recordBytes) fail('continuity_capacity');
+          return sum + bytes;
+        }, slot);
+      }
+    }
+    if (!old && (nextCount > this.#capacity.records || Math.max(nextBytes, reserved) + used.commandBytes > this.#capacity.bytes)) fail('continuity_capacity');
     // Net replacement bytes, not old+new. Each admitted row owns a full record slot. Historical
     // journals may exceed the newer admission allocation, but their bounded facts must still settle.
     const retainedCapacity = Math.max(this.#capacity.bytes, used.n * recordBytes + used.commandBytes);

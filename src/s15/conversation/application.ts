@@ -1,5 +1,13 @@
+import { phaseTimer } from "../../s16/assistant/timing";
+import { analysisParameters, freshTopic, namesSnapshot, previousAnalysis, recalculate, type AnalysisContext } from "../../s16/assistant/analysis-context";
+import { analysisInput } from "../../s16/assistant/series";
 import { assignmentSubject, assistantDelegation, assistantHelp, joinTools } from "../../s16/assistant/extensions";
-import { workspaceTask } from "../../s16/assistant/workspace";
+import { previousTable, compactReference, methodObservation, taskReference } from "../../s16/assistant/continuity";
+import { cliOnly, requiresDisplay, workspaceTask } from "../../s16/assistant/workspace";
+import { mixedTask, vmDeliverable } from "../../s16/assistant/mixed";
+import { statusChoice, gameContinuation, computerCandidate, computerPlan, type ComputerPlan } from "../../s16/assistant/computer-plan";
+import { lookupPlan, referencesWorkingView } from "../../s16/assistant/lookup";
+import { nativeTask } from "../../s16/assistant/native";
 import { desktopTask } from "../../s16/assistant/desktop";
 import { computerContinuationSection } from "../../s16/computers/continuation-source";
 import type { HostClock, HostSteerInput, HostSteerResult, HostSteeringReport, ToolDefinition } from "schway/host";
@@ -8,7 +16,7 @@ import { AppError } from "../../errors";
 import { PolicyError, type ActionRef, type ActionSlip } from "../policy";
 import { applyOwnerDecision, currentActions, rememberActionPresentation, type OwnerDecisionInput } from "./decisions";
 import { ConversationStore } from "./store";
-import { groundConversationIntent } from "./intent";
+import { groundConversationIntent, ownerInstructionText } from "./intent";
 import { runConversation } from "./schway";
 import { freezeInterpretation } from "./interpretation";
 import { canonical, command, content, digest, exact, identity, integer } from "./validation";
@@ -133,7 +141,7 @@ export class ConversationApplication<OwnerActor, WorkContext> {
         computerContinuation: { contract: "s16-computer-continuation/v1", cardId, sourceRequestId: source.receipt.rootRequestId, originalRequestId: originalId, vmId: proof.vmId, generation: proof.generation, evidenceRequests: history } };
       if (this.options.harness) {
         if (!original.research?.desktop || !this.options.harness.assistant || !this.options.research) throw new AppError("computer_continuation_unavailable");
-        request.research = { report: false, desktop: true };
+        request.research = structuredClone(original.research);
       }
       if (original.delegation) request.delegation = structuredClone(original.delegation);
       if (command.contract === "s16-conversation/v2") {
@@ -574,6 +582,9 @@ export class ConversationApplication<OwnerActor, WorkContext> {
     const request = this.store.request(requestId); this.owner(actor, request);
     request.actions = currentActions(this, request);
     const projected = structuredClone(request);
+    delete projected.publicTable;
+    delete projected.parameters;
+    delete projected.harnessTiming;
     let slips: ActionSlip[] = [];
     try {
       if (request.actions.length) this.guardResearchActions(request);
@@ -893,6 +904,7 @@ export class ConversationApplication<OwnerActor, WorkContext> {
     let research: import("./types").ResearchTools | undefined;
     let tools: ConversationTools | undefined, cancel: Promise<void> | undefined;
     let startedAt = this.clock.now();
+    const timing = this.options.harness?.assistant ? phaseTimer(() => Math.floor(this.clock.monotonicNow?.() ?? this.clock.now())) : undefined;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let work: WorkContext;
     const guard = (stage: "model" | "tool" | "publication" = "tool", settling = false) => {
@@ -924,9 +936,25 @@ export class ConversationApplication<OwnerActor, WorkContext> {
     try {
       let request: ConversationRequest;
       const harness = this.options.harness;
+      const stage = (value: import("./types").HarnessStage, retry = false) => {
+        if (!harness?.assistant) return;
+        timing?.mark(value);
+        this.store.transaction(() => {
+          const current = this.store.request(id);
+          if (current.state !== "running" || current.harnessStage === value && !retry) return;
+          current.harnessStage = value;
+          if (retry) current.launchRetries = (current.launchRetries ?? 0) + 1;
+          this.store.save(current);
+        });
+      };
       let history: readonly { role: "owner" | "assistant"; text: string }[] = [];
       let prior: ConversationRequest[] = [];
+      const historyOrigin = new Map<object, string>();
+      let historySent = false;
       let previousPin: string | undefined;
+      let previous: AnalysisContext | undefined;
+      let previousId: string | undefined;
+      let omitMemory = false;
       if (harness) {
         const queued = this.store.request(id);
         if (queued.computerContinuation && !queued.research?.desktop || queued.fileInputs && !this.options.research) throw new AppError("tool_unavailable");
@@ -960,8 +988,10 @@ export class ConversationApplication<OwnerActor, WorkContext> {
         current.group!.dependencies = shared.dependencies;
         this.store.save(current);
       });
-      const interpretationContext = shared ? { messages: shared.messages, fragments: [] } : this.options.useMemory?.(request.receipt.conversationId) === false
-        ? { messages: [], fragments: [] } : this.interpretationContext(request, work!);
+      const reset = harness?.assistant && !request.group && !request.routine && !request.delegation && freshTopic(request.command.text);
+      omitMemory = !!reset;
+      const interpretationContext = shared ? { messages: shared.messages, fragments: [] } : reset || this.options.useMemory?.(request.receipt.conversationId) === false
+        ? { messages: [], fragments: [] } : this.interpretationContext(request, work!, historyOrigin);
       // The personal assistant can answer directly, without an intent-model round trip or any
       // external action capability. Explicit integrations and artifacts still require separate admission.
       const extension = harness?.assistant && !request.group && !request.githubTarget && !request.routine &&
@@ -973,14 +1003,63 @@ export class ConversationApplication<OwnerActor, WorkContext> {
         request.interpretation!.purposes.length === 1 && !this.options.research?.connected?.(request.command.text);
       const workspaceRequest = !extension && personal && !("web" in request.command) && !request.group;
       const attached = workspaceRequest && !!request.fileInputs?.length && !request.routine && !request.intent.hold && !request.clarifications;
-      const reportRequested = !!this.options.research?.report(request.command.text, attached);
-      const desktop = workspaceRequest && !request.intent.hold && !request.fileInputs && !request.clarifications &&
-        !reportRequested && !!desktopTask(request.command.text);
-      const workspace = workspaceRequest && !request.intent.hold && !request.fileInputs && !request.clarifications &&
-        !desktop && !reportRequested ? workspaceTask(assignmentSubject(request.command.text)) : null;
+      const literalChoice = request.intent.hold === "conditional" && !!statusChoice(request.command.text);
+      const mixed = workspaceRequest && harness?.computerRouting && harness.workspaceReady?.() && (!request.intent.hold || literalChoice) &&
+        !request.fileInputs && !request.clarifications && mixedTask(request.command.text);
+      const vmOutput = workspaceRequest && harness?.workspaceReady?.() && !request.fileInputs && !request.clarifications &&
+        !request.intent.hold && (mixed || vmDeliverable(request.command.text) && workspaceTask(request.command.text) === "execute");
+      const reportRequested = !vmOutput && !!this.options.research?.report(request.command.text, attached);
+      // The exact named connector supplies reads only. A separately requested private
+      // deliverable adds the reviewed file resource, never a connected write.
+      const connectedReport = extension?.kind === "mcp" && !extension.run && reportRequested;
+      const eligible = workspaceRequest && !request.fileInputs && !request.clarifications && !reportRequested;
+      // Keep action-free greetings and fully bound desktop commands out of the classifier.
+      // They need no model decision. Any other control still requires a separate tool-free selection.
+      const routing = eligible && harness?.computerRouting && harness.workspaceReady?.();
+      const inTaskChoice = literalChoice || request.intent.hold === "conditional" && gameContinuation(request.command.text);
+      const guest = eligible && !request.intent.hold ? workspaceTask(assignmentSubject(request.command.text)) : null;
+      const series = analysisInput(request.command.text);
+      const reuse = eligible && !guest && !mixed && !request.intent.hold && harness?.workspaceReady?.() &&
+        recalculate(request.command.text) && "predecessor" in interpretationContext && interpretationContext.predecessor;
+      const analysis = eligible && harness?.workspaceReady?.() && !request.intent.hold && !guest && !mixed &&
+        (series || reuse);
+      // An earlier result named as the data wins over a source named beside it. Never download a replacement.
+      const snapshot = series !== "inline" && namesSnapshot(request.command.text);
+      if (analysis && snapshot && !reuse) throw new AppError("material_ambiguity");
+      if (reuse && (!series || snapshot)) previousId = reuse;
+      // A grounded data calculation has its own narrow port. A structured
+      // quote or public read needs no speculative screen classifier either.
+      const preferCli = !mixed && (analysis || guest && cliOnly(request.command.text));
+      const publicOnly = !guest && !mixed && cliOnly(request.command.text) && lookupPlan(request.command.text);
+      const native = eligible && !request.intent.hold && nativeTask(request.command.text);
+      const chooseComputer = routing && !preferCli && !publicOnly && (!request.intent.hold || inTaskChoice) && !native &&
+        (mixed || inTaskChoice || computerCandidate(request.command.text)) &&
+        !/^(?:hi|hello|thanks|thank you|สวัสดี|ขอบคุณ)(?:ครับ|ค่ะ)?[!. ]*$/iu.test(request.command.text.trim());
+      let computer: ComputerPlan | null = null;
+      if (chooseComputer && ownerInstructionText(request.command.text)) {
+        // Isolate the choice from history, memory, page content and tools. Only the controller
+        // can resolve a workspace, request policy admission and bind the actual computer below.
+        const selection = await harness.run({ stage, ...(timing ? {transportEvent:timing.transportEvent} : {}), work: work!, request, signal: abort.signal,
+          computerSelection: true, history: [], resume, guard: payload => {
+            settle("model");
+            if (!this.options.guardInterpretation) throw new AppError("disclosure_changed");
+            this.options.guardInterpretation(work!, payload, [], []);
+          } });
+        await resume();
+        guard("model");
+        previousPin = selection.pin;
+        computer = computerPlan(selection.text, request.command.text);
+        if (inTaskChoice && computer?.mode !== "control") computer = null;
+      }
+      if (mixed && (!computer || computer.url || !["control","observe"].includes(computer.mode)))
+        throw new AppError("material_ambiguity");
+      const desktop = chooseComputer ? !!computer : !preferCli && eligible && (!routing || !!native) && !request.intent.hold && !!desktopTask(request.command.text);
+      if (routing && !desktop && guest && requiresDisplay(request.command.text)) throw new AppError("material_ambiguity");
+      const workspace = desktop ? null : analysis ? "execute" : guest;
       if ((workspace === "execute" || extension?.run) && assistantDelegation(request.command.text)) throw new AppError("outside_scope");
       const selectedWorkspace = workspaceRequest && harness?.workspaceReady?.() &&
         (request.fileInputs?.length || reportRequested || desktop || workspace) ? harness.workspaceScope?.(work!) : undefined;
+      if (previousPin && selectedWorkspace && previousPin !== selectedWorkspace.pin) throw new AppError("selection_pinned");
       if ((desktop || workspace) && !selectedWorkspace) throw new AppError("desktop_unavailable");
       if (selectedWorkspace) {
         if (!request.interpretation!.resources.includes(selectedWorkspace.resource)) throw new AppError("outside_scope");
@@ -990,11 +1069,15 @@ export class ConversationApplication<OwnerActor, WorkContext> {
       if (extension) {
         const bound = harness?.workspaceReady?.() && harness.workspaceScope?.(work!);
         if (!bound) throw new AppError("tool_unavailable");
-        if (extension.run) extensionResources.push(bound.resource);
+        if (extension.run || connectedReport) extensionResources.push(bound.resource);
         if (extensionResources.some(id => !request.interpretation!.resources.includes(id))) throw new AppError("outside_scope");
         previousPin = bound.pin;
       }
       const direct = !extension && personal && !desktop && !workspace && !request.fileInputs && ("web" in request.command || !reportRequested);
+      // A conditional personal screen request that did not qualify for control must
+      // not lose its hold when the general answer path replaces the interpreted intent.
+      if (direct && routing && request.intent.hold && referencesWorkingView(ownerInstructionText(request.command.text)))
+        throw new AppError("owner_start_required");
       let interpreted: { text: string };
       if (harness) {
         history = interpretationContext.messages;
@@ -1004,7 +1087,8 @@ export class ConversationApplication<OwnerActor, WorkContext> {
         if (extension || selectedWorkspace || direct || request.intent.kind === "answer" && !request.intent.subject && purposes.length === 1 && !request.fileInputs && !request.githubTarget) {
           interpreted = { text: JSON.stringify({ intent: "answer", purposeId: purposes[0], resourceIds: [], access: "read", subject: null }) };
         } else {
-          const result = await harness.run({ work: work!, request, signal: abort.signal, history, resume, guard: payload => {
+          historySent = true;
+          const result = await harness.run({ stage, ...(timing ? {transportEvent:timing.transportEvent} : {}), work: work!, request, signal: abort.signal, history, resume, guard: payload => {
             settle("model");
             const files = this.options.memory?.guardHistory?.(work!, interpretationContext.fragments) ?? [];
             const data = this.options.memory?.guardDataHistory?.(work!, interpretationContext.fragments) ?? [];
@@ -1037,8 +1121,8 @@ export class ConversationApplication<OwnerActor, WorkContext> {
         const resources = pin ? current.interpretation!.resources.filter(resource => pin.resourceIds.includes(resource)) : current.interpretation!.resources;
         if (pin && (!purposes.length || !resources.length || selectedWorkspace && !resources.includes(selectedWorkspace.resource))) throw new AppError("outside_scope");
         current.intent = extension ? {
-          kind: extension.run ? "execute" : "inspect", instruction: current.command.text, subject: null,
-          scope: { purposeId: purposes[0]!, resourceIds: [...new Set(extensionResources)], access: extension.run ? "reversible_write" : "read" },
+          kind: extension.run || connectedReport ? "execute" : "inspect", instruction: current.command.text, subject: null,
+          scope: { purposeId: purposes[0]!, resourceIds: [...new Set(extensionResources)], access: extension.run || connectedReport ? "reversible_write" : "read" },
         } : selectedWorkspace ? {
           kind: reportRequested || desktop || workspace === "execute" ? "execute" : "inspect", instruction: current.command.text, subject: null,
           scope: { purposeId: purposes[0]!, resourceIds: [selectedWorkspace.resource], access: reportRequested || desktop || workspace === "execute" ? "reversible_write" : "read" },
@@ -1055,7 +1139,8 @@ export class ConversationApplication<OwnerActor, WorkContext> {
           current.state = current.intent.kind === "accept" ? "accepted" : "held"; current.code = current.intent.kind === "accept" ? null : "material_ambiguity";
         } else {
           const imageInputs = current.fileInputs?.filter(file => file.contract === "s16-file-receipt/v2" && file.representation.mime !== "text/plain").length ?? 0;
-          const decision = this.options.policy.admit(actor, current.command, current.intent, { imageInputs, ownerMessage: !current.routine });
+          const decision = this.options.policy.admit(actor, current.command, current.intent, { imageInputs, ownerMessage: !current.routine,
+            ...(computer?.mode === "control" || computer?.mode === "observe" ? { workingScreen: true } : {}) });
           this.owner(actor, current);
           if (decision.state !== "admitted") { current.state = decision.state; current.code = safeCodes.has(decision.code) ? decision.code : "policy_match_required"; }
           else {
@@ -1064,14 +1149,18 @@ export class ConversationApplication<OwnerActor, WorkContext> {
             current.authority = admitted; current.phase = "work";
             if (harness && current.intent.kind !== "answer" && !current.githubTarget && !current.intent.subject) {
               if (!this.options.research) throw new AppError("tool_unavailable");
-              const report = !extension && current.intent.kind === "execute" && this.options.research.report(current.interpretationRequest.text, attached && !!selectedWorkspace);
+              const report = !vmOutput && (!extension || connectedReport) && current.intent.kind === "execute" && this.options.research.report(current.interpretationRequest.text, attached && !!selectedWorkspace);
               if (report && !current.fileInputs) {
                 if (!this.options.files) throw new AppError("tool_unavailable");
                 this.store.requireFileContract();
                 current.fileInputs = []; current.artifacts = [];
+                if (harness.assistant && this.options.memory?.fileContract) {
+                  this.store.requireFileContract(4);
+                  current.fileMemory = this.options.memory.fileContract;
+                }
               }
               this.store.requireResearchContract();
-              current.research = { report, ...(desktop ? { desktop: true as const } : {}), ...(workspace ? { workspace } : {}) };
+              current.research = { report, ...(mixed ? { mixed: true as const } : {}), ...(desktop ? { desktop: true as const } : {}), ...(computer ? { computer } : {}), ...(workspace ? { workspace } : {}) };
             }
           }
         }
@@ -1081,6 +1170,7 @@ export class ConversationApplication<OwnerActor, WorkContext> {
       });
       }
       if (request.state !== "running") return;
+      timing?.mark("preparation");
       work = this.options.policy.open(request.authority!); guard("model");
       clearTimeout(timer); startedAt = this.clock.now(); timer = setTimeout(() => abort.abort(), request.authority!.limits.activeMs);
       if (harness && request.computerContinuation) {
@@ -1093,6 +1183,14 @@ export class ConversationApplication<OwnerActor, WorkContext> {
         await this.runCoding(owner, work!, request, abort.signal, guard, previousPin);
         return;
       }
+      // Standing resources can exceed the final work scope. Omit the whole exchange before first
+      // use, never its ancestry alone. Already disclosed history must still pass all original guards.
+      if (harness?.assistant && !historySent && prior.length && this.options.memory?.canCarry) {
+        const omitted = new Set(prior.filter(row => !this.options.memory!.canCarry!(work!, row.receipt.rootRequestId))
+          .map(row => row.receipt.rootRequestId));
+        history = history.filter(item => !omitted.has(historyOrigin.get(item)!));
+        prior = prior.filter(row => !omitted.has(row.receipt.rootRequestId));
+      }
       // Without file memory there is no derivative on which to pin prior context.
       if (request.fileInputs?.length && !request.fileMemory) history = [];
       // Persist continuity dependency before MEM can retain/withdraw anything. A later boot without
@@ -1101,10 +1199,17 @@ export class ConversationApplication<OwnerActor, WorkContext> {
       if (useMemory && this.options.memory && !request.delegation && (!request.fileInputs?.length || request.fileMemory)) this.store.transaction(() => { const current = this.store.request(id); current.memory = { retained: [] }; this.store.save(current); });
       const ingress = this.store.db.query<{ receipt_json: string }, [string]>("SELECT receipt_json FROM commands WHERE id=?").get(request.interpretationRequest.requestId)!;
       // A delegated child works from its assignment only: no sourced memory is retrieved or retained for it.
-      const memory = !useMemory || request.delegation || request.fileInputs?.length && !request.fileMemory ? undefined : this.options.memory?.prepare(work!, request, { receivedAt: (JSON.parse(ingress.receipt_json) as ConversationReceipt).receivedAt, ...(request.computerContinuation ? { priorRequests: request.computerContinuation.evidenceRequests.map(id => this.store.request(id)) } : harness ? { priorRequests: prior } : {}) });
+      const memory = !useMemory || request.delegation || request.fileInputs?.length && !request.fileMemory ? undefined : this.options.memory?.prepare(work!, request, { ...(harness?.assistant ? { personalAssistant: true as const } : {}), receivedAt: (JSON.parse(ingress.receipt_json) as ConversationReceipt).receivedAt, ...(request.computerContinuation ? { priorRequests: request.computerContinuation.evidenceRequests.map(id => this.store.request(id)) } : harness ? { priorRequests: prior } : {}) });
       if (memory) {
         this.store.transaction(() => { const current = this.store.request(id); current.memory = { retained: memory.retained }; this.store.save(current); });
         request = this.store.request(id); guard("model");
+      }
+      if (previousId) {
+        const row = prior.find(item => item.receipt.rootRequestId === previousId);
+        if (!row || !memory || !this.options.memory?.canCarry) throw new AppError("context_lost");
+        this.publication(row);
+        previous = previousAnalysis(request,row,this.clock.now());
+        if (!previous) throw new AppError("context_lost");
       }
       const observeInput = (evidence: import("./types").ConversationEvidence) => this.store.transaction(() => {
         settle("model"); canonical(evidence); content(evidence.content, 4096); const current = this.store.request(id);
@@ -1141,7 +1246,7 @@ export class ConversationApplication<OwnerActor, WorkContext> {
           current.actions.push(structuredClone(action)); this.store.save(current);
         }) };
         if (request.research) {
-          research = await this.options.research!.open(work!, request, toolInput, observeInput);
+          research = await this.options.research!.open(work!, request, toolInput, observeInput, previous);
           tools = research;
         } else tools = request.fileInputs ? await this.options.files!.open(work!, request, toolInput) : await this.options.tools.open(work!, toolInput);
         if (abort.signal.aborted) cancelTools();
@@ -1158,6 +1263,7 @@ export class ConversationApplication<OwnerActor, WorkContext> {
       const admitted = (tools?.tools ?? []).filter(tool => tool.access === "read" || mode === "execute" && (request.intent.scope!.access === "effect" || tool.access === "reversible_write" && request.intent.scope!.access === "reversible_write"));
       if (request.intent.kind !== "answer" && !(harness && request.delegation) && !admitted.length) throw new AppError("tool_unavailable");
       if (admitted.length > 64 || new Set(admitted.map(tool => tool.definition.name)).size !== admitted.length) throw new AppError("tool_unavailable");
+      const readFailures = new Map<string, number>();
       const definitions: ToolDefinition[] = admitted.map(tool => {
         const definition = tool.definition;
         identity(definition.name); content(definition.description, 4096); content(canonical(definition.inputSchema), 16384);
@@ -1176,9 +1282,20 @@ export class ConversationApplication<OwnerActor, WorkContext> {
                 this.options.beforeCommit?.(); return slot;
               });
               // Adapter receives no raw progress callback, host env or authority-bearing model fields.
-              const result = await definition.execute(input, { workspace: context.workspace, signal: abort.signal });
+              // A fresh callback costs a receipt even when a repeated failed read is refused.
+              // Give the model a way to change course inside the already admitted catalog.
+              const readKey = harness?.assistant && tool.access === "read" && definition.effect === "read-only" &&
+                !["delegate", "propose_bot"].includes(definition.name) ? definition.name + "/" + inputHash : undefined;
+              const failures = readKey ? readFailures.get(readKey) ?? 0 : 0;
+              const result = failures >= 2 ? {
+                isError: true, content: "Same read failed twice. No dispatch. Change the source or arguments, use another offered read, or report the gap.",
+              } : await definition.execute(input, { workspace: context.workspace, signal: abort.signal });
+              if (readKey) {
+                if (result.isError) readFailures.set(readKey, failures + 1);
+                else readFailures.delete(readKey);
+              }
               content(result.content, request.authority!.limits.outputBytes);
-              const evidenceContent = tool.evidenceContent?.(result.content) ?? result.content;
+              const evidenceContent = failures >= 2 ? result.content : tool.evidenceContent?.(result.content) ?? result.content;
               content(evidenceContent, request.authority!.limits.outputBytes);
               if (this.store.evidence(id).reduce((bytes, evidence) => bytes + Buffer.byteLength(evidence.content), 0) + Buffer.byteLength(evidenceContent) > request.authority!.limits.outputBytes) throw new AppError("output_limit");
               const evidence = { id: slot, tool: definition.name, inputHash, outputHash: digest(result.content), content: evidenceContent, isError: result.isError === true, at: this.clock.now() };
@@ -1211,9 +1328,23 @@ export class ConversationApplication<OwnerActor, WorkContext> {
         if (current.modelCalls >= current.authority!.limits.modelCalls) throw new AppError("budget_exhausted");
         current.modelCalls++; this.store.save(current);
       });
-      const answer = harness ? await harness.run({ work: work!, request, history, memory: memory?.section,
+      // Only history already included by MEM can contribute data. Recheck
+      // publication and require the same protected placement resource and owner.
+      const priorTable = !previous && memory && harness?.assistant && this.options.memory?.canCarry &&
+          (request.research?.workspace || request.research?.mixed) && !request.computerContinuation ?
+        previousTable(ownerInstructionText(request.command.text), prior.flatMap(row => {
+          if (!row.memory || !row.authority || !row.result || row.state !== "completed" || row.code ||
+              !(row.research?.workspace || row.research?.mixed) || row.fileInputs || row.group || row.routine || row.delegation ||
+              row.actions.length || row.clarifications || row.skillUses?.length || row.githubTarget ||
+              row.authority.policyRevision !== request.authority!.policyRevision || row.authority.purposeId !== request.authority!.purposeId ||
+              canonical(row.authority.resources) !== canonical(request.authority!.resources)) return [];
+          try { this.publication(row); return [ownerInstructionText(row.command.text)]; } catch { return []; }
+        })) : undefined;
+      const answer = harness ? await harness.run({ stage, ...(timing ? {transportEvent:timing.transportEvent} : {}), work: work!, request, history, priorTable, memory: omitMemory ? undefined : memory?.section,
+        ...(previous ? { previousAnalysis: {parameters:previous.parameters, observed:previous.observed} } : {}),
         ...(publicTools ? { tools: { definitions, public: publicTools } } : research ? { tools: { definitions, research } } : (coordinate || borrowed?.length) && definitions.length ? { tools: { definitions } } : {}),
         signal: abort.signal, previousPin, continuationSection, screenOutcomes, resume, guard: () => settle("model") }) : null;
+      stage("verification");
       const findings = research?.finish(answer!.text);
       const output = harness ? { text: findings?.text ?? answer!.text, usage: null } : this.options.runWork ? await this.options.runWork({ work: work!, request, definitions, memorySection: memory?.section, continuationSection, screenOutcomes, signal: abort.signal, guard: () => guard("model"), countModelCall, observeInput, steering }) : await runConversation({ directory: this.options.nativeDirectory, request, definitions, memorySection: memory?.section, continuationSection, screenOutcomes, signal: abort.signal, clock: this.clock, scripted: this.options.model, steering, ...(this.options.routeAuth ? { routeAuth: this.options.routeAuth } : {}),
         guard: () => guard("model"),
@@ -1228,6 +1359,7 @@ export class ConversationApplication<OwnerActor, WorkContext> {
           this.store.db.query("INSERT INTO native_sessions VALUES (?,?,?,?)").run(id, "work", sessionId, branchId);
         } });
       await resume();
+      stage("publication");
       const publish = (): undefined => this.store.transaction(() => {
         guard("publication"); const current = this.store.request(id), evidence = this.store.evidence(id);
         if (current.code) throw new AppError(current.code);
@@ -1238,9 +1370,26 @@ export class ConversationApplication<OwnerActor, WorkContext> {
           current.excerptStart = findings.excerptStart;
         if (!(harness && current.delegation) && current.intent.kind !== "answer" && !evidence.some(item => !item.isError)) throw new AppError("result_unavailable");
         if (current.fileInputs) current.artifacts = this.options.files!.complete(work!, current, evidence);
-        if (current.memory) { const retained = this.options.memory?.complete(work!, id, output.text); if (retained?.length) current.memory.retained.push(...retained); }
+        if (harness?.assistant) {
+          const checks = [...answer?.checks ?? [], ...research?.checks?.() ?? []];
+          if (current.artifacts?.length) checks.push("artifact_readback");
+          if (checks.length) current.checks = checks;
+          if (current.memory && !findings?.partial && !answer?.partial) {
+            const table = research?.snapshot?.();
+            if (table) {
+              current.publicTable = table;
+              current.parameters = analysisParameters(current.command.text, previous?.parameters);
+            }
+          }
+        }
+        if (current.memory) {
+          const lesson = harness?.assistant ? methodObservation(current, evidence, !!(findings?.partial || answer?.partial)) : undefined;
+          const retained = this.options.memory?.complete(work!, id, output.text, lesson);
+          if (retained?.length) current.memory.retained.push(...retained);
+        }
         if (current.memory && current.artifacts?.length) this.options.memory?.artifacts?.(work!, id, current.artifacts);
-        current.state = "completed"; current.code = current.intent.hold ? "owner_start_required" : findings?.partial ? "partial_result" : null; current.result = output.text; current.usage = output.usage; current.revision++;
+        if (timing) current.harnessTiming = timing.finish();
+        current.state = "completed"; current.code = current.intent.hold ? "owner_start_required" : findings?.partial || answer?.partial ? "partial_result" : null; current.result = output.text; current.usage = output.usage; current.revision++;
         this.store.save(current); this.options.screenOutcomes?.delivered(current); this.store.event(current, "result", this.clock.now());
         if (current.code) this.store.event(current, "needs_me", this.clock.now(), current.code);
         this.options.beforeCommit?.();
@@ -1252,7 +1401,11 @@ export class ConversationApplication<OwnerActor, WorkContext> {
       this.store.transaction(() => {
         const current = this.store.request(id);
         if (current.state === "stopped" || current.state === "completed") return;
-        current.state = "held"; current.code = current.code ?? safeCode(error); current.revision++;
+        current.state = "held";
+        if (timing) current.harnessTiming = timing.finish();
+        current.code = this.options.harness?.assistant && research && !research.effectsKnown()
+          ? "reconciliation_required" : current.code ?? safeCode(error);
+        current.revision++;
         this.store.save(current); this.store.event(current, "needs_me", this.clock.now(), current.code);
       });
       abort.abort();
@@ -1292,21 +1445,28 @@ export class ConversationApplication<OwnerActor, WorkContext> {
     this.options.beforeCommit?.();
     return current;
   }
-  private interpretationContext(request: ConversationRequest, work: WorkContext): { messages: { role: "owner" | "assistant"; text: string }[]; fragments: { id: string; text: string }[] } {
+  private interpretationContext(request: ConversationRequest, work: WorkContext, origin: Map<object, string>): { messages: { role: "owner" | "assistant"; text: string }[]; fragments: { id: string; text: string }[]; predecessor?: string } {
     const context: { role: "owner" | "assistant"; text: string }[] = []; let bytes = 0;
     const fragments: { id: string; text: string }[] = [];
     if (request.interpretationRequest.requestId !== request.command.requestId) context.push({ role: "owner", text: request.command.text });
     const cutoff = request.contextSequence ?? this.store.db.query<{ sequence: number }, [string]>("SELECT min(sequence) AS sequence FROM events WHERE request_id=? AND kind='received'").get(request.receipt.rootRequestId)!.sequence;
     const prior = this.store.db.query<{ id: string; command_json: string }, [string, string, string]>(`SELECT r.id,c.command_json FROM commands c JOIN requests r ON r.id=c.root_id
       WHERE json_type(r.record_json,'$.computerContinuation') IS NULL AND r.conversation_id=? AND c.rowid<(SELECT rowid FROM commands WHERE id=?) AND r.id<>? ORDER BY c.rowid DESC LIMIT 8`).all(request.receipt.conversationId, request.interpretationRequest.requestId, request.receipt.rootRequestId);
+    let predecessor: string | undefined, boundary = false;
     for (const row of prior) {
+      if (boundary) break;
       const value = this.store.request(row.id);
+      boundary = !!this.options.harness?.assistant && freshTopic(value.command.text);
       if (value.owner.id !== request.owner.id || value.owner.generation !== request.owner.generation) continue;
       // Older file commands keep their frozen memory/history fence. New file-aware history is admitted
       // only with an existing current packet, precise ancestry and a final per-send disclosure check.
       if (value.fileInputs && (!value.fileMemory || !this.options.memory?.fileContract)) continue;
       // A fresh harness answer may consume only history whose original memory dependency we can carry.
-      if (this.options.harness && (!value.memory || !this.options.memory?.guardHistory || value.fileInputs)) continue;
+      const personal = this.options.harness?.assistant && !request.group && !request.delegation && !request.routine;
+      if (personal && (value.group || value.delegation || value.routine || value.decision || value.githubTarget)) continue;
+      const sameFiles = personal && value.fileMemory && (!value.fileInputs?.length || request.fileMemory &&
+        canonical(value.fileInputs) === canonical(request.fileInputs ?? []));
+      if (this.options.harness && (!value.memory || !this.options.memory?.guardHistory || value.fileInputs && !sameFiles)) continue;
       const ownerCommand = JSON.parse(row.command_json) as ConversationCommand;
       if (this.options.memory && (!this.options.memory.allowHistory(ownerCommand.requestId, ownerCommand.text) || !this.options.memory.allowHistory(row.id, ownerCommand.text))) continue;
       if (value.memory && this.options.memory?.history && !this.options.memory.history(work, row.id, ownerCommand.text)) continue;
@@ -1322,13 +1482,27 @@ export class ConversationApplication<OwnerActor, WorkContext> {
         try { this.publication(value); next.push({ role: "assistant", text: value.result }); }
         catch { /* Withdrawn/unpublishable retained answers are not interpretation context. */ }
       }
+      if (personal && value.state === "completed" && answeredBefore && value.research &&
+          (!value.actions.length || value.research.report && value.artifacts?.length) &&
+          !value.skillUses?.length && (!value.code || value.code === "partial_result")) {
+        try {
+          this.publication(value);
+          // Keep detailed observations inside the original resource boundary.
+          // A follow-up can refer to the delivered artifact, never open or re-send it from history.
+          if (row === prior[0] && value.research.workspace === "execute") predecessor = row.id;
+          const summary = taskReference(value, this.store.evidence(row.id));
+          next.push({role:"assistant", text:summary});
+        } catch { continue; }
+      }
+      if (personal) for (const item of next) item.text = compactReference(item.text, item.role === "owner" ? 720 : 1500);
       const size = Buffer.byteLength(JSON.stringify(next));
       // Leave room for the owner message and sourced memory in a bounded stdio prompt.
       if (bytes + size > (this.options.harness ? 4096 : 16384)) continue;
       bytes += size; context.unshift(...next);
+      for (const item of next) origin.set(item, row.id);
       if (value.memory && this.options.memory?.guardHistory) fragments.push({ id: row.id, text: ownerCommand.text });
     }
-    return { messages: context, fragments };
+    return { messages: context, fragments, ...(predecessor && fragments[0]?.id === predecessor ? {predecessor} : {}) };
   }
   /** Graceful stop fences late publication and waits before closing the protected store. */
   async shutdown(): Promise<void> {

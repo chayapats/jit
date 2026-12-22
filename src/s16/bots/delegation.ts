@@ -82,6 +82,8 @@ export function createBotTools(options: BotToolOptions) {
       if (Buffer.byteLength(available + line) <= 3072) available += line;
     }
     const access = parent.intent.scope?.access ?? "read";
+    // One parent turn, across all RPC IDs. Never recycle text across peers or disclosure scopes.
+    const claimed = conversation.options.harness?.assistant && !parent.group ? new Set<string>() : undefined;
     const target = options.harness && !parent.group ? {
       oneOf: [{ type: "string" }, { type: "object", additionalProperties: false,
         required: ["contract", "kind"], properties: { contract: { const: "s16-target/v1" }, kind: { const: "harness" } } }],
@@ -116,6 +118,11 @@ export function createBotTools(options: BotToolOptions) {
             const kind = typeof to !== "string" ? "harness" : to === "temporary" ? "temporary" as const : "peer" as const;
             if (typeof to === "string" && kind === "peer") { identity(to); if (!eligible().some(bot => bot.id === to)) throw new AppError("bot_unavailable", 409); }
             if (parent.group && kind !== "peer") throw new AppError("outside_scope", 409);
+            if (claimed) {
+              const key = digest(canonical([to, task.trim()]));
+              if (claimed.has(key)) throw new AppError("already_claimed", 409);
+              claimed.add(key);
+            }
             const botId = typeof to === "string" && kind === "peer" ? to : self, sourceId = capture(work, parentOf(work.authority.id), task, kind);
             const receipt = conversation.submitDelegation(owner, { parentRequestId: parent.receipt.rootRequestId, kind, botId, fromBotId: self, task, sourceId, ...(kind !== "peer" ? { selection: work.authority.request.selection } : {}), bind: conversationId => directory.bindAssignment(conversationId, botId) }, delegationLimits);
             started.push({ index: results.length, requestId: receipt.rootRequestId });

@@ -160,7 +160,7 @@ const options: S15CompositionOptions = {
     generation,
   },
   catalogs,
-  conversation: config.conversation,
+  conversation: { ...config.conversation, ...(vmm ? { screenToolCalls: 64 } : {}) },
   model: { limits: config.modelLimits, registry: { list: () => [], current: () => null, pins } },
   codexAccount,
   codexChat: assistant.chat,

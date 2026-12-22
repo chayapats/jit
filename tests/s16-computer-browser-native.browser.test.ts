@@ -74,3 +74,38 @@ nativeTest("native external label forwards while a link inside the external labe
     } finally { await page.close(); }
   }
 });
+
+nativeTest("sortable headings expose their label and keep native approval and revision checks", async () => {
+  const page = await nativePage('<table><tr><th style="cursor:pointer" onclick="this.textContent=7"><span>Due</span></th><th>Static</th><th><button>City</button></th><th tabindex="0">Delete</th></tr></table>');
+  try {
+    const { elements } = await page.evaluate(computerBrowserObservation) as {elements:{tag:string;name:string;ref:string}[]};
+    const headings = elements.filter(e => e.tag === "th");
+    expect(headings.map(e => e.name)).toEqual(["Due", "Delete"]);
+    const facts = actionFacts(await page.evaluate(inspectBrowserTarget(headings[0]!.ref)));
+    expect(humanBrowserRow(click, facts)).toBeNull();
+    expect(humanBrowserRow(click, actionFacts(await page.evaluate(inspectBrowserTarget(headings[1]!.ref))))).toBe("e");
+    const program = dispatchBrowserTarget(facts.ref, facts.revision, click);
+    expect(await page.evaluate(program)).toEqual({state:"sent"});
+    expect(await page.evaluate(program)).toEqual({code:"computer_browser_stale"});
+  } finally { await page.close(); }
+});
+
+nativeTest("delegated table clicks work without a pointer cursor and expose read-only sort metadata", async () => {
+  const page = await nativePage('<table><thead><tr><th><span>Due</span></th><th hidden>Hidden</th><th aria-sort="descending"><button>First Name</button></th></tr></thead></table>');
+  try {
+    await page.evaluate(() => document.querySelector("thead")!.addEventListener("click", event => {
+      const target = (event.target as Element).closest("th")!;
+      document.querySelector("th[aria-sort]")?.removeAttribute("aria-sort");
+      target.setAttribute("aria-sort", "ascending");
+    }));
+    const before = await page.evaluate(computerBrowserObservation) as { elements:{tag:string;name:string;ref:string}[];sorting: unknown[] };
+    expect(before.sorting).toEqual([{column:"First Name",direction:"descending"}]);
+    const headings = before.elements.filter(e=>e.tag==="th");
+    expect(headings.map(e=>e.name)).toEqual(["Due"]);
+    const facts = actionFacts(await page.evaluate(inspectBrowserTarget(headings[0]!.ref)));
+    const program = dispatchBrowserTarget(facts.ref, facts.revision, click);
+    expect(await page.evaluate(program)).toEqual({state:"sent"});
+    expect(await page.evaluate(computerBrowserObservation)).toMatchObject({sorting:[{column:"Due",direction:"ascending"}]});
+    expect(await page.evaluate(program)).toEqual({code:"computer_browser_stale"});
+  } finally { await page.close(); }
+});

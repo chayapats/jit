@@ -1,6 +1,13 @@
 import { ownerInstructionText } from "../../s15/conversation/intent";
 
-const offline = /\b(?:no (?:web|internet|search)|(?:do not|don't|don’t|never) (?:use (?:the )?(?:web|internet)|search|look up|browse|go online)|offline|without (?:the web|search(?:ing)?|browsing))\b|(?:ไม่ต้อง|ห้าม|อย่า|ไม่)(?:ไป|ใช้|เปิด)?(?:ค้น|เสิร์ช|หา|เข้าเว็บ|เว็บ|อินเทอร์เน็ต|ออนไลน์)|ออฟไลน์/iu;
+export const offline = /\b(?:no (?:web|internet|search)|(?:do not|don't|don’t|never) (?:use (?:the )?(?:web|internet)|search|look up|browse|go online)|offline|without (?:the web|search(?:ing)?|browsing))\b|(?:ไม่ต้อง|ห้าม|อย่า|ไม่)(?:ไป|ใช้|เปิด)?(?:ค้น|เสิร์ช|หา|เข้าเว็บ|เว็บ|อินเทอร์เน็ต|ออนไลน์)|ออฟไลน์/iu;
+
+/** A reference to the owner's working view cannot become an implicit public topic.
+ * This veto never selects a computer, grants input or overrides an explicit public query. */
+export function referencesWorkingView(instruction: string): boolean {
+  return /\b(?:(?:latest|current|last|visible|active|this|my|working|vm) (?:screenshot|screen|tab|window|desktop)|working computer(?: screen)?|on (?:the|my) (?:screen|desktop))\b|\u0e2b\u0e19\u0e49\u0e32\u0e08\u0e2d\s*VM\b|หน้าจอ(?:ปัจจุบัน|ล่าสุด|นี้|เครื่องทำงาน)|(?:ภาพหน้าจอ|แท็บ|หน้าต่าง)(?:ที่เปิดอยู่|ปัจจุบัน|ล่าสุด|นี้)|บนหน้าจอ/iu.test(instruction.replace(/\s+/gu, " "));
+}
+
 const writing = /^(?:(?:please|can you|could you)\s+|ช่วย|กรุณา)*(?:translate|rewrite|proofread|paraphrase|draft|write a (?:poem|story)|แปล|เขียนใหม่|ตรวจคำ|ร่าง|แต่ง)/iu;
 const fresh = /\b(?:current(?:ly)?|latest|today|recent|updates?|this week|right now|live|search|research|look up|browse|sources?|price|forecast|exchange rate|score|now)\b|ล่าสุด|วันนี้|ตอนนี้|ค้นหา|ค้นคว้า|หาข้อมูล|อัปเดต|ขอแหล่ง|ราคา|พยากรณ์|ค่าเงิน|อัตราแลกเปลี่ยน|ผลบอลสด/iu;
 export const publicNews = /\b(?:news|headlines?|current events|what(?:'s| is) happening|latest developments)\b|ข่าว|สถานการณ์ล่าสุด/iu;
@@ -25,6 +32,31 @@ const subjects: [RegExp, string][] = [
   [/\btypescript\b/iu, "TypeScript"], [/\bpython\b/iu, "Python"],
   [/\b(?:pm2\.?5|aqi)\b|ฝุ่น/iu, "PM2.5 AQI"],
 ];
+// Keep the anonymous news query independent of any portfolio or other private details.
+const equities: [RegExp, string][] = [
+  [/\bmeta(?: platforms)?\b|เมตา/iu, "Meta Platforms META"],
+  [/\b(?:nvda|nvidia)\b/iu, "NVIDIA NVDA"],
+  [/\b(?:msft|microsoft)\b/iu, "Microsoft MSFT"],
+  [/\b(?:aapl|apple)\b/iu, "Apple AAPL"],
+  [/\b(?:amzn|amazon)\b/iu, "Amazon AMZN"],
+  [/\b(?:googl?|alphabet)\b/iu, "Alphabet GOOGL"],
+  [/\b(?:tsla|tesla)\b/iu, "Tesla TSLA"],
+];
+
+/** Current public stock news merits a dated source or a successful page observation. */
+export function stockNews(message: string) {
+  const text = ownerInstructionText(message);
+  return publicNews.test(text) && /\b(?:stocks?|shares?|equities)\b|หุ้น/iu.test(text);
+}
+
+/** Match only a single named company. A broad market feed cannot establish a ticker match. */
+export function newsCompany(message: string) {
+  if (!stockNews(message)) return null;
+  const text = ownerInstructionText(message);
+  const companies = equities.filter(([pattern]) => pattern.test(text));
+  return companies.length === 1 ? companies[0]! : null;
+}
+
 const cities: [RegExp, string, number, number][] = [
   [/bangkok|กรุงเทพ|กทม/iu, "Bangkok", 13.75, 100.5],
   [/chiang mai|เชียงใหม่/iu, "Chiang Mai", 18.79, 98.98],
@@ -58,7 +90,7 @@ type Lookup = { kind: "gold" } | { kind: "exchange"; from: string; to: string } 
 /** Choose evidence from the current authenticated message only. Explicit search terms never inherit context. */
 export function lookupPlan(message: string): Lookup | null {
   const text = ownerInstructionText(message);
-  if (!text || offline.test(message) || writing.test(text)) return null;
+  if (!text || offline.test(message) || writing.test(text) || referencesWorkingView(text)) return null;
   const news = publicNews.test(text);
   if (!news && !/\b(?:spot|global|international|ounce|usd|xau)\b|โลก|สปอต|ออนซ์|ย้อนหลัง|เมื่อวาน/iu.test(text) &&
       /ราคาทอง|ทอง(?:คำ|แท่ง|รูปพรรณ)?(?:วันนี้|ตอนนี้|บาทละ|ราคา|เท่าไหร่)|\bgold (?:bar )?(?:price|rate|today)|\bprice of gold\b|\bhow much is gold\b/iu.test(text)) return { kind: "gold" };
@@ -72,6 +104,8 @@ export function lookupPlan(message: string): Lookup | null {
   const terms = /^(?:(?:please|can you|could you)\s+|ช่วย|กรุณา)*(?:search (?:the )?(?:web|internet)(?: for)?\s+|search (?:for )?|look up\s+|(?:ค้นเว็บ|ค้นหาในเว็บ|เสิร์ชเว็บ|ค้นหาข้อมูล|ค้นหา|ค้นคว้า|หาข้อมูล)(?:เรื่อง|คำว่า)?\s*)(.+)$/iu.exec(text)?.[1]?.trim();
   if (terms && text === message.trim() && terms.length <= 100 && !sensitive.test(terms) && !/\b(?:then|and|using|project|client|account|key)\b|แล้ว|จากไฟล์|ลูกค้า|บัญชี|เบอร์|ที่อยู่|เลขบัตร|ส่งให้|โครงการ|[a-z0-9]{24}/iu.test(terms) && /^[\p{L}\p{M}\p{N} .+?-]+$/u.test(terms))
     return { kind: "search", query: terms, dated: news };
+  const company = newsCompany(message);
+  if (company) return { kind: "search", query: company[1] + " stock news", dated: true };
   const subject = subjects.find(([match]) => match.test(text));
   if (subject && (news || fresh.test(text) || /กี่บาท|เท่าไหร่|เท่าไร/iu.test(text))) {
     const detail = news ? "news" : /\b(?:version|release)\b|เวอร์ชัน|รุ่น/iu.test(text) ? "latest release" :
@@ -86,7 +120,7 @@ export function lookupPlan(message: string): Lookup | null {
 /** The search worker receives a public subject only. Never let a callback choose bytes from memory or a document. */
 export function publicSubject(message: string): string | null {
   const text = ownerInstructionText(message);
-  if (!text || offline.test(message) || writing.test(text)) return null;
+  if (!text || offline.test(message) || writing.test(text) || referencesWorkingView(text)) return null;
   const plan = lookupPlan(message);
   const clean = text === message.trim() && text.length <= 180 && !sensitive.test(text) &&
     !/\b(?:account|client|project|draft|customer|file|attachment|notes|contract|contact|home|manager|colleague|user)\b|ลูกค้า|บัญชี|บริษัทของ|ที่อยู่|เบอร์|ชื่อจริง|ฉัน|ของคุณ|โครงการ|ไฟล์|เอกสาร|ข้อความก่อน|[a-z0-9]{24}/iu.test(text) &&

@@ -169,3 +169,36 @@ test("a stopped running child holds the parent until its process exits", async (
   expect((await pending).state).toBe("completed");
   expect(charges(f.directory)).toMatchObject([{ state: "settled", publication: "none" }]);
 });
+
+test("late provider exit releases only the fenced charge without replay or publication", async () => {
+  const { f, config } = await chatFixture(undefined, { tune(options) {
+    return { ...options, codexChat: { ...options.codexChat!,
+      assistant: { reader: { lookup: async () => null }, fileResource: "computer", workspaceReady: () => true } } };
+  } });
+  clean.push(() => f.close());
+  const exit = Promise.withResolvers<void>();
+  config.delayExit = exit.promise;
+  const inspect = () => {
+    const db = new Database(f.directory + "/harness-budget.sqlite", { readonly: true });
+    try {
+      return db.query(`SELECT json_extract(a.value,'$.publication') AS publication, json_extract(a.value,'$.state') AS state,
+        json_extract(a.value,'$.fenced') AS fenced FROM records r, json_each(r.json,'$.attempts') a`).all();
+    } finally { db.close(); }
+  };
+  try {
+    expect(await f.chat("What is 1 + 1?", "slow")).toMatchObject({ state: "held", code: "settlement_pending", result: null });
+    expect(config.exited).toBe(0);
+    expect(inspect()).toEqual([{ publication: "none", state: "unknown", fenced: 1 }]);
+  } finally { exit.resolve(); }
+  await Bun.sleep(10);
+  expect(inspect()).toEqual([{ publication: "none", state: "settled", fenced: 1 }]);
+  const close = Promise.withResolvers<void>();
+  config.delayExit = close.promise;
+  config.exitBeforeClose = true;
+  try {
+    expect((await f.chat("What is 2 + 1?", "next")).state).toBe("completed");
+    expect(config.exited).toBe(1);
+  } finally { close.resolve(); }
+  expect(f.service.conversation.view(f.owner, "slow")).toMatchObject({ state: "held", result: null });
+  expect(config.launches).toBe(2);
+}, 12000);

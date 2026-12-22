@@ -101,11 +101,16 @@ parent. Helpers receive no transcript, private memory, shell or screen controls.
 
 Ask “Describe the working VM screen” to send a current image to Codex. For input,
 ask “Look at the working screen and click the calculator icon”. The model needs
-image support. Each requested action kind is allowed once, with a fresh screen
-check before input and a new observation afterward. Allowed input includes a
+image support. Each visual input uses the latest frame and returns a fresh observation.
+Several steps may run within one budget. A repeated input on an unchanged screen
+is refused. A changed frame alone cannot establish task completion. Allowed input includes a
 left click, scrolling, selected named keys and short quoted printable ASCII text.
 Take over to handle private or sensitive steps directly. Keep credentials out
 of chat and the working screen.
+
+For the enrolled personal assistant, Auto selects an available reasoning pair
+for each new message. A manual choice stays pinned until Auto is selected again.
+A missing pin requires a new choice. No selection authorizes new tools or paid use.
 
 ## Measuring automatic completion
 
@@ -116,6 +121,13 @@ time. Results are totals only. A null percentage means no eligible work. The rep
 includes failures, holds and unfinished work in the denominator, excludes automated
 children and continuations, and only credits completed requests without an intervention
 record or an unverified action. Do not treat it as a measure of factual accuracy.
+
+Append `--outcomes` to the same command to inspect aggregate last stages, retry
+counts and host checks without reading message content into the output. A request
+can have several checks. Observed means at least one specific check was recorded.
+Answer-only includes older completed requests lacking check metadata. A hold,
+an unknown outcome and a partial result need different recovery steps. See
+[ADR 0143](../../docs/adr/0143-s16-assistant-verification-and-recovery.md).
 
 ## Verification
 

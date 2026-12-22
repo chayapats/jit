@@ -1,5 +1,7 @@
 import { autonomyReport } from "../ops/assistant/autonomy";
 import { expect, test } from "bun:test";
+import { spawnSync } from "node:child_process";
+import { nativeAppProgram } from "../src/s16/assistant/native";
 import type { BoxStream } from "../src/exec/box-runtime";
 import { chatFixture } from "./fixtures/h16-chat";
 import { trialFixture } from "./fixtures/h16-owner-trial";
@@ -347,4 +349,204 @@ test("window commands accept only an exact owner instruction and hold an uncerta
   expect(calls).toBe(1);
   expect(() => tools.finish("success")).toThrow();
   expect(() => desktopTools(port, "Open calculator", true)).toThrow();
+});
+
+test("full browser observations reach the caller but only compact receipts enter the journal", () => {
+  const browser = desktopTools({ tools: [{ access: "reversible_write", definition: {
+    name:"computer_browser", description:"browser", inputSchema:{}, execution:"exclusive", effect:"mutating",
+    async execute() { throw Error("unexpected"); },
+  } }], async cancel() {}, async close() {} }, "Read the current tab", false);
+  const project = browser.tools[0]!.evidenceContent!;
+  const content = JSON.stringify({state:"observed",generation:3,text:"private".repeat(1900),elements:[{name:"private"}]});
+  const record = project(content);
+  expect(record).not.toContain("private");
+  expect(JSON.parse(record)).toMatchObject({state:"observed",generation:3,controls:1,bytes:Buffer.byteLength(content)});
+  expect(Buffer.byteLength(record)*16).toBeLessThan(32768);
+  expect(() => desktopTools({tools:[],async close(){},async cancel(){}},"Open text editor and type \"1 2 3 4 5 6\"",false,
+    {mode:"app",url:null})).toThrow("credential_content_refused");
+});
+
+test("compact browser observations retain a long table and bind inputs only to the current targets", async () => {
+  const sent: string[] = [];
+  const origin = "https://example.org/";
+  let generation = 0, url = origin;
+  const id = (g: number, i: number) => "el_" + (g * 1000 + i).toString(16).padStart(32, "0");
+  const text = "a".repeat(5000) + "important row" + "\n\"📦".repeat(900);
+  const port: ConversationTools = { async cancel() {}, async close() {}, tools: [{ access: "reversible_write", definition: {
+    name: "computer_browser", description: "browser", inputSchema: {}, execution: "exclusive", effect: "mutating",
+    async execute(value) {
+      const args = value as { target: string; kind: string; generation: number };
+      if (args.kind === "click") {
+        expect(args.generation).toBe(generation);
+        sent.push(args.target);
+        return { content: JSON.stringify({ state: "ok", generation: ++generation }) };
+      }
+      generation++;
+      return { content: JSON.stringify({ state: "observed", url, generation,
+        text: args.kind === "find" ? "important row" : text,
+        elements: Array.from({ length: 100 }, (_, i) => ({ id: id(generation, i), tag: "a", name: "Report " + i, type: "" })) }) };
+    },
+  } }] };
+  const tools = desktopTools(port, "Open https://example.org/ and click the report", false, { mode: "operate", url: origin });
+  tools.bind(() => {});
+  const run = (kind: string, more = {}) => tools.tools[0]!.definition.execute({ kind, generation, ...more },
+    { workspace: { root: "/empty", launchCwd: "/empty", extraRoots: [] }, signal: new AbortController().signal });
+  const first = await run("navigate", { url: origin });
+  expect(Buffer.byteLength(first.content)).toBeLessThanOrEqual(15000);
+  const page = JSON.parse(first.content);
+  expect(page.truncated).toBe(true);
+  expect(page.text).toContain("important row");
+  expect(page.text.isWellFormed()).toBe(true);
+  expect(page.elements).toHaveLength(100);
+  const previous = page.elements[99].id;
+  expect(previous).toHaveLength(22);
+  const current = JSON.parse((await run("read")).content).elements[99].id;
+  expect((await run("click", { target: previous })).isError).toBe(true);
+  expect((await run("click", { target: id(2, 99) })).isError).toBe(true);
+  await run("click", { target: current });
+  expect(sent).toEqual([id(2, 99)]);
+  expect((await run("find", { text: "important" })).isError).toBe(true);
+  await run("read");
+  const found = JSON.parse((await run("find", { text: "important" })).content);
+  expect((await run("click", { target: found.elements[99].id })).isError).toBe(true);
+  expect(tools.finish("done").partial).toBe(true);
+  url = "https://example.net/info";
+  const next = JSON.parse((await run("read")).content);
+  expect(next.elements).toEqual([]);
+  expect(next.text).toEqual(text);
+  expect(sent).toHaveLength(1);
+  expect(tools.finish("Observed the target").partial).toBe(false);
+});
+
+test("a requested citation must match the observed public path and cannot come from the model", async () => {
+  const url = "https://example.org/help/pages";
+  for (const [actual, text, cite] of [
+    [url, "Include the source link.", true],
+    [url, "\u0e2d\u0e49\u0e32\u0e07\u0e25\u0e34\u0e07\u0e01\u0e4c\u0e2b\u0e19\u0e49\u0e32\u0e40\u0e27\u0e47\u0e1a\u0e14\u0e49\u0e27\u0e22", true],
+    [url, "No links.", false],
+    [url + "?key=private", "Include the source link.", false],
+    ["https://example.org/other", "Include the source link.", false],
+  ] as const) {
+    const tools = desktopTools({ initialBrowserGeneration: 1, async cancel() {}, async close() {},
+      tools: [{ access: "reversible_write", definition: {
+        name: "computer_browser", description: "browser", inputSchema: {}, execution: "exclusive", effect: "mutating",
+        async execute() { return {content: JSON.stringify({state:"observed",generation:2,url:actual,
+          text:"Documentation", title:"Demo", h1:"", elements:[]})}; },
+      } }] }, "Check " + url + " for its heading. " + text, false, {mode:"browse", url});
+    tools.bind(() => {});
+    const reply = await tools.tools[0]!.definition.execute({kind:"navigate",url},
+      {workspace:{root:"/empty",launchCwd:"/empty",extraRoots:[]},signal:new AbortController().signal});
+    expect(JSON.parse(reply.content).title).toBe(actual === url ? "Demo" : undefined);
+    const answer = tools.finish("Heading [Demo](https://evil.org/bad)");
+    expect(answer.text.includes(url)).toBe(cite);
+    expect(answer.text).not.toMatch(/evil|private/);
+    if (actual !== url) expect(answer.partial).toBe(true);
+  }
+});
+
+test("revisiting an earlier table order permits a distinct column but never a replay on fresh IDs", async () => {
+  let generation = 27;
+  const clicked: string[] = [], url = "https://example.org/reports";
+  const tools = desktopTools({ initialBrowserGeneration: generation, async cancel() {}, async close() {},
+    tools: [{ access: "reversible_write", definition: {
+      name: "computer_browser", description: "browser", inputSchema: {}, execution: "exclusive", effect: "mutating",
+      async execute(value) {
+        const op = value as { kind: string; target: string; generation: number };
+        expect(op.generation).toBe(generation);
+        generation++;
+        if (op.kind === "click") {
+          clicked.push(op.target.endsWith("0") ? "Sales" : "Company");
+          return { content: JSON.stringify({ state: "ok", generation }) };
+        }
+        const direction = clicked.length === 1 ? "ascending" : "descending";
+        return { content: JSON.stringify({ state: "observed", generation, url, text: direction,
+          sorting: [{ column: "Sales", direction }], elements: ["Sales", "Company"].map((name, i) => ({
+            tag: "button", name, id: "el_" + String(generation * 10 + i).padStart(32, "0"),
+          })) }) };
+      },
+    } }] }, "Open the reports and sort by sales then company", false, {mode: "operate", url});
+  tools.bind(() => {});
+  const call = (args: object) => tools.tools[0]!.definition.execute(args,
+    { workspace: { root: "/empty", launchCwd: "/empty", extraRoots: [] }, signal: new AbortController().signal });
+  expect((await call({kind: "navigate", url: "https://example.org/other"})).isError).toBe(true);
+  let page = JSON.parse((await call({kind: "navigate", url})).content);
+  const click = (i: number) => call({kind: "click", generation, target: page.elements[i].id});
+  for (let i = 0; i < 2; i++) {
+    expect((await click(0)).isError).toBeFalsy();
+    page = JSON.parse((await call({kind: "read", generation})).content);
+  }
+  expect((await click(0)).isError).toBe(true);
+  expect((await click(1)).isError).toBeFalsy();
+  page = JSON.parse((await call({kind: "read", generation})).content);
+  expect((await click(0)).isError).toBe(true);
+  expect(clicked).toEqual(["Sales", "Sales", "Company"]);
+  expect(tools.finish("done").partial).toBe(true);
+});
+
+test("editor activation follows the launched document through startup and placement without repeating input", () => {
+  const script = String.raw`
+import contextlib, io, json, subprocess, sys, types
+from unittest.mock import patch
+program=sys.stdin.read()
+note='Note-ab12cd34.txt'
+for scenario,expected in [('remapped','ready'),('other','draft_unfocused'),('missing','unknown'),('exited','unknown'),
+                          ('slow','ready'),('lost_activation','ready'),('never_visible','unknown')]:
+    child=types.SimpleNamespace(pid=21,poll=lambda:0 if scenario=='exited' else None)
+    activations=[]
+    snapshots=0
+    def run(args,**kw):
+        global snapshots
+        if args==('wmctrl','-lp'):
+            snapshots+=1
+            if scenario=='never_visible' or (scenario=='slow' and snapshots<=2):
+                raise subprocess.TimeoutExpired(args,kw['timeout'])
+            rows=['0x1 0 10 vm ~/'+note+' - Mousepad','0x2 0 21 vm ~/'+note+'.bak - Mousepad']
+            if snapshots==2:rows.append('0x3 0 21 vm Loading')
+            if snapshots>=3 and scenario!='missing':
+                rows.append(('0x4' if snapshots==3 else '0x5')+' 0 21 vm ~/'+note+' - Mousepad')
+            value='\n'.join(rows)
+        elif args[:2]==('wmctrl','-ia'):
+            activations.append(args[2])
+            if scenario=='lost_activation':raise subprocess.TimeoutExpired(args,kw['timeout'])
+            value=''
+        elif args==('xdotool','getactivewindow'):value='1' if scenario=='other' else '4' if scenario=='slow' else '5'
+        else:raise AssertionError(args)
+        return types.SimpleNamespace(stdout=value.encode())
+    stream=io.StringIO()
+    stream.name='/var/lib/jit-desktop/'+note
+    result=io.StringIO()
+    with patch('os.chdir'),patch('os.access',return_value=True),patch('os.readlink',return_value='/usr/bin/mousepad'),patch('time.sleep'),patch('tempfile.NamedTemporaryFile',return_value=stream),patch('subprocess.Popen',return_value=child) as launch,patch('subprocess.run',side_effect=run),patch('sys.stdin',io.StringIO(json.dumps(dict(app='editor',action='open',draft='Sample')))),contextlib.redirect_stdout(result):
+        exec(program,{})
+    assert result.getvalue().strip()==expected,(scenario,result.getvalue())
+    assert launch.call_count==1
+    assert activations==([] if expected=='unknown' or scenario=='slow' else ['0x4']),(scenario,activations)
+`;
+  const result = spawnSync("python3", ["-I", "-c", script], { input: nativeAppProgram, encoding: "utf8" });
+  expect({ status: result.status, error: result.stderr }).toEqual({ status: 0, error: "" });
+});
+
+test("a verified draft with unconfirmed focus reports a partial result and is never opened twice", async () => {
+  let launches=0;
+  const {f,offers} = await chatFixture(undefined,{tune(options) {
+    const screen=()=>({async unavailable(){return null;},async capture(){return new Uint8Array(64);},async send(){}});
+    return {...options, computers:{idleStopMs:1800000,sweepMs:0},
+      screen:{stream:async()=>browserStream(),async native(_,task,check) {
+        check();
+        expect(task.draft).toBe("Focus probe");
+        launches++;
+        return "draft_unfocused" as const;
+      }},
+      vm:{...options.vm,managers:new Map([...options.vm.managers].map(([id,manager])=>[id,Object.assign(manager,{screen})]))},
+      codexChat:{...options.codexChat!,assistant:{reader:{lookup:async()=>null},fileResource:"computer",workspaceReady:()=>true}}};
+  }});
+  try {
+    const note=await f.chat('Open text editor and type "Focus probe"',"focuspartial");
+    expect(note).toMatchObject({state:"completed",code:"partial_result",toolCalls:1});
+    expect(note.result).toContain("keyboard focus");
+    const evidence=JSON.stringify(f.service.conversation.store.evidence(note.receipt.requestId));
+    expect(evidence).toContain("draftOpened");
+    expect(evidence).not.toContain("Focus probe");
+    expect(offers).toHaveLength(0);
+    expect(launches).toBe(1);
+  } finally {await f.close();}
 });

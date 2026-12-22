@@ -249,3 +249,63 @@ test("rebased Web ports consume real memory and preserve clarification, cursor a
   expect(await (await get("/memory")).text()).toContain("I prefer detailed replies.");
   expect(f.app.view(f.f.f.owner, request.requestId)).toMatchObject({ result: null, code: "memory_context_stale" });
 });
+
+test("a repeated personal screen lesson stays private and does not create its own ancestry", () => {
+  const f = teamMemoryFixture();
+  cleanup.push(() => f.cleanup());
+  const scope = { kind: "bot" as const, botId: "bot", origin: "s15" as const };
+  f.retention = () => scope;
+  const actor = f.actors.get(f.context())!;
+  const work = { actor, authority: f.f.service.work.guard(actor) };
+  const memory = createConversationMemory(f.memory);
+  const method = "The screen change was unconfirmed. Check the latest frame before considering another input.";
+  for (const id of ["first_view", "second_view", "third_view"]) {
+    const input = command("Check the latest screen change.");
+    const packet = memory.prepare(work, {
+      harnessStage: "verification", command: input, interpretationRequest: input,
+      receipt: { rootRequestId: id, conversationId: input.conversationId, receivedAt: f.f.now },
+      intent: { instruction: input.text }, research: { desktop: true },
+    } as Parameters<typeof memory.prepare>[1]);
+    expect(JSON.parse(packet.section).claims).toHaveLength(id === "first_view" ? 0 : 1);
+    memory.guard(work, id);
+    memory.complete(work, id, "Partial result.", method);
+    memory.release(id);
+  }
+  const lessons = f.memory.view(f.f.owner).claims.filter(c => c.text === method);
+  expect(lessons).toHaveLength(1);
+  expect(lessons[0]!.provenance.scope).toEqual(scope);
+  f.producerLive = false;
+  expect(() => memory.guard(work, "third_view")).toThrow("memory_context_stale");
+});
+
+test("personal native and CLI shortcuts enforce the computer projection even without a model stage", () => {
+  const f = teamMemoryFixture();
+  cleanup.push(() => f.cleanup());
+  const scope = { kind: "bot" as const, botId: "bot", origin: "s15" as const };
+  f.retention = () => scope;
+  const actor = f.actors.get(f.context())!;
+  const work = { actor, authority: f.f.service.work.guard(actor) };
+  const memory = createConversationMemory(f.memory);
+  function prepare(id: string, desktop: boolean, personal: boolean) {
+    const input = command("Check screen and VM file verification.");
+    const packet = memory.prepare(work, {
+      command: input, interpretationRequest: input,
+      receipt: { contract: "s15-conversation-receipt/v1", requestId: id, rootRequestId: id, conversationId: input.conversationId, receivedAt: f.f.now },
+      intent: { kind: "execute", subject: null, instruction: input.text },
+      research: { report: false, ...(desktop ? { desktop: true } : { workspace: "execute" }) },
+    } as Parameters<typeof memory.prepare>[1], { receivedAt: f.f.now, ...(personal ? { personalAssistant: true } : {}) });
+    return JSON.parse(packet.section).claims.map((claim: { text: string }) => claim.text);
+  }
+  const other = "Check screen and VM file verification for another project.";
+  const method = "The screen change was unconfirmed. Check the latest frame before considering another input.";
+  prepare("seed", true, true);
+  memory.complete(work, "seed", "Earlier result.", other);
+  prepare("screen", true, true);
+  memory.complete(work, "screen", "Partial result.", method);
+  expect(prepare("shortcut", true, true)).toEqual([method]);
+  expect(prepare("terminal", false, true)).toEqual([]);
+  expect(prepare("legacy", true, false)).toContain(other);
+  memory.guard(work, "shortcut");
+  f.producerLive = false;
+  expect(() => memory.guard(work, "shortcut")).toThrow("memory_context_stale");
+});

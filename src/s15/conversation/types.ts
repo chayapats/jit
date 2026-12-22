@@ -104,7 +104,7 @@ export interface ConversationPolicy<OwnerActor, WorkContext> {
     | { state: "held"; code: string };
   /** Synchronous idempotent admission under current policy. Reads is a trusted accepted-image count
    * for capacity calculation, not model input, new permission or an override of the owner ceiling. */
-  admit(actor: OwnerActor, request: ConversationCommand, intent: ConversationIntent, reads?: { imageInputs: number; /** AUTH16-01: true only for a live owner message (not a routine occurrence). */ ownerMessage?: boolean;
+  admit(actor: OwnerActor, request: ConversationCommand, intent: ConversationIntent, reads?: { imageInputs: number; workingScreen?: boolean; /** AUTH16-01: true only for a live owner message (not a routine occurrence). */ ownerMessage?: boolean;
     /** DELEG16-01: the finite slice a delegated child was charged to its parent; it caps the child's own limits. */ delegation?: { modelCalls: number; toolCalls: number; /** A temporary worker's parent route. */ selection?: import("../policy").Selection } }):
     | { state: "admitted"; authority: ConversationAuthority }
     | { state: "held" | "proposed"; code: string };
@@ -131,9 +131,11 @@ export interface ConversationTool {
 }
 /** Work-scoped VM/broker session. Its tools must guard actual I/O after waits and retain their own effect claims. */
 export interface ConversationTools {
+  /** Optional placement snapshot for the first owner-bound S16 navigation only. */
+  initialBrowserGeneration?: number;
   /** Optional host-only dispatcher bound to this exact enrolled guest. Never in the provider catalog. */
   visual?: import("../../s16/assistant/computer-use").VisualPort;
-  native?(task: import("../../s16/assistant/native").NativeTask): Promise<void>;
+  native?(task: import("../../s16/assistant/native").NativeTask): Promise<void | "draft_unfocused">;
   tools: readonly ConversationTool[];
   /** Host-observed routine handoff; model text and tool-result JSON cannot set this hold. */
   completionHold?(): string | null;
@@ -194,8 +196,17 @@ export interface ConversationRequest {
   screenOutcomeCards?: string[];
   /** CONT16-01: fresh request/attempt under the original work authority, affinity and charged allowance. */
   computerContinuation?: ConversationComputerContinuation;
+  /** Finite diagnostic markers only. Never record a prompt, remote identifier or provider error. */
+  harnessStage?: HarnessStage;
+  harnessTiming?: import("../../s16/assistant/timing").HarnessTiming;
+  /** Public scalar rows only, under this published request's memory lineage. */
+  parameters?: import("../../s16/assistant/analysis-context").ParametersState;
+  publicTable?: import("../../s16/assistant/series").PublicTable;
+  launchRetries?: number;
+  /** The specific observation verified by the host. Never a judgment of overall task correctness. */
+  checks?: HarnessCheck[];
   /** The research profile also depends on current DATA15 observations when file memory is off. */
-  research?: { report: boolean; desktop?: true; workspace?: "inspect" | "execute" };
+  research?: { report: boolean; desktop?: true; mixed?: true; computer?: import("../../s16/assistant/computer-plan").ComputerPlan; workspace?: "inspect" | "execute" };
   fileInputs?: FileReceipt[];
   /** Frozen ingress semantics; enabling memory later never promotes previously accepted file work. */
   fileMemory?: "s16-file-memory/v1";
@@ -221,12 +232,14 @@ export interface ConversationRequest {
 export interface ConversationMemoryPort<WorkContext> {
   fileContract?: "s16-file-memory/v1";
   dataContract?: "s16-data-memory/v1";
-  prepare(work: WorkContext, request: ConversationRequest, ingress?: { receivedAt: number; priorRequests?: readonly ConversationRequest[] }): { section: string; retained: NonNullable<ConversationRequest["memory"]>["retained"] };
+  prepare(work: WorkContext, request: ConversationRequest, ingress?: { receivedAt: number; personalAssistant?: true; priorRequests?: readonly ConversationRequest[] }): { section: string; retained: NonNullable<ConversationRequest["memory"]>["retained"] };
   guard(work: WorkContext, requestId: string): void;
   observe?(work: WorkContext, request: ConversationRequest, evidence: ConversationEvidence, observations?: readonly ConversationEvidence[]): NonNullable<ConversationRequest["memory"]>["retained"];
-  complete(work: WorkContext, requestId: string, text: string): NonNullable<ConversationRequest["memory"]>["retained"] | void;
+  complete(work: WorkContext, requestId: string, text: string, method?: string): NonNullable<ConversationRequest["memory"]>["retained"] | void;
   artifacts?(work: WorkContext, requestId: string, artifacts: readonly FileArtifact[]): void;
   allowHistory(requestId: string, originalText: string): boolean;
+  /** Pure preflight on the narrower work actor, before any selected history enters the work turn. */
+  canCarry?(work: WorkContext, requestId: string): boolean;
   history?(work: WorkContext, requestId: string, originalText: string): boolean;
   guardDataHistory?(work: WorkContext, fragments: readonly { id: string; text: string }[]): import("../policy").Ref[];
   guardHistory?(work: WorkContext, fragments: readonly { id: string; text: string }[]): FileSourcePin[];
@@ -237,8 +250,15 @@ export interface ResearchTools extends ConversationTools {
   /** Optional exact desktop operation. Call only via the admitted, receipt-recording tool. */
   localDesktop?(call: (args: Record<string, unknown>) => Promise<string>): Promise<void>;
   bind(guard: () => void): void;
+  /** Remaining per-turn allowance after registration and prompt, before any screen operations. */
+  screenBudget?(calls: number, bytes: number, remainingMs: () => number): void;
   /** Only validated, selected pixels may accompany a tool response. */
   images(): readonly string[];
+  /** Only queried after finish, before the guarded publication commit. */
+  checks?(): HarnessCheck[];
+  /** Optional owner-named target for the already admitted write and read tools. */
+  csvOutput?: string;
+  snapshot?(): import("../../s16/assistant/series").PublicTable | undefined;
   /** Host-generated results cite actual observations and distinguish held and failed effects. */
   finish(raw: string): { text: string; partial: boolean; excerptStart?: number };
   effectsKnown(): boolean;
@@ -253,8 +273,16 @@ export interface ResearchPort<WorkContext> {
   requiresEvidence(text: string): boolean;
   guard(work: WorkContext): void;
   open(work: WorkContext, request: ConversationRequest, input: Parameters<ConversationToolPort<WorkContext>["open"]>[1],
-    observe: (evidence: ConversationEvidence) => void): Promise<ResearchTools>;
+    observe: (evidence: ConversationEvidence) => void,
+    analysis?: import("../../s16/assistant/analysis-context").AnalysisContext): Promise<ResearchTools>;
 }
+
+/** Closed vocabulary for concrete evidence, independent of model-authored answer text. */
+export type HarnessCheck = "python_exit" | "command_exit" | "test_exit" | "file_readback" | "artifact_readback" | "page_observed" |
+  "screen_change" | "exact_quotes" | "cited_figures" | "decimal_comparison" | "dated_quote";
+
+/** Last boundary reached before a hold, process loss or publication. */
+export type HarnessStage = "sources" | "launch" | "handshake" | "turn_ack" | "response" | "tool" | "settlement" | "verification" | "publication";
 
 /** Separately admitted interpretation and work on the protected provider. */
 export interface ConversationHarness<WorkContext> {
@@ -262,6 +290,8 @@ export interface ConversationHarness<WorkContext> {
   /** Direct replies cannot acquire work resources, even when a model proposes an action. */
   readonly assistant?: boolean;
   workspaceReady?(): boolean;
+  /** Isolated interpretation is available on the enrolled assistant with a working screen. */
+  readonly computerRouting?: boolean;
   /** Optional, read-only tools for an enrolled direct answer. No work resources or VM lease. */
   publicTools?(message: string): import("../../s16/assistant/public-tools").PublicTools | undefined;
   /** Borrow only the live parent's admitted reads. Child calls still pass through CHAT's own journal. */
@@ -276,11 +306,16 @@ export interface ConversationHarness<WorkContext> {
     guard(payload: string): void;
     /** Waits while the owner holds this work. Await it before a provider turn starts. */
     resume?(): Promise<void>;
+    transportEvent?(event: import("../../s16/harness/codex").TransportEvent): void;
+    stage?(value: HarnessStage, retry?: boolean): void;
+    computerSelection?: true;
     previousPin?: string | undefined;
+    previousAnalysis?: Omit<import("../../s16/assistant/analysis-context").AnalysisContext,"table">;
+    priorTable?: ReturnType<typeof import("../../s16/assistant/continuity").previousTable>;
     continuationSection?: string | undefined;
     screenOutcomes?: readonly import("../../s16/computers/needs-you-types").ComputerScreenOutcome[] | undefined;
     tools?: { definitions: readonly ToolDefinition[]; research?: ResearchTools; public?: import("../../s16/assistant/public-tools").PublicTools };
-  }): Promise<{ text: string; pin: string; publish(write: () => undefined): Promise<void> }>;
+  }): Promise<{ text: string; pin: string; partial?: boolean; checks?: HarnessCheck[]; publish(write: () => undefined): Promise<void> }>;
 }
 
 export interface ConversationOptions<OwnerActor, WorkContext> {

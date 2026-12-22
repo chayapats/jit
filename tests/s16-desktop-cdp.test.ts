@@ -90,7 +90,7 @@ describe("fixed desktop programs (real subprocesses, stub child)", () => {
     expect(qemuDesktopProvisioning).toContain("ExecStartPre=+/usr/bin/install -d -m 0700 -o jit-desktop -g jit-desktop /run/jit-desktop");
     expect(qemuDesktopProvisioning).toContain("put(L+'/cdp-relay',RELAY,0o755);put(L+'/cdp-attach',ATTACH,0o755)");
     expect(qemuDesktopProvisioning).toContain("/cdp-relay @B@/chrome");expect(qemuDesktopProvisioning).toContain("</dev/null");
-    expect(qemuDesktopReadyKey).toBe(`${qemuDesktopBrowser.version}+session.cdp-2`);
+    expect(qemuDesktopReadyKey).toBe(`${qemuDesktopBrowser.version}+session.cdp-4`);
     expect(desktopCdpRelay).not.toContain("remote-debugging-port");expect(desktopCdpRelay).toContain("--remote-debugging-pipe");
     expect(qemuDesktopProvisioning.indexOf("if not os.path.isfile(B+'/chrome'):")).toBeLessThan(qemuDesktopProvisioning.indexOf("'curl'"));
   });

@@ -9,13 +9,15 @@ import type { HarnessEvent, HarnessSession } from "../src/s16/harness/session";
 
 const active = new Set<ChildProcessWithoutNullStreams>();
 afterEach(() => { for (const child of active) child.kill("SIGKILL"); });
-function open(scenario: string, timeoutMs = 5000, signal = new AbortController().signal) {
+function open(scenario: string, timeoutMs = 5000, signal = new AbortController().signal, startupMs?: number, events?: string[]) {
   const child = spawn(process.execPath, [join(import.meta.dir, "fixtures/h16-stdio.ts"), scenario],
     { stdio: "pipe", env: {}, cwd: import.meta.dir });
   active.add(child);
   child.on("close", () => active.delete(child));
   return openCodexSession({ child, instanceId: "service", attemptId: "work", cwd: "/sandbox", userId: "user",
-    model: "fixture-model", timeoutMs, signal });
+    ...(scenario.startsWith("screen-") ? {connection:{accountId:"test",home:"/test",plan:"plus",effort:"high"},tools:[{name:"computer_use",description:"Observe a fixture",inputSchema:{}}]} : {}),
+    ...(events ? {transportEvent:(event:string)=>events.push(event)} : {}),
+    model: "fixture-model", timeoutMs, signal, ...(startupMs ? { startupMs } : {}) });
 }
 async function collect(session: HarnessSession) {
   const events: HarnessEvent[] = [];
@@ -112,6 +114,16 @@ test("a lost response is never replayed or reported as successful", async () => 
   await session.close();
 });
 
+test("opaque protocol rejection categories preserve the unknown-outcome fence", async () => {
+  for (const [mode, failure] of [
+    ["wrong-thread", "protocol_identity"], ["wrong-turn", "protocol_terminal"], ["unsupported", "protocol_callback"],
+  ] as const) {
+    const codes: string[] = [];
+    await expect(lose(await open(mode,5000,undefined,undefined,codes))).rejects.toThrow("harness_outcome_unknown");
+    expect(codes).toEqual([failure]);
+  }
+});
+
 test("invalid or lost frames after write are uncertain, including an unconsumed event backlog", async () => {
   for (const mode of ["duplicate", "lost-start", "eof", "wrong-thread", "wrong-turn", "unsupported", "reroute"]) {
     await expect(lose(await open(mode))).rejects.toThrow("harness_outcome_unknown");
@@ -158,4 +170,51 @@ test("a burst of short Unicode deltas preserves exact message boundaries and byt
     expect(text.filter(event => event.itemId === "answer").map(event => event.delta).join("")).toBe("café ".repeat(240));
     expect(events.map(e => e.sequence)).toEqual(events.map((_, i) => i + 1));
   } finally { await session.close(); }
+});
+
+test("assistant startup deadlines independently fence stalled negotiation and a missing turn acknowledgement", async () => {
+  await expect(open("hang", 30000, undefined, 100)).rejects.toThrow("harness_unavailable");
+  const session = await open("blocked-start", 30000, undefined, 700);
+  try {
+    await expect(session.startTurn("hello")).rejects.toThrow();
+    await expect(session.startTurn("hello")).rejects.toThrow("turn_refused");
+  } finally { await session.close(); }
+  expect(active.size).toBe(0);
+}, 5000);
+
+test("a native reconnect keeps a single acknowledged turn and never dispatches the observation again", async () => {
+  const signals: string[] = [];
+  const session = await open("screen-read",5000,undefined,undefined,signals);
+  await session.startTurn("hello");
+  const events: string[] = [];
+  for await (const event of session.events) {
+    events.push(event.type);
+    if (event.type === "tool") session.toolResult!(event.call,"observed",true);
+  }
+  await session.close();
+  expect(events).toEqual(["started","tool","reconnecting","text","terminal"]);
+  expect(signals).toEqual(["reconnecting"]);
+});
+
+test("only the enrolled matching turn can accept an explicit transient retry before input", async () => {
+  const codes: string[] = [];
+  const ok = await open("retry-ok",5000,undefined,undefined,codes);
+  await ok.startTurn("hello");
+  expect((await collect(ok)).map(e=>e.type)).toEqual(["started","reconnecting","text","terminal"]);
+  await ok.close();
+  expect(codes).toEqual(["reconnecting"]);
+  await expect(lose(await open("retry-ok"))).rejects.toThrow("harness_outcome_unknown");
+  for (const mode of ["retry-wrong","retry-false","retry-quota","retry-denied","screen-pending","screen-input"]) {
+    const reasons: string[] = [];
+    const session = await open(mode,5000,undefined,undefined,reasons);
+    const run = async () => {
+      await session.startTurn("hello");
+      for await (const e of session.events) {
+        if (e.type === "tool" && mode === "screen-input") session.toolResult!(e.call,"sent",true);
+      }
+    };
+    await expect(run()).rejects.toThrow("harness_outcome_unknown");
+    await session.close();
+    expect(reasons).toEqual(["provider_error"]);
+  }
 });
