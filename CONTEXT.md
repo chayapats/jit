@@ -181,7 +181,7 @@ The opt-in S15 TEAM/MEM implementation now retains relevant sourced subsets auto
 
 **Unknown effect:** An external action whose outcome cannot yet be determined. It is reconcile-only and never a reason to blindly retry.
 
-**Auth route:** The selected provider identity/billing path, with model selection kept separate. S15 may choose model/effort within approved route/model policy and budget while honoring pins and recording choices. New providers, account changes and new billing require owner approval. S14 retains its exact selected-route/model behavior without silent fallback.
+**Auth route:** The selected provider identity/billing path, with model selection kept separate. S15 may choose model/effort within approved route/model policy and budget while honoring pins and recording choices. New providers, account changes and new billing require owner approval. In S16 the owner chooses between ChatGPT and Claude, and Jit never moves work from one to the other ([ADR 0150](docs/adr/0150-claude-harness-on-an-owner-plan.md)). S14 retains its exact selected-route/model behavior without silent fallback.
 
 **Configured access:** A local credential/endpoint setting without proof of live readiness. It is not verified support.
 

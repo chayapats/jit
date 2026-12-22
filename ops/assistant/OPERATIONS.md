@@ -86,6 +86,11 @@ code after `Claude is off:`.
 pastes the one-time code into the card. Jit never asks for a password, an API key or a token. Never copy a sign-in
 from another computer.
 
+**Allow Jit to use Claude.** The sign-in alone sends no work to Anthropic. Turn on Jit's tools with ChatGPT first,
+because Claude works under the same rules. Then press **Allow Jit to use Claude** in the Claude card. After that,
+Claude is a choice in the model picker of a chat, for a Bot and for a routine. Existing chats, Bots and routines
+keep their model. Another Claude account needs its own press.
+
 **What the process can reach.** It has an empty root, one writable folder and a proxy that allows
 `api.anthropic.com`, `claude.ai` and `platform.claude.com`. The writable folder is
 `PROFILES/jit-claude-INSTALLATION/private`. Claude Code keeps its session there. Codex, the working computer, the
@@ -94,6 +99,11 @@ browser and Jit's tools do not receive this folder. Recovery points do not inclu
 **Upgrade and roll back.** Prepare the version that the next release needs before `update`, with the `jit` of that
 new release. Each version has its own folder, so a rollback finds the earlier pair. The sign-in stays in PROFILES
 and serves both. If the needed version is absent, Claude stays off and the rest of Jit works.
+
+After the owner has pressed **Allow Jit to use Claude**, do not go back to a release that lacks this button. Every
+new message there is held with `authority_revoked`, on ChatGPT too, and that release cannot repair it. If a routine
+stores a model, the older release does not start. In both cases, return to a release that has the button.
+[ADR 0150](../../docs/adr/0150-claude-harness-on-an-owner-plan.md#going-back-to-an-earlier-release) has the details.
 
 **Recover.** After a restart, Jit checks the kept sign-in by itself. If the card says that Claude is signed out,
 connect again in the card. If the profile folder is lost, the card starts from the beginning.
@@ -162,8 +172,8 @@ By default senders must reach the private origin. To make only signed routine
 deliveries public, follow [the tunnel guide](tunnel/README.md). The optional receiver
 binds a separate loopback port with no route to the owner application.
 Legacy manual sources retain their original behavior. Use a release that supports
-routine ledger format 3 after saving an automatic schedule and format 4 after enabling
-an automatic source. Do not repeat an uncertain external action.
+routine ledger format 3 after saving an automatic schedule, format 4 after enabling
+an automatic source and format 5 after saving a model in a routine. Do not repeat an uncertain external action.
 
 The first service start on this release records a private writer binding
 in trial. Upgrade in place on the original host. A changed machine ID or
