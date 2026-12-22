@@ -88,6 +88,45 @@ test("stop during child execution fences late results and restart cannot retry t
   expect(charges(f.directory)).toMatchObject([{ publication: "none" }]);
 });
 
+test("a pause during child execution holds both results until the owner resumes", async () => {
+  const { f, config, script, hold, replies } = await setup([{ to: target, task: "Pause" }]);
+  const entered = Promise.withResolvers<void>();
+  let gate: ReturnType<typeof hold>;
+  script.after = async count => {
+    if (count === 2) { gate = hold(); void gate.entered.promise.then(entered.resolve); }
+  };
+  const pending = f.chat("Read the plan", "paused");
+  await entered.promise;
+  expect(f.service.conversation.controlWork(f.owner, "paused", true, 0).state).toBe("settling");
+  const exited = config.exited;
+  gate!.release.resolve();
+  while (config.exited === exited) await Bun.sleep(1);
+  await Bun.sleep(20);
+  expect(replies).toHaveLength(2);
+  expect(f.service.conversation.view(f.owner, "paused")).toMatchObject({ state: "running", code: null, result: null });
+  f.service.conversation.controlWork(f.owner, "paused", false, 1);
+  expect(await pending).toMatchObject({ state: "completed", code: null });
+  expect(config.launches).toBe(3);
+  expect(charges(f.directory)).toEqual([{ publication: "published", state: "settled" }]);
+});
+
+test("a pause between two tool calls starts neither the next tool nor a second turn", async () => {
+  const { f, config, script, replies } = await setup([{ to: target, task: "Check" }]);
+  const reached = Promise.withResolvers<void>();
+  script.after = async count => {
+    if (count === 1) { f.service.conversation.controlWork(f.owner, "paused", true, 0); reached.resolve(); }
+  };
+  const pending = f.chat("Read the plan", "paused");
+  await reached.promise;
+  await Bun.sleep(20);
+  expect(replies).toHaveLength(1);
+  expect(f.service.conversation.view(f.owner, "paused")).toMatchObject({ state: "running", code: null });
+  f.service.conversation.controlWork(f.owner, "paused", false, 1);
+  expect(await pending).toMatchObject({ state: "completed", code: null });
+  expect(replies).toHaveLength(3);
+  expect(config.launches).toBe(3);
+});
+
 test("withdrawal while the child is running fences both publications", async () => {
   const { f, script, hold } = await setup([{ to: target, task: "Check" }]);
   script.after = async count => {
