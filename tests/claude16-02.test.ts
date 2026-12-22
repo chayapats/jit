@@ -10,6 +10,9 @@ import { claudeLaunch, type ClaudeTurn } from "../src/s16/harness/claude";
 import type { ClaudeAccount } from "../src/s16/harness/claude-account";
 import { claudeEnvironment, claudeVersion, type ClaudeLaunch } from "../src/s16/harness/claude-launch";
 import { loadClaudeSdk } from "../src/s16/harness/claude-sdk";
+import { computerSchema, interpretationSchema } from "../src/s16/harness/codex";
+import { described } from "../src/s16/harness/provider";
+import { modelName } from "../src/s16/connections/runtime";
 import { createS16ClientHandler } from "../src/s16/http";
 import { scriptedClaude } from "./fixtures/claude-account";
 import { installClaudeSdk } from "./fixtures/claude-sdk";
@@ -36,6 +39,48 @@ test("the launcher starts only the reviewed sign-in commands and turns", () => {
     { ...next, args: next.args.map(arg => arg === "--tools=" ? "--tools=Bash" : arg) }, { ...next, args: next.args.map(arg => arg.startsWith("--model=") ? "--model=opus" : arg) },
     { ...next, env: { ...next.env, HTTPS_PROXY: "http://example.com" } }, claudeLaunch({ ...turn, home: "/providers/other" })])
     expect(claudeLaunchAllowed(spec)).toBe(false);
+});
+
+test("a turn with a fixed answer shape starts only with one schema, in its own place and without tools", () => {
+  for (const reviewed of [interpretationSchema, computerSchema]) {
+    const schema = JSON.stringify(reviewed), flag = "--json-schema=" + schema, spec = claudeLaunch({ ...turn, maxTurns: 4, schema });
+    const at = spec.args.indexOf(flag), before = spec.args.slice(0, at), after = spec.args.slice(at + 1), allowed = (args: string[]) => claudeLaunchAllowed({ ...spec, args });
+    expect(at).toBeGreaterThan(0);
+    expect(claudeLaunchAllowed(spec)).toBe(true);
+    // A second schema, equal or not, before or after the first one.
+    for (const other of [flag, '--json-schema={"type":"object"}', "--json-schema="])
+      for (const args of [[...before, flag, other, ...after], [...before, other, flag, ...after], [...spec.args, other]]) expect(allowed(args)).toBe(false);
+    // The flag in any other place, or its value as a separate argument.
+    for (let place = 0; place <= before.length + after.length; place++) {
+      const rest = [...before, ...after];
+      expect(allowed([...rest.slice(0, place), flag, ...rest.slice(place)])).toBe(place === at);
+    }
+    expect(allowed([...before, "--json-schema", schema, ...after])).toBe(false);
+    // One more argument anywhere, a tool, or an answer shape that Jit does not use.
+    for (let place = 0; place <= spec.args.length; place++) expect(allowed([...spec.args.slice(0, place), "--verbose", ...spec.args.slice(place)])).toBe(false);
+    expect(allowed([...before, flag, "--allowedTools=mcp__jit", ...after])).toBe(false);
+    for (const value of ["", "null", "{", '{"type":"array"}', '{"type":"object"}', JSON.stringify({ ...reviewed, additionalProperties: true }), " " + schema, JSON.stringify(reviewed, null, 1), JSON.stringify({ ...reviewed, title: "x".repeat(4096) })])
+      expect(allowed([...before, "--json-schema=" + value, ...after])).toBe(false);
+  }
+  expect(() => claudeLaunch({ ...turn, tools: [lookup], schema: JSON.stringify(computerSchema) })).toThrow("claude_unavailable");
+});
+
+test("every connected tool fits Claude Code's limits for a name and a description", () => {
+  const long = "create_pull_request_review_comment_with_suggested_change", names = ["_a", "_b"].map(end => modelName("work_tracker_app_abcd__", long + end));
+  expect(new Set(names).size).toBe(2);
+  const schema = { type: "object", properties: {}, description: "Own text" };
+  for (const text of ["word ".repeat(600).trim(), "คำอธิบาย".repeat(400), "x".repeat(3000), "😀".repeat(700)]) {
+    const tools = names.map(name => described({ name, description: text, inputSchema: schema }));
+    expect(() => claudeLaunch({ ...turn, tools: tools as never })).not.toThrow();
+    const { description, inputSchema } = tools[0]! as { description: string; inputSchema: { description: string } };
+    expect(Buffer.byteLength(description)).toBeLessThanOrEqual(2048);
+    // Nothing is lost, and the schema keeps its own text.
+    const [head] = description.split(" (The input schema"), [rest, own] = inputSchema.description.split("\n\n");
+    expect((head! + rest!).replaceAll(" ", "")).toBe(text.replaceAll(" ", ""));
+    expect(own).toBe("Own text");
+  }
+  const short = { name: "a", description: "Short", inputSchema: schema };
+  expect(described(short)).toBe(short);
 });
 
 test("a host without Claude keeps it off, and a different or changed copy names the needed version", async () => {

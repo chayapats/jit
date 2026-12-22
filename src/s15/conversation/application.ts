@@ -365,7 +365,7 @@ export class ConversationApplication<OwnerActor, WorkContext> {
         const decision = this.options.policy.prepareInterpretation(actor, selectionInput, !!request.routine);
         this.owner(actor, request);
         if (decision.state === "admitted") {
-          // A routine's own review names its provider and this conversation's history.
+          // A routine never carries messages to another provider. See `interpretationContext`.
           if (!request.routine) this.#checkRecipient(input, decision.authority.route.provider, !!group);
           if (!decision.purposes.length || decision.purposes.length > 64) throw new AppError("outside_scope");
           if (decision.resources.length > 64) throw new AppError("outside_scope");
@@ -394,13 +394,15 @@ export class ConversationApplication<OwnerActor, WorkContext> {
    * or sent. In a group each Bot has its own provider, so only the first use of a provider there asks.
    */
   #checkRecipient(input: ConversationCommand, provider: string, group: boolean): void {
-    if (input.reviewed === provider) return;
+    const providers = ["codex", "claude"];
+    if (input.reviewed === provider || !providers.includes(provider)) return;
     const used = "coalesce(json_extract(record_json,'$.authority.route.provider'),json_extract(record_json,'$.interpretation.authority.route.provider'))";
     const messages = "conversation_id=? AND json_type(record_json,'$.routine') IS NULL AND json_type(record_json,'$.delegation') IS NULL";
     const last = this.store.db.query<{ provider: string }, [string]>(`SELECT ${used} AS provider FROM requests WHERE ${messages} AND ${used} IS NOT NULL ORDER BY rowid DESC LIMIT 1`).get(input.conversationId);
-    if (!last || last.provider === provider) return;
+    if (!last || last.provider === provider || !providers.includes(last.provider)) return;
     if (group && this.store.db.query(`SELECT 1 FROM requests WHERE ${messages} AND ${used}=? LIMIT 1`).get(input.conversationId, provider)) return;
-    throw new AppError("recipient_review_required", 409);
+    // The code names the company, because in a group only the service knows which Bot would answer.
+    throw new AppError(provider === "claude" ? "anthropic_review_required" : "openai_review_required", 409);
   }
   /**
    * `s16-conversation-steer/v1` (CHAT16-02): authenticated owner text that steers one unfinished request of this
@@ -1471,9 +1473,12 @@ export class ConversationApplication<OwnerActor, WorkContext> {
     const prior = this.store.db.query<{ id: string; command_json: string }, [string, string, string]>(`SELECT r.id,c.command_json FROM commands c JOIN requests r ON r.id=c.root_id
       WHERE json_type(r.record_json,'$.computerContinuation') IS NULL AND r.conversation_id=? AND c.rowid<(SELECT rowid FROM commands WHERE id=?) AND r.id<>? ORDER BY c.rowid DESC LIMIT 8`).all(request.receipt.conversationId, request.interpretationRequest.requestId, request.receipt.rootRequestId);
     let predecessor: string | undefined, boundary = false;
+    const provider = (value: ConversationRequest) => (value.authority ?? value.interpretation?.authority)?.route.provider;
     for (const row of prior) {
       if (boundary) break;
       const value = this.store.request(row.id);
+      // CLAUDE16-03: nobody confirms a recipient at each run of a routine. It reads only what its own provider already had.
+      if (request.routine && provider(value) !== provider(request)) continue;
       boundary = !!this.options.harness?.assistant && freshTopic(value.command.text);
       if (value.owner.id !== request.owner.id || value.owner.generation !== request.owner.generation) continue;
       // Older file commands keep their frozen memory/history fence. New file-aware history is admitted

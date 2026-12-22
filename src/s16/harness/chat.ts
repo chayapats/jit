@@ -16,7 +16,7 @@ import type { ConversationPolicyWork } from "../../s15/conversation/policy-port"
 import type { ConversationHarness, ConversationTool, HarnessCheck } from "../../s15/conversation/types";
 import { content } from "../../s15/conversation/validation";
 import type { ApprovedModelRegistry, ApprovedModelRoute } from "../../s15/model/types";
-import type { Selection, WorkAuthority, WorkPort } from "../../s15/policy";
+import type { Ref, Selection, WorkAuthority, WorkPort } from "../../s15/policy";
 import { digest, equal, PolicyError } from "../../s15/policy/validation";
 import type { CodexAccount } from "./account";
 import type { CodexLoginHost } from "./account-protocol";
@@ -46,6 +46,8 @@ export interface CodexChatHost {
   hold?(selection: Selection): ModelHold | null;
   /** The same answer before automatic work spends a run, from a recent account report. */
   preflight?(selection: Selection): ModelHold | null;
+  /** Other providers that the owner can add to the same rules, whether or not their sign-in is present now. */
+  partners?: readonly { recipient: Ref; route: Ref }[];
   /** An explicitly adopted per-attempt ceiling for repository work, including repairs. */
   coding?: { limit: HarnessLimits };
   /** Separate ceilings for the parent, an isolated analyst and a helper borrowing approved reads. */

@@ -715,6 +715,7 @@ export function openPolicyService(options: T.PolicyOptions): T.S15PolicyService 
       const recipients = (list: T.Ref[]) => list.filter(r => !providers.some(x => v.equal(x.recipient, r))), selections = (list: T.Selection[]) => list.filter(s => !providers.some(x => v.equal(x.route, s.route)));
       return exempt(from, p, x => v.canonical({ ...x, revision: 0, recipients: recipients(x.recipients), selections: selections(x.selections), rules: x.rules.map(r => ({ ...r, recipients: recipients(r.recipients), selections: selections(r.selections) })) }));
     }); },
+    namesRecipient(recipient) { return tx(() => !!getPolicy()?.recipients.some(r => v.equal(r, recipient))); },
     subscriptionLimits() { return tx(() => clone(subscriptionBounds)); },
     close() { if (!closed) { closed = true; ledger.db.close(); } },
   };

@@ -152,6 +152,8 @@ export interface ControlPort {
   /** Current policy for a live work ID; protected owning adapters only. */ policyForWork(workId: string): StandingPolicy; settleRead(claimId: string, observation: Observation, resultHash: string | null): void; publishRead(actor: WorkActor, claimId: string): { observation: Observation; resultHash: string | null }; bindWork(workId: string): WorkActor; settleReservation(id: string, usage: Usage, transportSettled: boolean): void; publishable(actor: WorkActor, action: ActionRef): Observation; usage(): { charged: BudgetVector; unsettled: number }; /** Read-only host projection; never dispatches or rebinds a claim. */ reservations(workId?: string): Reservation[]; /** Configured technical limits, with no inferred monetary allowance. */ subscriptionLimits(): { concurrency: number; perWork: SubscriptionModels['perWork']; tools?: SubscriptionModels['tools'] } | null;
   /** CLAUDE16-03: true when every policy change since `revision` only added or removed these model providers. A routine or
    * another long-lived configuration then keeps its reviewed scope. An unusable current policy throws. */
-  modelProvidersOnly(revision: number, providers: readonly { recipient: Ref; route: Ref }[]): boolean; close(): void }
+  modelProvidersOnly(revision: number, providers: readonly { recipient: Ref; route: Ref }[]): boolean;
+  /** Whether the installed rules name this recipient, usable or not. It grants nothing. */
+  namesRecipient(recipient: Ref): boolean; close(): void }
 /** Explicit opt-in protected policy service. It does not select a runtime, migrate S14 or expose an unauthenticated network server. */
 export interface S15PolicyService { owner: OwnerPort; work: WorkPort; control: ControlPort }

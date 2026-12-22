@@ -1,5 +1,6 @@
 import { withGithubEditor } from './github/workspace';
 import { githubChat } from '../s16/harness/github';
+import { effortName, modelName } from '../s16/client/chat-models';
 import { codexApps } from "../s16/harness/apps";
 import { visualPort } from "../s16/assistant/computer-use";
 import { createResearchPort } from "../s16/harness/research";
@@ -414,7 +415,7 @@ export async function composeS15(options: S15CompositionOptions) {
       const unfinished = new Set(['queued', 'running', 'held', 'proposed']);
       bots = new BotDirectory<OwnerActor>({ groupContract: !!options.codexChat, path: join(root, 'bots.sqlite'), installationId: options.installationId, create: options.create || created.includes('bots.sqlite'), now: clockNow, policy,
         main: { bot: options.conversation.bot, selection: options.conversation.selection }, configured: id => options.catalogs.current('bot', id),
-        selections: owner => { const current = policy.owner.current(owner); return chatRegistry.list().filter(r => current?.selections.some(s => equal(s, r.selection))).map(r => ({ selection: structuredClone(r.selection), label: `${r.provider} · ${r.modelId} · ${r.selection.effort}` })); },
+        selections: owner => { const current = policy.owner.current(owner); return chatRegistry.list().filter(r => current?.selections.some(s => equal(s, r.selection))).map(r => ({ selection: structuredClone(r.selection), label: `${modelName(r.modelId)} · ${effortName(r.selection.effort)}` })); },
         resources: owner => { const current = policy.owner.current(owner); if (!current) return []; return team.resources(owner).resources.filter(item => item.active && current.resources.some(r => r.id === item.id)).map(item => ({ id: item.id, label: item.label, kind: item.kind })).sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0); },
         routes: () => chatRegistry.list().map(r => ({ selection: structuredClone(r.selection), provider: r.provider, modelId: r.modelId })),
         conversations: {
@@ -832,7 +833,8 @@ export async function composeS15(options: S15CompositionOptions) {
       }
       return [...models].map(([model, efforts]) => ({ model, efforts }));
     };
-    const partners = () => { const own = chatRegistry.current(options.conversation.selection)?.provider; return own ? [...new Map(chatRegistry.list().filter(r => r.provider !== own).map(r => [r.provider, { recipient: r.recipient, route: r.selection.route }] as const)).values()] : []; };
+    // Fixed, not read from the registry: a sign-in that is off at this start must not end a routine that never used it.
+    const partners = options.codexChat?.partners ?? [];
     const routines: RoutineService<OwnerActor> | undefined = options.routines ? new RoutineService<OwnerActor>({ requireOwnerStart: !!harness, automaticSchedules: !!harness?.assistant, automaticReactions: !!harness?.assistant, path: join(root, 'routines.sqlite'), installationId: options.installationId, create: options.create || created.includes('routines.sqlite'), keyPath: join(root, 'routine-hooks.key'), origin: options.origin, now: clockNow,
       principal: principalOf, owner: snapshot => channelOwner(snapshot, () => true),
       catalog: owner => {
@@ -841,7 +843,7 @@ export async function composeS15(options: S15CompositionOptions) {
         const purposes = current.purposes.filter(purpose => purpose.id !== current.interpretationPurpose?.id).map(purpose => ({ id: purpose.id, label: purpose.id, kind: null }));
         const resources = current.resources.filter(resource => labels.has(resource.id)).map(resource => ({ id: resource.id, label: labels.get(resource.id)!.label, kind: labels.get(resource.id)!.kind }));
         const workspace = resources.find(resource => resource.id === options.vm.resource.id) ?? resources[0];
-        return { models: routineModels(current.selections), sameScope: (revision: number) => { const providers = partners(); return !!providers.length && policy.control.modelProvidersOnly(revision, providers); }, policyRevision: current.revision, policyExpiresAt: Math.min(current.expiresAt, current.budget?.expiresAt ?? current.expiresAt), purposes, resources, defaults: purposes[0] && workspace ? { purposeId: purposes[0].id, resourceIds: [workspace.id], access: 'read' as const } : null };
+        return { models: routineModels(current.selections), sameScope: (revision: number) => !!partners.length && policy.control.modelProvidersOnly(revision, partners), policyRevision: current.revision, policyExpiresAt: Math.min(current.expiresAt, current.budget?.expiresAt ?? current.expiresAt), purposes, resources, defaults: purposes[0] && workspace ? { purposeId: purposes[0].id, resourceIds: [workspace.id], access: 'read' as const } : null };
       },
       ...(options.codexChat?.preflight ? { hold: (choice: import('../s16/client/chat-models').ChatChoice) => { const row = chosenRow(choice); return row ? options.codexChat!.preflight!(row.selection) : { code: 'route_unavailable' }; } } : {}),
       conversation: { submitRoutine: (actor, command, pin) => conversation.submitRoutine(actor, command, pin), row: (actor, id) => conversationRequestView(conversation, actor, id), stop: (actor, id) => conversation.stop(actor, id), saved: id => store.db.query('SELECT 1 FROM requests WHERE id=?').get(id) !== null },

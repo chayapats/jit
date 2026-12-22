@@ -61,7 +61,7 @@ export class RoutineService<Actor> {
   readonly #resubmit = new Set<string>();
   constructor(readonly options: RoutineServiceOptions<Actor>) {
     const formats = !options.requireOwnerStart ? [1] : !options.automaticSchedules ? [1, 2]
-      : options.automaticReactions ? [1, 2, 3, 4] : [1, 2, 3];
+      : options.automaticReactions ? [1, 2, 3, 4, 5] : [1, 2, 3];
     this.journal = new DurableJournal(options.path, options.installationId, options.create, 0x52543136, undefined, formats);
     this.#now = options.now ?? Date.now;
     this.#rate = new FixedWindowRate({ requests: routineLimits.hookRequests, windowMs: routineLimits.hookWindowMs }, this.#now);
@@ -105,12 +105,12 @@ export class RoutineService<Actor> {
     this.options.principal(actor);
     const catalog = this.options.catalog(actor), limits = { maxRuns: routineLimits.maxRuns, maxDays: routineLimits.maxDays, intervalMinutes: { ...scheduleLimits.intervalMinutes }, nameBytes: routineLimits.nameBytes, instructionBytes: routineLimits.instructionBytes };
     if (!catalog) return { contract: "s16-routine-options/v1", available: false, code: "policy_required", policyRevision: null, policyExpiresAt: null, purposes: [], resources: [], defaults: null, limits };
-    return { contract: "s16-routine-options/v1", available: !!catalog.purposes.length && !!catalog.resources.length, code: catalog.purposes.length && catalog.resources.length ? null : "policy_match_required", policyRevision: catalog.policyRevision, policyExpiresAt: catalog.policyExpiresAt, purposes: structuredClone(catalog.purposes), resources: structuredClone(catalog.resources), defaults: catalog.defaults ? structuredClone(catalog.defaults) : null, ...(catalog.models?.length ? { models: structuredClone(catalog.models) } : {}), limits };
+    return { contract: "s16-routine-options/v1", available: !!catalog.purposes.length && !!catalog.resources.length, code: catalog.purposes.length && catalog.resources.length ? null : "policy_match_required", policyRevision: catalog.policyRevision, policyExpiresAt: catalog.policyExpiresAt, purposes: structuredClone(catalog.purposes), resources: structuredClone(catalog.resources), defaults: catalog.defaults ? structuredClone(catalog.defaults) : null, ...(this.#automaticReactions && catalog.models?.length ? { models: structuredClone(catalog.models) } : {}), limits };
   }
   #choice(actor: Actor, raw: unknown): ChatChoice {
     keys(raw, ["model", "effort"]);
     const { model, effort } = raw as unknown as ChatChoice;
-    if (!this.options.catalog(actor)?.models?.some(item => item.model === model && item.efforts.includes(effort))) bad("route_unavailable", 409);
+    if (!this.#automaticReactions || !this.options.catalog(actor)?.models?.some(item => item.model === model && item.efforts.includes(effort))) bad("route_unavailable", 409);
     return { model, effort };
   }
   #hash(routine: Pick<Routine, "automaticSchedule" | "draft" | "policyRevision">, ownerGeneration: number): string {
@@ -215,6 +215,7 @@ export class RoutineService<Actor> {
         this.#stamp(3);
         routine.automaticSchedule = true;
       }
+      if (routine.draft.choice) this.#stamp(5);
       this.#saveRoutine(routine); return receipt(routine);
     }
     if (kind.startsWith("feed.")) return this.#feedCommand(owner, kind, raw);
@@ -272,6 +273,8 @@ export class RoutineService<Actor> {
         if (this.occurrences(routine.id).some(row => blocking.has(row.state) || this.#clarifiable(routine, row))) bad("routine_running", 409);
         const { choice: _previous, ...draft } = routine.draft;
         routine.draft = raw.choice === null ? draft : { ...draft, choice: this.#choice(actor, raw.choice) };
+        // An older reader ignores the choice, so it would send this work to another provider.
+        if (routine.draft.choice) this.#stamp(5);
         routine.proposalHash = this.#hash(routine, routine.owner.generation);
         for (const row of this.occurrences(routine.id, ["pending"])) if (this.#automatic(routine, row)) this.#release(row);
         bump(); return receipt(routine);
@@ -372,7 +375,7 @@ export class RoutineService<Actor> {
       return !row.reaction && (!routine.automaticSchedule || this.#clock(routine, row) === (kind === "schedule"));
     });
   }
-  #stamp(format: 2 | 3 | 4) {
+  #stamp(format: 2 | 3 | 4 | 5) {
     if (this.options.requireOwnerStart && this.journal.db.query<{ user_version: number }, []>("PRAGMA user_version").get()!.user_version < format)
       this.journal.db.exec(`PRAGMA user_version=${format}`);
   }
@@ -519,7 +522,7 @@ export class RoutineService<Actor> {
     const hold = routine.draft.choice && this.options.hold?.(routine.draft.choice);
     if (hold && hold.code !== "route_checking") bad(hold.code, 409);
   }
-  #release(row: RoutineOccurrence): void { row.code = null; delete row.heldUntil; this.#saveOccurrence(row); }
+  #release(row: RoutineOccurrence): void { row.code = null; delete row.heldUntil; delete row.askedAt; this.#saveOccurrence(row); }
   /**
    * CLAUDE16-03 (ADR 0150): check the account of the chosen model before a run is spent. While it holds, the occurrence
    * stays pending with the reason, and later instants or events join it. `skip` drops a clock occurrence that became
@@ -541,7 +544,7 @@ export class RoutineService<Actor> {
       }
       if (!hold) return;
       if (row.code === hold.code && row.heldUntil === hold.resetsAt) return;
-      if (ownerHolds.includes(hold.code) && !ownerHolds.includes(row.code ?? "")) { owner.attention++; this.#saveRoutine(owner); }
+      if (ownerHolds.includes(hold.code) && !ownerHolds.includes(row.code ?? "")) { owner.attention++; row.askedAt = this.now(); this.#saveRoutine(owner); }
       row.code = hold.code; delete row.heldUntil;
       if (hold.resetsAt) row.heldUntil = hold.resetsAt;
       this.#saveOccurrence(row);
@@ -578,7 +581,7 @@ export class RoutineService<Actor> {
     else if (occurrence.reaction) occurrence.start = { reaction: this.#reactionReceipt(routine, occurrence), revision: routine.revision };
     else occurrence.start = { schedule: routine.proposalHash, dueAt: occurrence.dueAt, revision: routine.revision };
     occurrence.code = null;
-    delete occurrence.heldUntil;
+    delete occurrence.heldUntil; delete occurrence.askedAt;
     occurrence.state = "dispatching";
     occurrence.dispatchedAt = this.now();
     occurrence.requestId = `ro_${occurrence.id.slice(3)}`;
@@ -749,6 +752,36 @@ export class RoutineService<Actor> {
       this.#saveRoutine(routine); this.#end(routine);
     }));
   }
+  /**
+   * CLAUDE16-03: the turn checks the account itself, so it can find a hold that the check before the run did not know
+   * yet. When the run did nothing else, it is given back and waits like any other held occurrence.
+   */
+  #returned(routine: Routine, occurrence: RoutineOccurrence, row: ConversationOwnerRow, code: string): boolean {
+    if (row.evidence.length || row.slips.length || row.result || row.files?.artifacts.length ||
+        this.now() >= routine.draft.limits.endsAt) return false;
+    return safe(() => this.journal.tx(() => {
+      const owner = this.routine(routine.id)!, rows = this.occurrences(owner.id), current = rows.find(item => item.id === occurrence.id)!;
+      if (owner.state !== "active" && owner.state !== "paused" || current.state !== "submitted" && current.state !== "running") return false;
+      const automatic = this.#automatic(owner, current), later = this.#slot(owner, rows, current.trigger, current.reaction);
+      if (automatic) this.journal.db.query("DELETE FROM occurrences_v1 WHERE id=?").run(current.id);
+      if (!automatic) {
+        // The owner's own press answers for one run. They can press again after the reset.
+        current.state = "refused"; current.code = code; current.settledAt = this.now();
+        this.#notify(owner, current); this.#saveOccurrence(current);
+      } else if (later) {
+        later.coalesced += 1 + current.coalesced;
+        later.triggers = [...current.triggers, ...later.triggers].slice(-routineLimits.triggers);
+        this.#saveOccurrence(later);
+      } else {
+        // A new ID gives the next attempt its own request. The refused one stays in the conversation as stopped.
+        const { start: _start, ...rest } = current;
+        this.#saveOccurrence({ ...rest, id: uid("oc"), state: "pending", code: null, requestId: null, dispatchedAt: null, settledAt: null });
+      }
+      owner.runsUsed = Math.max(0, owner.runsUsed - 1);
+      this.#saveRoutine(owner);
+      return true;
+    }));
+  }
   /** Map each submitted occurrence to its CHAT owner row. Quiet means a completed typed no_update only. */
   observe(): void {
     const rows = this.journal.db.query<{ json: string }, []>(`SELECT json FROM occurrences_v1 WHERE state IN (${[...observed].map(state => `'${state}'`).join(",")}) ORDER BY rowid`).all().map(row => JSON.parse(row.json) as RoutineOccurrence);
@@ -761,6 +794,12 @@ export class RoutineService<Actor> {
       // A "report every result" routine treats a typed no_update as an ordinary visible result.
       const state = mapped === "quiet" && !routine.draft.quiet ? "succeeded" : mapped;
       if (state === occurrence.state && code === occurrence.code) continue;
+      const hold = state === "needs_you" && routine.draft.choice ? this.options.hold?.(routine.draft.choice) : null;
+      if (hold?.code === "route_checking") continue; // The answer decides whether this run waits.
+      if (hold && hold.code === code && this.#returned(routine, occurrence, row, code)) {
+        try { this.options.conversation.stop(actor, occurrence.requestId); } catch { /* Already terminal. */ }
+        continue;
+      }
       safe(() => this.journal.tx(() => {
         const current = this.occurrences(routine.id).find(item => item.id === occurrence.id)!, owner = this.routine(routine.id)!;
         if (!observed.has(current.state)) return;

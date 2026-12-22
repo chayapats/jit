@@ -72,6 +72,8 @@ export interface RoutineOccurrence {
   acknowledged: boolean; notified: boolean;
   /** When a pending occurrence waits for a used-up limit: the reported reset time. */
   heldUntil?: number;
+  /** When a pending occurrence began to wait for the owner's account action. */
+  askedAt?: number;
 }
 /** Diagnostic counters for one source. Refusals before a valid signature write nothing and are not counted. */
 export interface RoutineSourceStats { accepted: number; coalesced: number; duplicates: number; ignored: number; refused: number; lastAt: number | null; lastOutcome: string | null }

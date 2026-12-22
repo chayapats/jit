@@ -1,9 +1,10 @@
 import { AppError } from "../../errors";
 import type { RecipientApproval } from "../../s15/disclosure";
 import type { ApprovedModelRoute } from "../../s15/model/types";
-import type { OwnerActor, OwnerPort, Ref, Selection } from "../../s15/policy";
+import type { ControlPort, OwnerActor, OwnerPort, Ref, Selection } from "../../s15/policy";
 import { s15DefaultRefs, s15DefaultRuleId, s15PolicyProvider } from "../../s15/policy/defaults";
 import { contains, digest, equal, PolicyError } from "../../s15/policy/validation";
+import { claudeRouteId } from "../client/chat-models";
 import type { ClaudeAccountView } from "../client/claude-account";
 import type { HarnessLimits } from "../harness/budget";
 import type { CodexChatHost, ModelHold } from "../harness/chat";
@@ -22,7 +23,7 @@ const freshMs = 60_000;
 /** Every pair that Jit can offer. The list is the same on every host. A row is not authority to run it. */
 export function claudeRoutes(): ApprovedModelRoute[] {
   return modelIds.flatMap((modelId, rank) => claudeEfforts.map((effort): ApprovedModelRoute => ({
-    selection: { route: ref("claude_route"), model: ref(modelId.replaceAll("-", "_")), effort }, provider: "claude", modelId,
+    selection: { route: ref(claudeRouteId), model: ref(modelId.replaceAll("-", "_")), effort }, provider: "claude", modelId,
     account: ref("claude_account"), billing: ref("claude_subscription"), recipient: { ...claudeRecipient }, charge: "subscription",
     availability: "unavailable", efforts: [...claudeEfforts], effortEvidence: "requested_only",
     upperBound: { attempts: 1, steps: 1, calls: 1, reads: 0, outputBytes: 32768, activeMs: 30000, spendMinor: "0" }, rank: { ordinary: rank, difficult: rank },
@@ -32,6 +33,16 @@ export function claudeRoutes(): ApprovedModelRoute[] {
 export const claudePolicy = (): { recipient: Ref; selections: Selection[] } =>
   ({ recipient: { ...claudeRecipient }, selections: claudeRoutes().map(r => r.selection) });
 
+const partners = [{ recipient: claudeRecipient, route: ref(claudeRouteId) }];
+/**
+ * The Codex chat host of an installation where Claude is off, for example because an upgrade needs another Claude Code.
+ * The rules, a Bot or a routine may still name Claude. That work waits, and Codex work keeps its scope.
+ */
+export function withoutClaude(chat: CodexChatHost): CodexChatHost {
+  const off = (selection: Selection) => equal(selection.route, partners[0]!.route) ? { code: "route_unavailable" } : null;
+  return { ...chat, partners, hold: off, preflight: off };
+}
+
 /**
  * Join the owner's Claude sign-in to the assistant that already runs Codex. Each provider keeps its own account,
  * consent and hold. Neither ever stands in for the other.
@@ -40,6 +51,7 @@ export function openClaudeChat(options: {
   account: ClaudeAccount;
   codex: { chat: CodexChatHost; approvals(): RecipientApproval[] };
   owner(): Pick<OwnerPort, "current" | "install">;
+  rules(): Pick<ControlPort, "namesRecipient">;
   computer: Ref;
   /** The same bounds as Codex work. */
   limits: { work: HarnessLimits; parent: HarnessLimits };
@@ -48,6 +60,11 @@ export function openClaudeChat(options: {
   const { account, codex, computer, limits, generation, now } = options, base = codex.chat, routes = claudeRoutes();
   const signedIn = ({ state }: { state: string }) => state === "connected" || state === "quota";
   type Offered = ReturnType<ClaudeAccount["offered"]>;
+  /** The consent needs both halves: this account's record and the installed rules. Either can be older than the other. */
+  function named() {
+    try { return options.rules().namesRecipient(claudeRecipient); }
+    catch { return true; } // Jit is still starting. The rules check each piece of work themselves.
+  }
 
   /** Null when the choice can start now. Any other answer names what the owner has to do or wait for. */
   function hold({ modelId, selection }: ApprovedModelRoute, offered: Offered = account.offered()): ModelHold | null {
@@ -56,7 +73,7 @@ export function openClaudeChat(options: {
     // Jit confirms a kept sign-in right after it starts. An owner's message waits for that check inside its own turn.
     if (!signedIn(offered) && checking && enabled) return null;
     if (!signedIn(offered)) return { code: checking ? "route_checking" : state === "unavailable" ? "route_unavailable" : "route_needs_login" };
-    if (!enabled) return { code: "recipient_approval_required" };
+    if (!enabled || !named()) return { code: "recipient_approval_required" };
     const usage = offered.usage(modelId);
     if (usage.state === "quota") return { code: "quota_exceeded", ...(usage.resetsAt ? { resetsAt: usage.resetsAt } : {}) };
     if (usage.state === "billing") return { code: "harness_billing_unproven" };
@@ -67,11 +84,12 @@ export function openClaudeChat(options: {
     return { ...structuredClone(route), availability: !held ? "available" : held.code === "quota_exceeded" ? "quota" : "unavailable" };
   }
   const find = (selection: Selection) => routes.find(r => equal(r.selection, selection));
-  const ready = () => { const offered = account.offered(); return offered.enabled && signedIn(offered); };
+  const ready = () => { const offered = account.offered(); return offered.enabled && signedIn(offered) && named(); };
 
   function view(): ClaudeAccountView {
     const current = account.view();
     if (!current.chat) return current;
+    if (!named()) return { ...current, chat: false };
     const offered = account.offered();
     const choices = modelIds.flatMap(model => {
       const efforts = claudeEfforts.filter(effort => offered.models.get(model)?.includes(effort));
@@ -85,7 +103,7 @@ export function openClaudeChat(options: {
   }
 
   const chat: CodexChatHost = {
-    ...base,
+    ...base, partners,
     ...(base.assistant ? { assistant: { ...base.assistant, workspaceReady: () => base.assistant!.workspaceReady() || ready() } } : {}),
     ...(base.screenImages ? { screenImages: (instanceId, route) => route.provider === "claude" ? ready() : base.screenImages!(instanceId, route) } : {}),
     registry: {
@@ -127,7 +145,7 @@ export function openClaudeChat(options: {
         guard();
         const current = account.view(), command = input as { action?: unknown; revision?: unknown } | null;
         if (!command || typeof command !== "object" || Object.keys(command).length !== 2 || command.action !== "enableChat" ||
-            command.revision !== current.revision || current.chat === undefined) throw new AppError("account_changed", 409);
+            command.revision !== current.revision || current.chat === undefined || account.offered().checking) throw new AppError("account_changed", 409);
         const owner = options.owner(), principal = actor as OwnerActor;
         let standing;
         try { standing = owner.current(principal, { requireUsable: true }); }

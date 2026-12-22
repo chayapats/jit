@@ -58,7 +58,7 @@ export function routineNotices(db: Database, now: () => number, options: { horiz
     const since = Math.max(cursor, now() - horizon);
     const rows = db.query<{ occurrence: string; routine: string }, [number]>(`SELECT o.json AS occurrence, r.json AS routine FROM occurrences_v1 o JOIN routines_v1 r ON r.id=o.routine_id
       WHERE (json_extract(o.json,'$.notified')=1 AND json_extract(o.json,'$.settledAt')>=?1)
-        OR (o.state='pending' AND json_extract(o.json,'$.code') IN (${["owner_start_required", ...ownerHolds].map(code => `'${code}'`).join(",")}) AND json_extract(o.json,'$.committedAt')>=?1)
+        OR (o.state='pending' AND json_extract(o.json,'$.code') IN (${["owner_start_required", ...ownerHolds].map(code => `'${code}'`).join(",")}) AND coalesce(json_extract(o.json,'$.askedAt'),json_extract(o.json,'$.committedAt'))>=?1)
       ORDER BY o.rowid DESC LIMIT 256`).all(since);
     const notices = rows.map(({ occurrence: o, routine: r }): NoticeInput => {
       const occurrence = JSON.parse(o) as RoutineOccurrence, routine = JSON.parse(r) as Routine;

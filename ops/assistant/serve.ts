@@ -15,7 +15,7 @@ import { s15DefaultCatalog, s15SubscriptionModels } from "../../src/s15/policy/d
 import { s15InstallerConfig } from "../package/installer/s15";
 import { entryPage, entryPath, entrySheet } from "../../src/s16/web/entry";
 import { openAssistant, assistantDisclosure, assistantRoutes, workspaceBudget } from "../../src/s16/assistant/account";
-import { claudePolicy, claudeRoutes, openClaudeChat } from "../../src/s16/assistant/claude";
+import { claudePolicy, claudeRoutes, openClaudeChat, withoutClaude } from "../../src/s16/assistant/claude";
 import { publicReader } from "../../src/s16/assistant/web";
 import { binaryFileRuntime, validateBinaryFileConfig } from "../../src/s16/files/runtime";
 import { validateVmm } from "../../src/s15/vm/vmm";
@@ -152,10 +152,9 @@ const assistant = await openAssistant({
 });
 const codexAccount = assistant.account;
 const claudeAccount = await openingClaude;
-const claude = claudeAccount && openClaudeChat({ account: claudeAccount, codex: assistant, owner: () => ports, computer: config.vm.resource,
+const claude = claudeAccount && openClaudeChat({ account: claudeAccount, codex: assistant, owner: () => ports, rules: () => service.policy.control, computer: config.vm.resource,
   limits: workspaceBudget, generation, now: Date.now });
-// One chat host for both sign-ins. Without Claude it is exactly the Codex one.
-const { chat, approvals } = claude ?? assistant;
+const { chat, approvals } = claude ?? { ...assistant, chat: withoutClaude(assistant.chat) };
 const options: S15CompositionOptions = {
   runtime: "s15",
   installationId,

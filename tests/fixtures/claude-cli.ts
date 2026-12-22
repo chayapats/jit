@@ -130,6 +130,7 @@ for await (const line of console) {
   }
   const { request, request_id } = frame;
   if (scenario === "hang-init") continue;
+  if (scenario === "exit-init") process.exit(1);
   const answer = (response: unknown) => write({ type: "control_response", response: { subtype: "success", request_id, response } });
   if (request.subtype === "initialize") {
     if (!request.settings?.permissions?.deny?.includes("Read")) process.exit(5);

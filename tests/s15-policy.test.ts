@@ -1,8 +1,10 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import { readFileSync, writeFileSync } from 'node:fs';
-import type { ActionClass, OwnerActor, WorkActor } from '../src/s15/policy';
+import type { ActionClass, OwnerActor, PolicyInput, WorkActor } from '../src/s15/policy';
 import { PolicyError, openPolicyService } from '../src/s15/policy';
+import { s15PolicyProvider } from '../src/s15/policy/defaults';
 import { canonical, unknownUsage, zero } from '../src/s15/policy/validation';
+import { claudePolicy } from '../src/s16/assistant/claude';
 import { actionRef, bound, draft, fence, fixture, held, ref, rule, selection, type Fixture } from './fixtures/s15-policy';
 const fixtures: Fixture[] = [];
 const setup = () => { const f = fixture(); fixtures.push(f); f.install(); return f; };
@@ -201,4 +203,61 @@ test('owner denial vetoes a pending revision that cannot be approved, and never 
   f.approve(prepared.action, 'deny');
   expect(f.service.owner.actionSlip(f.owner, actionRef(prepared.action)).state).toBe('denied');
   await expect(f.service.work.dispatch(actor!, actionRef(prepared.action))).rejects.toThrow(); expect(f.calls).toBe(0);
+});
+
+describe('standing rules that gain one more model provider (CLAUDE16-03)', () => {
+  const claude = claudePolicy(), claudeRoute = claude.selections[0]!.route, partners = [{ recipient: claude.recipient, route: claudeRoute }];
+  const joined = (policy: PolicyInput) => s15PolicyProvider(policy, claude, true);
+  /** The first rules name only the work's own provider. The catalog already knows both, as it does on a host. */
+  function provider() {
+    const f = fixture(); fixtures.push(f); f.input.rules = [rule('owner_requested_work')];
+    f.add('recipient', claude.recipient); f.add('route', claudeRoute); f.add('purpose', ref('other_purpose')); for (const s of claude.selections) f.add('model', s.model);
+    return { f, first: f.install().revision, only: () => f.service.control.modelProvidersOnly(1, partners) };
+  }
+  /** Every other change of the rules. Each names something that the work below uses, or the rules as a whole. */
+  const changes: Record<string, (p: PolicyInput) => void> = {
+    resource(p) { for (const x of [p, ...p.rules]) x.resources = x.resources.filter(r => r.id !== 'repo'); },
+    purpose(p) { p.purposes.push(ref('other_purpose')); },
+    budget(p) { p.budget!.ceiling.calls++; },
+    expiry(p) { p.expiresAt++; },
+    recipient(p) { for (const x of [p, ...p.rules]) x.recipients = x.recipients.filter(r => r.id !== 'other'); },
+    'own selection'(p) { for (const x of [p, ...p.rules]) x.selections = [claude.selections[0]!]; },
+    'rule operation'(p) { p.rules[0]!.operations.pop(); },
+  };
+
+  test('a pinned work keeps its authority and its own model, and a work without a pin ends', async () => {
+    const { f, first, only } = provider(), pinned = f.admit({ selectionPin: selection }).actor!, unpinned = f.admit().actor!;
+    const early = f.prepare(pinned, 'early').action, rules = f.install(joined(f.input));
+    expect(rules.recipients).toEqual([ref('payee'), claude.recipient, ref('other')]); expect(rules.selections).toEqual([selection, ...claude.selections]);
+    expect(f.service.work.guard(pinned)).toMatchObject({ policyRevision: first, request: { selection } }); expect(only()).toBe(true);
+    for (const action of [early, f.prepare(pinned, 'late').action]) expect((await f.service.work.dispatch(pinned, actionRef(action))).outcome).toBe('succeeded');
+    expect(f.service.work.modelSelections!(pinned)).toEqual([selection]);
+    expect(f.service.work.reserveModelCall(pinned, { requestId: 'own', selection, upperBound: bound() }).selection).toEqual(selection);
+    throws(() => f.service.work.reserveModelCall(pinned, { requestId: 'other', selection: claude.selections[0]!, upperBound: bound() }), 'selection_pinned');
+    // The rules would let an unpinned work use the new provider, so its scope has changed.
+    throws(() => f.service.work.guard(unpinned), 'stale_authority');
+    // Work that the owner starts now is under the new rules.
+    expect(f.service.work.guard(f.admit({ selection: claude.selections[0]!, selectionPin: claude.selections[0]! }).actor!).policyRevision).toBe(rules.revision);
+  });
+
+  test.each(Object.keys(changes))('a changed %s ends the pinned work, together with the new provider or after it', name => {
+    for (const together of [true, false]) {
+      const { f, only } = provider(), pinned = f.admit({ selectionPin: selection }).actor!, changed = structuredClone(f.input); changes[name]!(changed);
+      if (!together) { f.install(joined(f.input)); f.service.work.guard(pinned); expect(only()).toBe(true); }
+      f.install(joined(changed)); throws(() => f.service.work.guard(pinned), 'stale_authority'); expect(only()).toBe(false);
+      // Restoring the earlier rules does not revive it.
+      f.install(joined(f.input)); throws(() => f.service.work.guard(pinned), 'stale_authority'); expect(only()).toBe(false);
+    }
+  });
+
+  test('only the named provider may differ, and a reinstall or an unknown revision is not such a difference', () => {
+    const { f } = provider(), only = (revision: number, list: typeof partners) => f.service.control.modelProvidersOnly(revision, list);
+    f.install(joined(f.input)); expect(only(1, partners)).toBe(true);
+    for (const list of [[], [{ recipient: ref('other'), route: claudeRoute }], [{ recipient: claude.recipient, route: ref('route') }]]) expect(only(1, list)).toBe(false);
+    expect(only(99, partners)).toBe(false);
+    f.install(joined(f.input)); expect(only(1, partners)).toBe(false); expect(only(2, partners)).toBe(false);
+    // One work may ignore a recipient that it does not name (ADR 0089). The rules still differ in more than the provider.
+    const { f: g, only: whole } = provider(), narrow = g.admit({ selectionPin: selection, recipients: [ref('payee')] }).actor!, fewer = structuredClone(g.input);
+    changes.recipient!(fewer); g.install(joined(fewer)); g.service.work.guard(narrow); expect(whole()).toBe(false);
+  });
 });

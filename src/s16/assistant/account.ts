@@ -335,8 +335,11 @@ export async function openAssistant(options: {
       };
       if (previous) {
         const { contract, ownerGeneration, revision, ...standing } = previous, prior = alone(standing);
-        requireCurrent(ownerGeneration === generation() && (equal({ ...prior, selections: [] }, { ...workspacePolicy(previous.expiresAt), selections: [] }) ||
-          !!assistant && equal({ ...prior, selections: [] }, { ...policyFor(previous.expiresAt, reviewed.choices, false), selections: [] })) &&
+        // ChatGPT may offer other models than last time. A rule that the owner limited to some models still needs a separate review.
+        const apart = (policy: PolicyInput) => ({ ...policy, selections: [],
+          rules: policy.rules.map(rule => equal(rule.selections, policy.selections) ? { ...rule, selections: [] } : rule) });
+        requireCurrent(ownerGeneration === generation() && (equal(apart(prior), apart(workspacePolicy(previous.expiresAt))) ||
+          !!assistant && equal(apart(prior), apart(policyFor(previous.expiresAt, reviewed.choices, false)))) &&
           prior.selections.every(selection => registered.some(r => equal(r.selection, selection))));
       }
       busy = true;
@@ -354,7 +357,16 @@ export async function openAssistant(options: {
           try { owner.current(principal, { requireUsable: true }); }
           catch (error) { requireCurrent(error instanceof PolicyError && error.code === "expired"); }
         }
-        const proposed = carried(workspacePolicy(expiresAt));
+        // A fresh profile has no receipt. Only after explicit confirmation of the same identity can it retain the expiry,
+        // and with the full live scope also the revision, that protects file history and earlier answers.
+        // The receipt also covers the offered models, so it is compared with the models that the earlier rules name.
+        const identity = binding(reviewed, !!assistant), earlier: ChatModel[] = [];
+        for (const { modelId, selection } of registered) if (previous?.selections.some(s => equal(s, selection))) {
+          const model = earlier.find(item => item.model === modelId);
+          if (model) model.efforts.push(selection.effort); else earlier.push({ model: modelId, efforts: [selection.effort] });
+        }
+        const same = !!previous && previous.expiresAt > now() && !!assistant?.identity?.matches(binding({ ...reviewed, choices: earlier }, true));
+        const proposed = carried(workspacePolicy(same ? previous.expiresAt : expiresAt));
         if (workspace && assistant) {
           // Never revive a disabled resource or overwrite a narrower Bot restriction. A registration
           // has no execution power on its own. Only a current policy and a matching grant can run work.
@@ -364,12 +376,7 @@ export async function openAssistant(options: {
             existing.generation === workspace.generation);
           guard();
         }
-        // A fresh profile has no receipt. Only after explicit confirmation of the same
-        // identity and full live scope can it retain the revision that protects file history.
-        const identity = binding(reviewed, !!assistant);
-        const unchanged = previous && previous.expiresAt > now() && assistant?.identity?.matches(identity) &&
-          equal(previous, { ...carried(workspacePolicy(previous.expiresAt)), contract: previous.contract,
-            revision: previous.revision, ownerGeneration: generation() });
+        const unchanged = same && equal(previous, { ...proposed, contract: previous.contract, revision: previous.revision, ownerGeneration: generation() });
         const standing = unchanged ? previous : owner.install(principal, receiptId, previous?.revision ?? 0, proposed);
         guard();
         requireCurrent(eligible(reviewed) && standing.ownerGeneration === generation());

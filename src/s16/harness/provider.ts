@@ -87,13 +87,14 @@ export function codexProvider(account: CodexAccount | undefined, host: CodexChat
 }
 
 /** Claude Code cuts a longer description. The rest moves into the schema, which it passes on whole. */
-function described(tool: { name: string; description: string; inputSchema: object }) {
+export function described(tool: { name: string; description: string; inputSchema: object }) {
   if (Buffer.byteLength(tool.description) <= 2048) return tool;
-  let end = tool.description.length;
-  while (Buffer.byteLength(tool.description.slice(0, end)) > 1900) end = tool.description.lastIndexOf(" ", end - 1);
-  if (end < 1 || "description" in tool.inputSchema) throw new AppError("tool_unavailable");
+  // At most 1,900 bytes of whole characters, up to the last space if there is one.
+  const head = Buffer.from(tool.description).subarray(0, 1900).toString("utf8").replace(/\uFFFD+$/, "");
+  const end = head.lastIndexOf(" ") > 0 ? head.lastIndexOf(" ") : head.length;
+  const own = "description" in tool.inputSchema ? String(tool.inputSchema.description) : "";
   return { name: tool.name, description: tool.description.slice(0, end) + " (The input schema continues this description.)",
-    inputSchema: { ...tool.inputSchema, description: tool.description.slice(end + 1) } };
+    inputSchema: { ...tool.inputSchema, description: [tool.description.slice(end).trimStart(), own].filter(Boolean).join("\n\n") } };
 }
 
 /** The owner's own Claude Code, under the same work, budget and tool checks as Codex. */

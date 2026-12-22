@@ -119,6 +119,100 @@ test("a sign-out holds the next run and asks the owner once, and only the owner 
   expect(f.turns()).toEqual([]);
 }, 60000);
 
+test("an older release refuses the routines once one of them stores a model", async () => {
+  const { f, routine } = await start(), format = () => f.service.routines!.journal.db.query("PRAGMA user_version").get();
+  const plain = await routine({ choice: undefined as never });
+  expect(format()).toEqual({ user_version: 3 });
+  expect((await plain.command("model", { choice: null })).status).toBe(200);
+  expect(format()).toEqual({ user_version: 3 });
+  expect((await plain.command("model", { choice: opus })).status).toBe(200);
+  expect(format()).toEqual({ user_version: 5 });
+  await plain.command("model", { choice: null });
+  expect(format()).toEqual({ user_version: 5 });
+}, 30000);
+
+test("a run never reads messages that another company answered", async () => {
+  const { f, routine, until, advance } = await start();
+  const onCodex = await routine({ choice: undefined as never, name: "Codex" }), onClaude = await routine({ name: "Claude" });
+  const ask = async (text: string, id: string, choice: object, reviewed: string) => {
+    expect((await f.send(text, id, choice, { reviewed })).ok).toBe(true);
+    await until(() => f.service.conversation.store.request(id).state === "completed");
+  };
+  await ask("My garden project is called Fern", "codex", sol, "codex");
+  await ask("My launch project is called Bluebird", "claude", opus, "claude");
+  const claude = f.turns().length, history = () => f.state.history!.join("\n");
+  advance(15);
+  await until(() => onCodex.rows()[0]?.state === "succeeded" && onClaude.rows()[0]?.state === "succeeded");
+  expect(history()).toContain("Fern");
+  expect(history()).not.toContain("Bluebird");
+  const sent = JSON.stringify(f.turns().slice(claude));
+  expect(sent).toContain("Bluebird");
+  expect(sent).not.toContain("Fern");
+}, 60000);
+
+test("a limit that the turn itself finds gives the run back, and it starts after the reset", async () => {
+  const { f, routine, until, quiet, advance, now } = await start();
+  const daily = await routine(), reset = now() + 25 * minute;
+  /** The next account report is still good. Only the turn after it sees the used-up limit. */
+  const used = async () => { f.script({}); await f.press("refresh"); f.script({ used: { opus: 100 }, resetsAt: new Date(reset).toISOString() }); };
+  advance(15);
+  await used();
+  await until(() => daily.rows()[0]?.code === "quota_exceeded" && daily.rows()[0]?.state === "pending");
+  expect(daily.rows()).toMatchObject([{ heldUntil: reset, requestId: null, dispatchedAt: null }]);
+  expect(daily.current()).toMatchObject({ runsUsed: 0, attention: 0 });
+  await quiet();
+  expect(f.turns()).toEqual([]);
+  expect((await f.read("conversations/conversation")).conversation.rows).toMatchObject([{ state: "stopped" }]);
+  f.script({});
+  advance(11);
+  await until(() => daily.rows()[0]?.state === "succeeded");
+  expect(daily.rows()).toHaveLength(1);
+  expect(daily.current().runsUsed).toBe(1);
+  expect(f.turns().filter(turn => !turn.shaped)).toHaveLength(1);
+}, 60000);
+
+test("a run that the owner started is refused at the limit and does not block the next one", async () => {
+  const { f, routine, until, advance, now } = await start(), daily = await routine();
+  f.script({ used: { opus: 100 }, resetsAt: new Date(now() + 10 * minute).toISOString() });
+  expect((await daily.command("run_now")).status).toBe(200);
+  await until(() => daily.rows()[0]?.state === "refused");
+  expect(daily.rows()).toMatchObject([{ code: "quota_exceeded" }]);
+  expect(daily.current().runsUsed).toBe(0);
+  f.script({});
+  advance(15);
+  await until(() => daily.rows()[1]?.state === "succeeded");
+}, 60000);
+
+test("a sign-out during a long limit still sends one notice", async () => {
+  const { f, routine, until, advance, now } = await start(), daily = await routine();
+  const notices = async () => (await routineNotices(f.service.routines!.journal.db, now, { horizonMs: 10 * minute }).collect(now() - 60 * minute)).notices;
+  f.script({ used: { all: 100 }, resetsAt: new Date(now() + 50 * minute).toISOString() });
+  advance(15);
+  await until(() => daily.rows()[0]?.code === "quota_exceeded");
+  advance(20);
+  await f.press("logout");
+  await until(() => daily.rows()[0]?.code === "route_needs_login");
+  expect(await notices()).toMatchObject([{ kind: "needs_you" }]);
+}, 60000);
+
+test("without Claude Code at the start, a Claude routine waits and an older Codex routine runs", async () => {
+  const { f, routine, until, quiet, advance } = await start(false);
+  const older = await routine({ choice: undefined as never, name: "Older" });
+  await f.enable();
+  const chosen = await routine();
+  f.installed.claude = false;
+  await f.restart();
+  advance(15);
+  await until(() => older.rows()[0]?.state === "succeeded" && chosen.rows()[0]?.code === "route_unavailable");
+  expect(chosen.rows()).toMatchObject([{ state: "pending" }]);
+  expect(chosen.current()).toMatchObject({ runsUsed: 0, attention: 0 });
+  f.installed.claude = true;
+  await f.restart();
+  await until(() => chosen.rows()[0]?.state === "succeeded");
+  await quiet();
+  expect(f.turns().map(turn => turn.model)).toEqual([opus.model, opus.model]);
+}, 60000);
+
 test("a routine confirmed before Claude was enabled keeps running on its own model", async () => {
   const { f, routine, until, advance } = await start(false);
   const daily = await routine({ choice: undefined as never });
@@ -195,7 +289,7 @@ test("a Bot group sends a member's work to Claude only after its own review, and
     }
   };
   expect(await say("Hello everyone", "lead")).toMatchObject({ state: "done", result: { text: "Synthetic answer" } });
-  expect(await say(`@${bot.id} Hello?`, "asked")).toBe("recipient_review_required");
+  expect(await say(`@${bot.id} Hello?`, "asked")).toBe("anthropic_review_required");
   expect(f.turns()).toEqual([]);
   expect(await say(`@${bot.id} Hello?`, "asked", { reviewed: "claude" })).toMatchObject({ state: "done", result: { text: "Claude answer" } });
   // Both providers are known here now, so an ordinary turn of either one does not ask again.

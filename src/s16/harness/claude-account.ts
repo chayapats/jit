@@ -188,7 +188,10 @@ export function openClaudeAccount(options: ClaudeAccountOptions) {
     } catch (error) {
       const pending = login;
       login = null;
-      drop("unavailable");
+      // A check that failed says nothing about the sign-in. New work waits for the next check, and a running turn keeps
+      // its account, because its own process already confirmed it.
+      if (action === "refresh" && account) apply({ state: "unavailable" });
+      else drop("unavailable");
       await pending?.flow.cancel();
       if (error instanceof AppError) throw error;
       throw new AppError("claude_login_unavailable", 503);
