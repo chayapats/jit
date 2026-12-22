@@ -105,6 +105,11 @@ async function main() {
   const base = location(dir!);
   check(lstatSync(base).uid === process.getuid!() && !(lstatSync(base).mode & 0o077), "directory_not_private");
   const host = hostFor(base), ops = new AssistantOperations(base, host);
+  // This only adds files under BASE/claude. The service uses them from its next start.
+  if (action === "claude") {
+    check(key && key.startsWith("/"), "claude_path_required");
+    return (await import("./claude")).installClaude(base, key!);
+  }
   if (action === "install") {
     const path = release(base, key!), user = exec(["/usr/bin/id", "-un"]);
     check(profiles && location(profiles) === profiles && !profiles.startsWith(base + "/") && !base.startsWith(profiles + "/") &&
@@ -129,7 +134,7 @@ async function main() {
   if (action === "recover") system("daemon-reload");
   const selected = host.release();
   switch (action) {
-    case "doctor": return { release: selected, point: ops.state()?.point.id, phase: ops.state()?.phase ?? "unmanaged", healthy: !host.stopped() && await host.healthy(), held: existsSync(join(base, "recovery.hold")) };
+    case "doctor": return { release: selected, point: ops.state()?.point.id, phase: ops.state()?.phase ?? "unmanaged", healthy: !host.stopped() && await host.healthy(), held: existsSync(join(base, "recovery.hold")), claude: await (await import("./claude")).claudeInstallation(base) };
     case "verify": return ops.verify(key!);
     case "backup": case "park": return ops.maintain(action);
     case "update": {

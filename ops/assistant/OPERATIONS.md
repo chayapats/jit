@@ -52,6 +52,55 @@ private endpoints. Arrange HTTPS ingress separately. In a private terminal use
 to enroll the first owner. Never copy enrollment output into logs. Existing
 installations keep their systemd environment and provider bindings.
 
+## Claude (optional)
+
+Claude runs through the owner's own unmodified Claude Code and signs in with the owner's own plan.
+[ADR 0150](../../docs/adr/0150-claude-harness-on-an-owner-plan.md) records the terms and the limits.
+A host without `BASE/claude` has no Claude, and Codex works the same in both cases.
+
+**Install.** Each Jit release accepts one Claude Code version. This release needs 2.1.348. Install it
+from Anthropic as the service user, then give Jit its path:
+
+```sh
+curl -fsSL https://claude.ai/install.sh | bash -s 2.1.348
+"$jit" claude "$BASE" "$HOME/.local/share/claude/versions/2.1.348"
+sudo systemctl restart jit-s16
+"$jit" doctor "$BASE"
+```
+
+The `claude` command compares the file with Anthropic's published SHA-256 and copies it to
+`BASE/claude/2.1.348`. It downloads the matching Agent SDK from the npm registry and starts the copy once
+in an empty sandbox without a sign-in. It never changes the original file or an existing sign-in.
+Restart when no work is active. A new installation can run it before `install` and needs no restart.
+
+| Code | Meaning |
+| --- | --- |
+| `claude_requires_2_1_348` | The file is missing, changed or from another version. Install that version and run the command again. |
+| `claude_sdk_install_failed` | The npm registry was not reachable, or the package did not match its pin. |
+| `claude_sandbox_failed` | The copy did not start in the sandbox. Check bubblewrap as for `installation_provider_preflight_failed`. |
+
+`doctor` shows `"claude"` as `off`, the installed version or `claude_requires_…`. The service log shows the same
+code after `Claude is off:`.
+
+**Sign in.** Open Settings → Claude account in Jit. Claude Code opens the sign-in on Anthropic's page. The owner
+pastes the one-time code into the card. Jit never asks for a password, an API key or a token. Never copy a sign-in
+from another computer.
+
+**What the process can reach.** It has an empty root, one writable folder and a proxy that allows
+`api.anthropic.com`, `claude.ai` and `platform.claude.com`. The writable folder is
+`PROFILES/jit-claude-INSTALLATION/private`. Claude Code keeps its session there. Codex, the working computer, the
+browser and Jit's tools do not receive this folder. Recovery points do not include it.
+
+**Upgrade and roll back.** Prepare the version that the next release needs before `update`, with the `jit` of that
+new release. Each version has its own folder, so a rollback finds the earlier pair. The sign-in stays in PROFILES
+and serves both. If the needed version is absent, Claude stays off and the rest of Jit works.
+
+**Recover.** After a restart, Jit checks the kept sign-in by itself. If the card says that Claude is signed out,
+connect again in the card. If the profile folder is lost, the card starts from the beginning.
+
+**Remove.** Sign out in the card first, which runs Claude Code's own sign-out. Then remove `BASE/claude` and
+restart the service. Remove `PROFILES/jit-claude-INSTALLATION` last.
+
 ## Daily operation
 
 ```sh

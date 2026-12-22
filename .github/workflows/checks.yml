@@ -62,7 +62,13 @@ jobs:
       # The helper retries apt with backoff so a short runner DNS outage does not fail the shard (#456).
       # Each attempt is killed after 70 s. The job also includes sealed-package/process-crash
       # compatibility suites, so the finite 30-minute budget covers both the retry bound and tests.
-      - run: bun ops/ci/apt-install.ts ripgrep python3-pil poppler-utils
+      - run: bun ops/ci/apt-install.ts ripgrep python3-pil poppler-utils bubblewrap
+      # tests/claude16-02.test.ts starts the real provider sandbox. This runner image has no AppArmor rule that
+      # lets bubblewrap create a user namespace. An installed host keeps its own restriction.
+      - if: matrix.arch == 'x64'
+        run: |
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          echo JIT_BWRAP_TESTS=1 >> "$GITHUB_ENV"
       # A shared runner under parallel load can exceed Bun's default 5 s per test.
       - run: bun ops/ci/test-shard.ts ${{ matrix.arch }} tests-${{ matrix.shard }}
         env:

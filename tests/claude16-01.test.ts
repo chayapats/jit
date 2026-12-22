@@ -1,6 +1,5 @@
 import { Database } from "bun:sqlite";
 import { afterAll, afterEach, expect, test } from "bun:test";
-import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { createHash } from "node:crypto";
 import { appendFileSync, copyFileSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -8,24 +7,19 @@ import { join } from "node:path";
 import { claudeAccountView, claudeSignInUrl } from "../src/s16/client/claude-account";
 import { claudeLaunch, claudePrompt, openClaudeSession, type ClaudeAttempt, type ClaudeTurn } from "../src/s16/harness/claude";
 import { openClaudeAccount } from "../src/s16/harness/claude-account";
-import { claudeBinaries, claudeSdkVersion, claudeTurnLaunch, claudeVersion, type ClaudeHost } from "../src/s16/harness/claude-launch";
+import { claudeBinaries, claudeSdkVersion, claudeTurnLaunch, claudeVersion } from "../src/s16/harness/claude-launch";
 import { claudeCode, extractClaudeSignInUrl } from "../src/s16/harness/claude-login";
 import { loadClaudeSdk } from "../src/s16/harness/claude-sdk";
 import { claudeLimitUpdate, claudeUsage } from "../src/s16/harness/claude-usage";
 import type { HarnessEvent, HarnessSession } from "../src/s16/harness/session";
+import { scriptedClaude } from "./fixtures/claude-account";
 import { installClaudeSdk } from "./fixtures/claude-sdk";
 
 const root = mkdtempSync(join(tmpdir(), "jit-claude-"));
 const sdkPackage = installClaudeSdk(root), sdk = await loadClaudeSdk(join(sdkPackage, "sdk.mjs"));
-const active = new Set<ChildProcessWithoutNullStreams>();
+const { active, cli, service } = scriptedClaude(root, sdk);
 afterEach(() => { for (const child of active) child.kill("SIGKILL"); });
 afterAll(() => rmSync(root, { recursive: true, force: true }));
-function cli(scenario: string, args: readonly string[], state = "", env: Record<string, string> = {}) {
-  const child = spawn(process.execPath, [join(import.meta.dir, "fixtures/claude-cli.ts"), scenario, state, ...args], { stdio: "pipe", env, cwd: import.meta.dir });
-  active.add(child);
-  child.on("exit", () => active.delete(child));
-  return child;
-}
 const lookup = { name: "lookup", description: "Look up one value.", inputSchema: { type: "object" } };
 const turn: ClaudeTurn = { home: "/providers/claude", model: "claude-opus-5-5", effort: "medium", maxTurns: 8 };
 async function open(scenario: string, input: Partial<ClaudeAttempt> = {}) {
@@ -237,7 +231,7 @@ test("usage passes only inside the plan and with usage credits off", () => {
   expect(claudeUsage(usage({ model_scoped: [{ display_name: "Fable", ...at(100) }] }), model, false)).toEqual({ state: "connected" });
   expect(claudeUsage(usage({ model_scoped: [{ display_name: "Fable", ...at(100) }] }), "claude-fable-5-2", false)).toEqual({ state: "quota" });
   // An absent report needs the owner's own confirmation. An enabled one is never overruled.
-  expect(claudeUsage(usage({ extra_usage: null }), model, false)).toEqual({ state: "billing" });
+  expect(claudeUsage(usage({ extra_usage: null }), model, false)).toEqual({ state: "billing", unreported: true });
   expect(claudeUsage(usage({ extra_usage: null }), model, true)).toEqual({ state: "connected" });
   for (const bad of [null, {}, usage({ extra_usage: { is_enabled: true } }), usage({ extra_usage: {} }), usage({ five_hour: at("12") }), usage({ five_hour: 3 }),
     { ...usage({}), subscription_type: null }, { ...usage({}), rate_limits_available: false }, { ...usage({}), rate_limits: null }])
@@ -258,24 +252,8 @@ test("only Anthropic's own sign-in page and a complete code are accepted", () =>
   const revision = crypto.randomUUID(), view = { state: "pending", revision, email: null, signInUrl: "https://claude.ai/x" };
   expect(claudeAccountView(view, true)).not.toBeNull();
   expect(claudeAccountView(view, false)).toBeNull();
-  for (const bad of [{ signInUrl: "https://example.com/x" }, { state: "connected" }, { token: "x" }, { resetsAt: 5 }]) expect(claudeAccountView({ ...view, ...bad }, true)).toBeNull();
+  for (const bad of [{ signInUrl: "https://example.com/x" }, { state: "connected" }, { token: "x" }, { resetsAt: 5 }, { confirmCredits: true }]) expect(claudeAccountView({ ...view, ...bad }, true)).toBeNull();
 });
-
-function service(scenario = "normal", options: { db?: Database; state?: string; creditsOff?: boolean; signInMs?: number } = {}) {
-  const db = options.db ?? new Database(":memory:"), state = options.state ?? mkdtempSync(join(root, "state-"));
-  const mode = { scenario }, owner = { generation: 1, present: true }, launches: string[][] = [];
-  const host: ClaudeHost = { sha256: claudeBinaries["linux-x64"], home: "/providers/claude", sdk, launch(spec) {
-    expect(spec).toMatchObject({ command: "/bin/claude", cwd: "/empty", isolation: "provider-only" });
-    launches.push([...spec.args]);
-    return cli(mode.scenario, spec.args, state, spec.env.BROWSER ? { BROWSER: spec.env.BROWSER } : {});
-  } };
-  const account = openClaudeAccount({ db, instanceId: "claude", host, model: turn.model, effort: turn.effort, ownerGeneration: () => owner.generation,
-    usageCreditsOff: () => options.creditsOff ?? false, ...(options.signInMs ? { signInMs: options.signInMs } : {}) });
-  const guard = () => { if (!owner.present) throw new Error("owner_left"); };
-  const act = (action: string, extra = {}) => account.command({ action, revision: account.view().revision, ...extra }, guard);
-  const connect = async () => { await act("start"); return act("code", { code: "good#state" }); };
-  return { db, state, account, act, connect, mode, owner, launches };
-}
 
 test("the owner signs in through Claude Code's own page, and Jit keeps no email, link or code", async () => {
   const run = service();
@@ -352,7 +330,23 @@ test("quota, paid credits, an API key and an unreported balance hold the account
     if (state === "quota") expect(view.resetsAt).toBe(Date.parse("2026-12-22T18:00:00Z"));
     expect(() => run.account.connection(turn.model)).toThrow(code);
   }
-  expect(await service("unreported", { creditsOff: true }).connect()).toMatchObject({ state: "connected" });
+}, 30_000);
+
+test("the owner confirms unreported credits once for one account, and never overrides a report", async () => {
+  const run = service("unreported");
+  expect(await run.connect()).toMatchObject({ state: "billing", confirmCredits: true });
+  expect(await run.act("creditsOff")).toMatchObject({ state: "connected" });
+  const again = service("unreported", { db: run.db, state: run.state });
+  expect(await again.act("refresh")).toMatchObject({ state: "connected" });
+  // A report that credits are on wins over the earlier confirmation, and cannot be confirmed away.
+  again.mode.scenario = "credits";
+  const reported = await again.act("refresh");
+  expect(reported.state).toBe("billing");
+  expect(reported).not.toHaveProperty("confirmCredits");
+  await expect(again.act("creditsOff")).rejects.toThrow("account_changed");
+  again.mode.scenario = "unreported";
+  await again.act("logout");
+  expect(await again.connect()).toMatchObject({ state: "billing", confirmCredits: true });
 }, 30_000);
 
 test("the serving process is checked again, and an overage update holds the next turn", async () => {
@@ -369,7 +363,7 @@ test("the serving process is checked again, and an overage update holds the next
 }, 20_000);
 
 test("an executable or folder outside the reviewed pair never starts", () => {
-  const options = { db: new Database(":memory:"), instanceId: "claude", model: turn.model, effort: turn.effort, ownerGeneration: () => 1, usageCreditsOff: () => false };
+  const options = { db: new Database(":memory:"), instanceId: "claude", model: turn.model, effort: turn.effort, ownerGeneration: () => 1 };
   const launch = () => { throw new Error("started"); };
   for (const host of [{ sha256: "0".repeat(64), home: "/providers/claude" }, { sha256: claudeBinaries["linux-x64"], home: "/home/owner/.claude" }])
     expect(() => openClaudeAccount({ ...options, host: { ...host, sdk, launch } })).toThrow("claude_unavailable");

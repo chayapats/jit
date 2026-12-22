@@ -1,5 +1,5 @@
 ---
-status: accepted by the owner on 2026-12-22, first slice implemented offline, no live evidence
+status: accepted by the owner on 2026-12-22, two slices implemented offline, no live evidence
 date: 2026-12-22
 scope: S16 H16-D02/D04/D08, H16-R06/R07/R08, H16-AC01/06/07
 ---
@@ -71,23 +71,34 @@ The Agent SDK drives a process that Jit's own launcher starts. The adapter compa
 - **Model.** The session and each answer must name the selected model. A substitute model ends the turn.
 - **Versions.** The SDK and Claude Code are one pinned pair. Any other version, tool, plugin, message type or credential source ends the turn with an unknown outcome.
 
+## Isolation
+
+`ops/assistant/claude.ts` is the launcher. It starts only the three sign-in commands and one exact turn shape.
+
+- **Files.** Each process gets a bubblewrap sandbox with an empty, read-only root, a temporary folder and one writable folder: the private configuration folder of Claude Code. That folder is outside Jit's state, releases and recovery points. No other Jit process mounts it. The sandbox receives no inherited environment variable.
+- **Network.** The sandbox has no network of its own. One proxy allows HTTPS to `api.anthropic.com`, `claude.ai` and `platform.claude.com`. These are the hosts in [Anthropic's network requirements](https://code.claude.com/docs/en/network-config) that Claude Code itself needs. The other listed hosts serve the owner's browser, updates, plugins and connectors. Each process has its own proxy password, which ends with the process.
+- **The pair.** `jit claude` copies the owner's Claude Code to `BASE/claude/<version>` after a SHA-256 check and installs the SDK next to it. The service checks both again at each start. A missing or different file leaves Claude off with a code that names the needed version. It never stops Jit or Codex.
+- **Upgrades.** Versions sit side by side and the sign-in lives in the profile folder, so an upgrade or a rollback keeps the sign-in.
+
+After a restart Jit confirms the kept sign-in without a model call. It repeats that check after an outage or a limit reset. It never repeats a sign-in, a sign-out or a turn.
+
 ## Limits and billing
 
-Before each turn, the process that will serve it reports its account and plan limits without a model call. Jit requires the bound account, no API key, room in every window that applies to the model, and usage credits off. If Claude Code does not report the state of usage credits, the owner must confirm that they are off. During a turn, any sign of paid overage or a wait for the limit to reset ends the turn. A used-up window shows its reset time. These are observations, not an independent spending ceiling.
+Before each turn, the process that will serve it reports its account and plan limits without a model call. Jit requires the bound account, no API key, room in every window that applies to the model, and usage credits off. If Claude Code does not report the state of usage credits, the owner must confirm in the settings card that they are off. That confirmation belongs to one account and ends with a sign-out. It never overrides a report that credits are on. During a turn, any sign of paid overage or a wait for the limit to reset ends the turn. A used-up window shows its reset time. These are observations, not an independent spending ceiling.
 
 The usage call is marked experimental in the SDK. An unexpected shape holds the account.
 
 ## Dependency
 
-The SDK is proprietary, so Jit never copies or redistributes it. It belongs to the Claude host, next to the Claude Code executable, and is not in Jit's own lockfile. [ADR 0128](0128-s16-installed-upgrade-with-original-host-binding.md) lets an installed Jit upgrade only to a release with an unchanged lockfile, so a new root dependency would have stopped every installed host from upgrading. The adapter checks the file's SHA-256 before it loads it. [The dependency note](../../third_party/claude-agent-sdk/README.md) has the pinned package and the installation command. The launcher slice installs it.
+The SDK is proprietary, so Jit never copies or redistributes it. It belongs to the Claude host, next to the Claude Code executable, and is not in Jit's own lockfile. [ADR 0128](0128-s16-installed-upgrade-with-original-host-binding.md) lets an installed Jit upgrade only to a release with an unchanged lockfile, so a new root dependency would have stopped every installed host from upgrading. The adapter checks the file's SHA-256 before it loads it. [The dependency note](../../third_party/claude-agent-sdk/README.md) has the pinned package and the installation command. `jit claude` installs it.
 
 ## Delivery
 
 | Slice | Outcome | State |
 | --- | --- | --- |
-| [CLAUDE16-01](https://github.com/chayapats/jit/issues/534) | Session adapter, sign-in, account binding and usage holds, proven offline | Implemented with this decision |
-| [CLAUDE16-02](https://github.com/chayapats/jit/issues/535) | Settings card and isolated launcher in the installed assistant | Next |
-| [CLAUDE16-03](https://github.com/chayapats/jit/issues/536) | Choose Claude for a chat or automatic work, with recipient review and no fallback | After 02 |
+| [CLAUDE16-01](https://github.com/chayapats/jit/issues/534) | Session adapter, sign-in, account binding and usage holds, proven offline | Implemented |
+| [CLAUDE16-02](https://github.com/chayapats/jit/issues/535) | Settings card and isolated launcher in the installed assistant | Implemented |
+| [CLAUDE16-03](https://github.com/chayapats/jit/issues/536) | Choose Claude for a chat or automatic work, with recipient review and no fallback | Next |
 | [CLAUDE16-04](https://github.com/chayapats/jit/issues/537) | Live check with the owner's own sign-in | Needs the owner |
 
 ## Alternatives
@@ -101,4 +112,8 @@ The SDK is proprietary, so Jit never copies or redistributes it. It belongs to t
 
 Deterministic tests use a scripted CLI that follows recorded messages of version 2.1.348. An opt-in test runs the real binary against a local stand-in for the API, with a dummy key and empty folders. It covers one tool call, an interrupt and the file-mention layers.
 
-Not verified: a real sign-in, a real plan limit report, a model answer from Anthropic, the Linux sandbox and any installed host. No step used the owner's account. Claude cannot be selected in Jit until CLAUDE16-02 and CLAUDE16-03 land.
+The launcher tests start the real sandbox on Linux x64 in CI, with a compiled stand-in for Claude Code. An opt-in test does the same with the real 2.1.348 binary and no internet access: it installs the pair, reports no account and offers a sign-in link.
+
+On 2026-12-22 a disposable Linux x64 environment (emulated on arm64) ran the installed service with the real Claude Code and Codex. The installer command in the operations guide produced a file with the pinned SHA-256 at the documented path. The owner route offered a `claude.ai` link, which was not in the service log or in stored state. A restart during sign-in left no process. An update and a rollback between two releases kept Claude available. A changed executable turned Claude off while Codex and the service stayed healthy.
+
+Not verified: a real sign-in, a real plan limit report and a model answer from Anthropic. No step used the owner's account. Claude cannot be selected in Jit until CLAUDE16-03 lands.

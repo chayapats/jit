@@ -22,6 +22,7 @@ import { githubConnectionRuntime } from "../../src/s15/github/runtime";
 import { s15GithubRecipient } from "../../src/s15/github/connection";
 import { assertAssistantStartup, bindAssistantWriter, workspaceIdentity } from "./operations";
 import { openProvider } from "./provider";
+import { openClaude } from "./claude";
 import { webhookHandler, webhookOrigin } from "./webhook";
 import { routineLimits } from "../../src/s16/routines/service";
 import { AppError } from "../../src/errors";
@@ -123,7 +124,16 @@ function binaryFiles() {
     imageProbes: settings.imageProbes,
   };
 }
-const provider = await openProvider(join(base, "bin", "codex"), generation, join(root, "owner"), resolve(profiles));
+// Claude is optional. A missing or different Claude Code leaves it off and never stops Jit or Codex.
+// Its checksum takes a moment, so it runs while Codex starts.
+const openingClaude = openClaude({ base, profiles: resolve(profiles), installationId, ownerGeneration: generation }).catch((error) => {
+  console.warn("Claude is off:", error instanceof Error && /^claude_[a-z0-9_]+$/.test(error.message) ? error.message : "claude_unavailable");
+  return null;
+});
+const provider = await openProvider(join(base, "bin", "codex"), generation, join(root, "owner"), resolve(profiles)).catch(async (error) => {
+  await (await openingClaude)?.close();
+  throw error;
+});
 const pins = () => ({ route: null, model: null, effort: null });
 let ports: import("../../src/s15/policy").OwnerPort;
 const assistant = await openAssistant({
@@ -137,6 +147,7 @@ const assistant = await openAssistant({
   now: Date.now,
 });
 const codexAccount = assistant.account;
+const claudeAccount = await openingClaude;
 const options: S15CompositionOptions = {
   runtime: "s15",
   installationId,
@@ -163,6 +174,7 @@ const options: S15CompositionOptions = {
   conversation: { ...config.conversation, ...(vmm ? { screenToolCalls: 64 } : {}) },
   model: { limits: config.modelLimits, registry: { list: () => [], current: () => null, pins } },
   codexAccount,
+  ...(claudeAccount ? { claudeAccount } : {}),
   codexChat: assistant.chat,
   disclosure: assistantDisclosure(config.disclosure!, config.models[0]!, catalogs, { ...s15GithubRecipient }, assistant.approvals),
   proposedPolicy: null,
@@ -201,6 +213,7 @@ const options: S15CompositionOptions = {
 };
 const service: Awaited<ReturnType<typeof composeS15>> = await composeS15(options).catch(async (err) => {
   await codexAccount.close();
+  await claudeAccount?.close();
   throw err;
 });
 ports = service.policy.owner;

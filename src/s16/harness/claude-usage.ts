@@ -2,7 +2,9 @@ type Frame = Record<string, unknown>;
 const record = (value: unknown): value is Frame => !!value && typeof value === "object" && !Array.isArray(value);
 
 /** `resetsAt` is epoch milliseconds. "billing" means that Jit cannot rule out a charge beyond the plan. */
-export type ClaudeUsageState = { state: "connected" } | { state: "billing" } | { state: "quota"; resetsAt?: number };
+export type ClaudeUsageState = { state: "connected" } | { state: "quota"; resetsAt?: number } |
+  /** `unreported` is true when only the owner can say whether usage credits are off. */
+  { state: "billing"; unreported?: true };
 
 const billing: ClaudeUsageState = { state: "billing" };
 function quota(reset: unknown): ClaudeUsageState {
@@ -19,7 +21,8 @@ export function claudeUsage(input: unknown, model: string, creditsOff: boolean):
   if (!record(input) || typeof input.subscription_type !== "string" || input.rate_limits_available !== true ||
       !record(input.rate_limits)) return billing;
   const limits = input.rate_limits, extra = limits.extra_usage;
-  if (extra === null || extra === undefined ? !creditsOff : !record(extra) || extra.is_enabled !== false) return billing;
+  if (extra === null || extra === undefined) { if (!creditsOff) return { state: "billing", unreported: true }; }
+  else if (!record(extra) || extra.is_enabled !== false) return billing;
   const family = /^claude-([a-z]+)/.exec(model)?.[1] ?? "";
   const scoped = limits.model_scoped ?? [];
   if (!Array.isArray(scoped)) return billing;
