@@ -7,7 +7,7 @@ import { checkClaudeHost, type ClaudeEffort, type ClaudeHost } from "./claude-la
 import { claudeCode, claudeLogout, claudeSignIn, claudeStatus, type ClaudeIdentity } from "./claude-login";
 import { claudeLimitUpdate, claudeUsage, type ClaudeUsageState } from "./claude-usage";
 
-/** Protected, per-installation settings. The launcher and the credit confirmation are never browser inputs. */
+/** Protected, per-installation settings. The launcher is never a browser input. */
 export interface ClaudeAccountOptions {
   db: Database;
   instanceId: string;
@@ -16,8 +16,6 @@ export interface ClaudeAccountOptions {
   model: string;
   effort: ClaudeEffort;
   ownerGeneration(): number;
-  /** The owner confirmed that usage credits are off. Used only when Claude Code does not report them. */
-  usageCreditsOff(account: ClaudeIdentity): boolean;
   /** Test hook for the sign-in deadline. */
   signInMs?: number;
 }
@@ -38,17 +36,22 @@ export function openClaudeAccount(options: ClaudeAccountOptions) {
   if (!id(instanceId)) throw new AppError("invalid_configuration");
   checkClaudeHost(host);
   db.run("CREATE TABLE IF NOT EXISTS h16_accounts(instance TEXT PRIMARY KEY,revision TEXT NOT NULL,digest TEXT,generation INTEGER NOT NULL)");
+  // The owner's statement that usage credits are off, for one exact account. Used only when Claude Code does not report them.
+  db.run("CREATE TABLE IF NOT EXISTS claude_credits_off(instance TEXT PRIMARY KEY,digest TEXT NOT NULL)");
   db.run("INSERT OR IGNORE INTO h16_accounts VALUES(?,?,NULL,0)", [instanceId, randomUUID()]);
   const read = () => db.query<Row, [string]>("SELECT revision,digest,generation FROM h16_accounts WHERE instance=?").get(instanceId)!;
   let binding = read();
   let state: ClaudeAccountState = binding.digest ? "expired" : "signedOut";
-  let resetsAt: number | undefined, account: ClaudeIdentity | null = null;
+  let resetsAt: number | undefined, unreported = false, account: ClaudeIdentity | null = null;
   let login: { flow: ReturnType<typeof claudeSignIn>; generation: number } | null = null;
   let busy = false, closed = false;
 
-  function set(next: ClaudeAccountState, reset?: number) { state = next; resetsAt = next === "quota" ? reset : undefined; }
-  function drop(next: ClaudeAccountState) { account = null; set(next); }
-  function apply(usage: ClaudeUsageState) { set(usage.state, "resetsAt" in usage ? usage.resetsAt : undefined); }
+  function apply(usage: ClaudeUsageState | { state: ClaudeAccountState }) {
+    state = usage.state;
+    resetsAt = "resetsAt" in usage ? usage.resetsAt : undefined;
+    unreported = "unreported" in usage;
+  }
+  function drop(next: ClaudeAccountState) { account = null; apply({ state: next }); }
   function save(digest: string | null, generation: number) {
     const revision = randomUUID();
     const result = db.run("UPDATE h16_accounts SET revision=?,digest=?,generation=? WHERE instance=? AND revision=?",
@@ -61,14 +64,16 @@ export function openClaudeAccount(options: ClaudeAccountOptions) {
 
   function view(): ClaudeAccountView {
     if (read().revision !== binding.revision || binding.digest && binding.generation !== options.ownerGeneration()) drop("changed");
-    return { revision: binding.revision, state, email: account?.email ?? null, ...(resetsAt ? { resetsAt } : {}) };
+    return { revision: binding.revision, state, email: account?.email ?? null, ...(resetsAt ? { resetsAt } : {}),
+      ...(unreported ? { confirmCredits: true as const } : {}) };
   }
   /** The process that will serve a turn must report the bound account with included usage only. */
   function judge(snapshot: ClaudeSnapshot, bound: ClaudeIdentity, model: string): ClaudeUsageState | "changed" {
     const { account: seen, usage } = snapshot;
     if (!record(seen) || seen.email !== bound.email || seen.apiProvider !== "firstParty" || seen.tokenSource === "none" ||
         seen.apiKeySource !== undefined && seen.apiKeySource !== "none") return "changed";
-    return claudeUsage(usage, model, options.usageCreditsOff({ ...bound }));
+    const confirmed = db.query<{ digest: string }, [string]>("SELECT digest FROM claude_credits_off WHERE instance=?").get(instanceId);
+    return claudeUsage(usage, model, !!binding.digest && confirmed?.digest === binding.digest);
   }
   async function refresh(guard: () => void, generation: number, signedIn: boolean) {
     if (!signedIn && !binding.digest) return drop("signedOut");
@@ -90,7 +95,7 @@ export function openClaudeAccount(options: ClaudeAccountOptions) {
 
   async function command(input: unknown, requireOwner: () => void): Promise<ClaudeAccountView> {
     const action = record(input) ? input.action as ClaudeAccountCommand : undefined;
-    if (!record(input) || !id(input.revision) || !action || !["start", "code", "cancel", "refresh", "logout"].includes(action) ||
+    if (!record(input) || !id(input.revision) || !action || !["start", "code", "cancel", "refresh", "logout", "creditsOff"].includes(action) ||
         Object.keys(input).length !== (action === "code" ? 3 : 2)) throw new AppError("invalid_body");
     const generation = options.ownerGeneration();
     function guard() {
@@ -100,7 +105,7 @@ export function openClaudeAccount(options: ClaudeAccountOptions) {
     guard();
     if (busy || closed || binding.revision !== input.revision) throw new AppError("account_changed", 409);
     if (action === "start" && (login || binding.digest) || (action === "cancel" || action === "code") && !login ||
-        action === "logout" && login) throw new AppError("account_changed", 409);
+        action === "logout" && login || action === "creditsOff" && !(view().confirmCredits && binding.digest)) throw new AppError("account_changed", 409);
     if (action === "refresh" && login) return view(); // The owner has not pasted the code yet.
     const code = action === "code" ? claudeCode(input.code) : null;
     // A bad paste costs nothing. The same link stays valid for the next try.
@@ -130,12 +135,16 @@ export function openClaudeAccount(options: ClaudeAccountOptions) {
         guard();
         if (accepted) await refresh(guard, generation, true);
         else drop("signedOut");
+      } else if (action === "creditsOff") {
+        db.run("INSERT OR REPLACE INTO claude_credits_off VALUES(?,?)", [instanceId, binding.digest]);
+        await refresh(guard, generation, false);
       } else if (action === "refresh") await refresh(guard, generation, false);
       else {
         const pending = login;
         login = null;
         drop("expired");
         save(null, generation); // Fence reuse durably before the CLI removes its own copy.
+        db.run("DELETE FROM claude_credits_off WHERE instance=?", [instanceId]);
         if (pending) await pending.flow.cancel();
         // A sign-in can finish while it is cancelled, so remove any result in both cases.
         if ((await claudeStatus(host)).signedIn) await claudeLogout(host);

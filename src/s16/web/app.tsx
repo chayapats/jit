@@ -3,6 +3,7 @@ import { addressOf, destinationAt, fragmentId, type Destination } from "./naviga
 import { suggestedChoice } from "../client/reasoning";
 import { ChatModelPicker, readChatChoice } from "./ChatModelPicker";
 import { HarnessNotice } from "./HarnessNotice";
+import { ClaudeSettings } from "./ClaudeSettings";
 import { CodexSettings } from "./CodexSettings";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
@@ -130,6 +131,8 @@ function App() {
   const harnessChat = boot?.capabilities.harnessChat?.steering === "follow_up";
   const [accountOpen, setAccountOpen] = useState(false);
   const account = boot?.capabilities.codexAccount;
+  const [claudeOpen, setClaudeOpen] = useState(false);
+  const claude = boot?.capabilities.claudeAccount;
   const textOnly = boot?.capabilities.harnessChat?.textOnly === true;
   const assistant = boot?.capabilities.harnessChat?.assistant === true;
   const workspaceReady = boot?.capabilities.harnessChat?.workspace === true;
@@ -816,6 +819,8 @@ function App() {
   return <div className={`s16-app ${assistant ? "personal" : ""} ${menu ? "nav-open" : ""} ${studio ? "workspace-open" : ""} ${collapsed ? "rail-collapsed" : ""} ${preview ? "inspector-open" : ""} ${chatView ? "chat-view" : ""}`}>
     {accountOpen && account?.available && <CodexSettings reviewWork={reviewWork} key={privacyEpoch.current} client={client} t={t} onState={updateAccount}
       onFailure={hidePrivate} onClose={() => setAccountOpen(false)} />}
+    {claudeOpen && claude?.available && <ClaudeSettings key={"claude" + privacyEpoch.current} client={client} t={t} onFailure={hidePrivate} onClose={() => setClaudeOpen(false)}
+      onState={({ state }) => setBoot(current => current?.capabilities.claudeAccount ? { ...current, capabilities: { ...current.capabilities, claudeAccount: { available: true, state } } } : current)} />}
     {assistant && boot && <dialog className="account-sheet" ref={inbox} aria-labelledby="inbox-title"
       onClick={event => { if (event.target === event.currentTarget) inbox.current?.close(); }}>
       <div className="account-body">
@@ -862,6 +867,9 @@ function App() {
         {boot && !textOnly && !assistant && <a className="rail-item" href="/rules" target="_blank" rel="noopener noreferrer"><Icon name="settings" /><span className="rail-label">{t("s16.start.rules")}</span></a>}{boot?.capabilities.dataExport?.available && <button type="button" className="rail-item export-entry" onClick={() => { preferences.current?.close(); setMenu(false); setExportOpen(true); }}><Icon name="download" /><span className="rail-label">{t('s16.export.title')}</span></button>}
         {account?.available && <button type="button" className="rail-item account-entry" onClick={() => { preferences.current?.close(); openCodexSettings(); }} aria-haspopup="dialog">
           <Icon name="plug" /><span className="rail-label">{t(account.state === "connected" ? "s16.codex.ready" : "s16.codex.title")}</span>{account.state === "connected" && <Icon name="check" />}
+        </button>}
+        {claude?.available && <button type="button" className="rail-item account-entry" onClick={() => { preferences.current?.close(); setMenu(false); setClaudeOpen(true); }} aria-haspopup="dialog">
+          <Icon name="plug" /><span className="rail-label">{t(claude.state === "connected" ? "s16.claude.ready" : "s16.claude.title")}</span>{claude.state === "connected" && <Icon name="check" />}
         </button>}
         {reportTools && workspaceReady && chatView && currentBot && boot?.capabilities.skills?.available &&
           <ReportMethod key={conversation} client={client} t={t} botId={currentBot.id} onFailure={hidePrivate} blocked={sending || refreshingMetadata}

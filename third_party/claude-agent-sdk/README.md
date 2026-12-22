@@ -15,7 +15,8 @@ Claude Code executable. A host without Claude never downloads it.
 
 ## Installation
 
-Install a copy of both files in a protected host folder:
+`jit claude` ([operator guide](../../ops/assistant/OPERATIONS.md#claude-optional)) copies both files to
+`BASE/claude/<version>` and runs:
 
 ```sh
 bun install --frozen-lockfile --production --ignore-scripts --omit=optional --omit=peer
@@ -35,5 +36,5 @@ This adds one 5 MB package. The two `--omit` flags matter:
 SDK 0.3.348 and Claude Code 2.1.348 are one reviewed pair. `manifest.json` in the SDK package holds Anthropic's
 SHA-256 for each executable. `src/s16/harness/claude-launch.ts` keeps the Linux values, and a test compares them
 with that file. To update, change both versions and the hash in `src/s16/harness/claude-sdk.ts` together, rerun the
-offline checks in `tests/claude16-01.live.test.ts` with the new executable, then review the changed arguments and
+offline checks in `tests/claude16-01.live.test.ts` and `tests/claude16-02.live.test.ts` with the new executable, then review the changed arguments and
 messages.

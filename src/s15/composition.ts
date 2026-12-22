@@ -95,6 +95,8 @@ export interface S15CompositionOptions {
   codexChat?: CodexChatHost;
   /** Protected H16 settings only. Omission keeps the installed service unchanged. */
   codexAccount?: import("../s16/harness/account").CodexAccount;
+  /** The owner's own Claude Code sign-in, when it is set up on this host. Settings only. It starts no work. */
+  claudeAccount?: import("../s16/harness/claude-account").ClaudeAccount;
   runtime: 's15'; directory: string; create: boolean; installationId: string; origin: string;
   owner: S15OwnerAuthentication; catalogs: CatalogPort;
   /** AUTH16-01 installation-wide recipient directory (owner-named people, remembered private-data recipients). The
@@ -1072,7 +1074,8 @@ export async function composeS15(options: S15CompositionOptions) {
     }, ...(files ? { files } : {}), ...(routines ? { routines } : {}), ...(bots ? { bots } : {}) });
     const ownerExport = createOwnerExport(conversation, { search, memory, now: clockNow, ...(files ? { files } : {}), ...(bots ? { bots } : {}), ...(routines ? { routines } : {}), ...(connections ? { connections } : {}), ...(skills ? { skills } : {}) });
     if (options.codexAccount) cleanup.push(() => options.codexAccount!.close());
-    const clientHandler = createS16ClientHandler(conversation, { ...(options.codexAccount ? { codexAccount: options.codexAccount } : {}), ownerExport, origin: options.origin, cookieName, authentication, ...(nativeNotifications ? { nativeNotifications } : {}), memory, policyUpdate, search, ...(voice ? { voice } : {}), models: createS16ModelsPort(models, chatRegistry, policy), ...(routines ? { routines } : {}), ...((routines || computerContinuations) ? { wake: () => { void composed.drain().catch(() => {}); } } : {}), ...(notifications ? { notifications } : {}), ...(computers ? { computers } : {}), ...(workingState ? { workingState } : {}), ...(screen ? { screen } : {}), ...(browser ? { protectedBrowser: createProtectedBrowserPort({ browser, signIn: !!options.browser!.site.loginDocuments.length, owner: (actor: OwnerActor) => { requireOwner(actor); return actor; } }) } : {}), ...(browserCards ? { browserCards } : {}), ...(needsYou ? { needsYou } : {}), ...(bots ? { bots } : {}), ...(connections ? { connections } : {}), ...(skills ? { skills } : {}), ...(files ? { files, imageAvailable: () => {
+    if (options.claudeAccount) cleanup.push(() => options.claudeAccount!.close());
+    const clientHandler = createS16ClientHandler(conversation, { ...(options.codexAccount ? { codexAccount: options.codexAccount } : {}), ...(options.claudeAccount ? { claudeAccount: options.claudeAccount } : {}), ownerExport, origin: options.origin, cookieName, authentication, ...(nativeNotifications ? { nativeNotifications } : {}), memory, policyUpdate, search, ...(voice ? { voice } : {}), models: createS16ModelsPort(models, chatRegistry, policy), ...(routines ? { routines } : {}), ...((routines || computerContinuations) ? { wake: () => { void composed.drain().catch(() => {}); } } : {}), ...(notifications ? { notifications } : {}), ...(computers ? { computers } : {}), ...(workingState ? { workingState } : {}), ...(screen ? { screen } : {}), ...(browser ? { protectedBrowser: createProtectedBrowserPort({ browser, signIn: !!options.browser!.site.loginDocuments.length, owner: (actor: OwnerActor) => { requireOwner(actor); return actor; } }) } : {}), ...(browserCards ? { browserCards } : {}), ...(needsYou ? { needsYou } : {}), ...(bots ? { bots } : {}), ...(connections ? { connections } : {}), ...(skills ? { skills } : {}), ...(files ? { files, imageAvailable: () => {
         const route = chatRegistry.current(options.conversation.selection);
         if (!route || route.availability !== "available") return false;
         if (options.codexChat) {

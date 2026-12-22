@@ -650,8 +650,16 @@ p.result{white-space:pre-wrap}
 .account-confirm input{accent-color:var(--ink);flex:none;width:21px;height:21px;margin:2px 0}
 .account-primary:disabled{opacity:.45;cursor:default}
 .account-actions{display:flex;justify-content:center;flex-wrap:wrap;gap:4px}
-.account-actions button{background:transparent;border:none;color:var(--fg2);min-height:44px;padding:8px 12px}
-.account-actions button:hover:not(:disabled){background:var(--s2);color:var(--fg)}
+.account-body h2:focus{outline:none}
+.account-form{display:grid;gap:8px;text-align:start}
+.account-form label{font-size:15px;font-weight:600}
+.account-form input{width:100%;min-height:48px;box-sizing:border-box;border-radius:14px;padding-inline:14px;font:500 16px/1.4 var(--mono)}
+.account-body .account-form .field-error{color:var(--warn);font-size:14px}
+.account-body .account-note{font-size:13px;line-height:1.55;text-wrap:pretty}
+.account-link{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:44px;color:var(--ink);font-size:15px;font-weight:600}
+.account-link .icon{width:15px;height:15px}
+.account-body .account-actions button{background:transparent;border:none;color:var(--fg2);min-height:44px;padding:8px 12px}
+.account-body .account-actions button:hover:not(:disabled){background:var(--s2);color:var(--fg)}
 @media(max-width:900px){
   .account-sheet{width:100%;max-width:100%;margin:auto 0 0;max-height:94dvh;border-radius:26px 26px 0 0}
   .account-body{max-width:480px;margin:auto;padding:32px 22px calc(22px + env(safe-area-inset-bottom))}

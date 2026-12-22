@@ -21,6 +21,8 @@ after starting a new installation. A configured installation returns its public 
   databases, vault and immutable file content. An incomplete installation is refused.
   Profiles created on a previous RAM-only trial are reused only on that boot. Reconnect
   after a host reboot to establish a protected persistent login. Never copy a login.
+- An optional `BASE/claude` folder holds the owner's Claude Code and the matching SDK. Create it with
+  `jit claude`, never by hand. See [the operator guide](OPERATIONS.md#claude-optional).
 - A configured local computer requires the VM15-03 split identity layout, fixed launcher,
   KVM and an installation-private `vmm.json` matching `QemuVmmOptions`. Use an independent
   image/overlay directory. Verified base images may be preloaded. The working desktop

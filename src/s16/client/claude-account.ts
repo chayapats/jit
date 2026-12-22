@@ -1,7 +1,7 @@
 /** Private settings projection for Claude. Only the response that started a sign-in carries its link. */
 export const claudeStates = ["signedOut", "pending", "connected", "changed", "expired", "quota", "billing", "unavailable"] as const;
 export type ClaudeAccountState = typeof claudeStates[number];
-export type ClaudeAccountCommand = "start" | "code" | "cancel" | "refresh" | "logout";
+export type ClaudeAccountCommand = "start" | "code" | "cancel" | "refresh" | "logout" | "creditsOff";
 export interface ClaudeAccountView {
   state: ClaudeAccountState;
   revision: string;
@@ -10,6 +10,8 @@ export interface ClaudeAccountView {
   signInUrl?: string;
   /** When a used-up limit resets, in epoch milliseconds. */
   resetsAt?: number;
+  /** Claude Code did not report usage credits. Work holds until the owner confirms that they are off. */
+  confirmCredits?: true;
 }
 
 const signInHosts = ["claude.ai", "claude.com", "anthropic.com"];
@@ -27,9 +29,10 @@ export function claudeAccountView(input: unknown, start: boolean): ClaudeAccount
   const value = input as ClaudeAccountView;
   if (!claudeStates.includes(value.state) || typeof value.revision !== "string" || !/^[0-9a-f-]{36}$/.test(value.revision) ||
       value.email !== null && (typeof value.email !== "string" || !/^[^\s@]{1,100}@[^\s@]{1,150}$/.test(value.email)) ||
-      Object.keys(value).some(key => !["state", "revision", "email", "signInUrl", "resetsAt"].includes(key))) return null;
+      Object.keys(value).some(key => !["state", "revision", "email", "signInUrl", "resetsAt", "confirmCredits"].includes(key))) return null;
   if ("signInUrl" in value && (!start || value.state !== "pending" || !claudeSignInUrl(value.signInUrl))) return null;
   if ("resetsAt" in value && (value.state !== "quota" || !Number.isSafeInteger(value.resetsAt) || value.resetsAt! < 1 ||
       value.resetsAt! > 8640000000000000)) return null;
+  if ("confirmCredits" in value && (value.state !== "billing" || value.confirmCredits !== true)) return null;
   return value;
 }

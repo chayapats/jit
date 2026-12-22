@@ -1,4 +1,5 @@
 import { chatModels, type ChatChoice } from "./chat-models";
+import { claudeAccountView, claudeStates, type ClaudeAccountCommand, type ClaudeAccountView } from "./claude-account";
 import { accountView, codexStates, type CodexAccountCommand, type CodexAccountView } from "./codex-account";
 import { ownerExportLimits, ownerExportSections, parseOwnerExportRequest, validateOwnerExport, type OwnerExport, type OwnerExportRequest } from './owner-export';
 import { workingStateManifest, workingStateImport, workingStateView, type WorkingStateManifest, type WorkingStateImport, type WorkingStateView } from "./working-state";
@@ -91,6 +92,9 @@ export class JitClient {
     if (account !== undefined && (!record(account) || account.available !== true ||
         account.state !== undefined && !codexStates.some(state => state === account.state) ||
         Object.keys(account).some(key => key !== "available" && key !== "state"))) return invalid();
+    const claude = data.capabilities.claudeAccount;
+    if (claude !== undefined && (!record(claude) || claude.available !== true || !claudeStates.some(state => state === claude.state) ||
+        Object.keys(claude).length !== 2)) return invalid();
     if (data.capabilities.dataExport !== undefined) {
       const capability = data.capabilities.dataExport;
       if (!record(capability) || capability.available !== true || capability.contract !== 's16-owner-export/v1' || !Array.isArray(capability.sections) || !capability.sections.length || new Set(capability.sections).size !== capability.sections.length || !capability.sections.every(section => ownerExportSections.some(known => known === section)) || !record(capability.limits) || Object.keys(capability.limits).length !== Object.keys(ownerExportLimits).length || !Object.entries(ownerExportLimits).every(([key, value]) => (capability.limits as Record<string, unknown>)[key] === value)) return invalid();
@@ -180,6 +184,12 @@ export class JitClient {
   async codexAccount(input?: { action: CodexAccountCommand; revision: string }, signal?: AbortSignal): Promise<CodexAccountView> {
     const data = await this.call("/codex-account", input ? "POST" : "GET", input, signal);
     return accountView(data, input?.action === "start") ?? invalid();
+  }
+  /** Ephemeral owner settings. The sign-in link and the one-time code never enter conversation or offline state. */
+  async claudeAccount(input?: { action: Exclude<ClaudeAccountCommand, "code">; revision: string } | { action: "code"; revision: string; code: string },
+    signal?: AbortSignal): Promise<ClaudeAccountView> {
+    const data = await this.call("/claude-account", input ? "POST" : "GET", input, signal);
+    return claudeAccountView(data, input?.action === "start") ?? invalid();
   }
 
   async models(signal?: AbortSignal): Promise<ClientModelsView> {
