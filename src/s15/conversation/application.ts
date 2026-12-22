@@ -895,10 +895,10 @@ export class ConversationApplication<OwnerActor, WorkContext> {
     let startedAt = this.clock.now();
     let timer: ReturnType<typeof setTimeout> | undefined;
     let work: WorkContext;
-    const guard = (stage: "model" | "tool" | "publication" = "tool") => {
+    const guard = (stage: "model" | "tool" | "publication" = "tool", settling = false) => {
       const current = this.store.request(id);
       if (abort.signal.aborted || current.state !== "running") throw new AppError("aborted");
-      if (this.isWorkPaused(current)) throw new AppError("work_paused", 409);
+      if (!settling && this.isWorkPaused(current)) throw new AppError("work_paused", 409);
       if (current.code) throw new AppError(current.code);
       if (this.clock.now() - startedAt >= (current.phase === "interpretation" ? current.interpretation!.authority : current.authority!).limits.activeMs) throw new AppError("expired");
       this.options.policy.guard(work, stage);
@@ -915,6 +915,10 @@ export class ConversationApplication<OwnerActor, WorkContext> {
       if (current.phase === "work" && current.fileInputs) { if (!this.options.files) throw new AppError("file_unavailable"); this.options.files.guard(work, current); }
       if (current.phase === "work" && current.memory) { if (!this.options.memory) throw new AppError("memory_context_stale", 409); this.options.memory.guard(work, id); }
     };
+    // Pause is not Stop. A sent turn or a started tool may settle; the next dispatch waits in `resume`.
+    // Refusing its remaining output instead would fence the attempt and leave nothing for the owner to resume.
+    const settle = (stage?: "model" | "tool" | "publication") => guard(stage, true);
+    const resume = async () => { if (this.isWorkPaused(this.store.request(id))) await this.#checkpoint(id, abort.signal); };
     const cancelTools = () => { if (tools && !cancel) cancel = Promise.resolve().then(() => tools!.cancel()).catch(() => {}); };
     abort.signal.addEventListener("abort", cancelTools, { once: true });
     try {
@@ -1000,8 +1004,8 @@ export class ConversationApplication<OwnerActor, WorkContext> {
         if (extension || selectedWorkspace || direct || request.intent.kind === "answer" && !request.intent.subject && purposes.length === 1 && !request.fileInputs && !request.githubTarget) {
           interpreted = { text: JSON.stringify({ intent: "answer", purposeId: purposes[0], resourceIds: [], access: "read", subject: null }) };
         } else {
-          const result = await harness.run({ work: work!, request, signal: abort.signal, history, guard: payload => {
-            guard("model");
+          const result = await harness.run({ work: work!, request, signal: abort.signal, history, resume, guard: payload => {
+            settle("model");
             const files = this.options.memory?.guardHistory?.(work!, interpretationContext.fragments) ?? [];
             const data = this.options.memory?.guardDataHistory?.(work!, interpretationContext.fragments) ?? [];
             if (!this.options.guardInterpretation) throw new AppError("disclosure_changed");
@@ -1022,7 +1026,7 @@ export class ConversationApplication<OwnerActor, WorkContext> {
           current.interpretationCallAttempt = attempt; current.interpretationCalls++; this.store.save(current); return reservation;
         }), correlated: (sessionId, branchId) => { this.store.db.query("INSERT INTO native_sessions VALUES (?,?,?,?)").run(id, `interpretation_${request.interpretationAttempt ?? 1}`, sessionId, branchId); },
       });
-      if (this.isWorkPaused(this.store.request(id))) await this.#checkpoint(id, abort.signal);
+      await resume();
       request = this.store.transaction(() => {
         guard("model"); const current = this.store.request(id), actor = registration!.actor;
         this.owner(actor, current);
@@ -1103,7 +1107,7 @@ export class ConversationApplication<OwnerActor, WorkContext> {
         request = this.store.request(id); guard("model");
       }
       const observeInput = (evidence: import("./types").ConversationEvidence) => this.store.transaction(() => {
-        guard("model"); canonical(evidence); content(evidence.content, 4096); const current = this.store.request(id);
+        settle("model"); canonical(evidence); content(evidence.content, 4096); const current = this.store.request(id);
         if (!current.fileInputs || evidence.kind !== "input" || evidence.isError) throw new AppError("outside_scope");
         current.inputEvidence ??= []; if (current.inputEvidence.some(row => row.id === evidence.id)) return;
         if (current.inputEvidence.length >= 64) throw new AppError("output_limit"); current.inputEvidence.push(evidence); this.store.save(current); this.store.event(current, "evidence", this.clock.now());
@@ -1123,13 +1127,13 @@ export class ConversationApplication<OwnerActor, WorkContext> {
       if (publicTools) tools = publicTools;
       if (coordinate) {
         const workers = await coordinate.open(work!, { request: { requestId: id, conversationId: request.receipt.conversationId, routine: false },
-          mode: "inspect", signal: abort.signal, guard, onAction() { throw new AppError("outside_scope"); } });
+          mode: "inspect", signal: abort.signal, guard: settle, onAction() { throw new AppError("outside_scope"); } });
         const selected = { ...workers, tools: workers.tools.filter(tool => tool.definition.name === "delegate" ||
           personalAssignment === "ongoing" && tool.definition.name === "propose_bot") };
         tools = publicTools ? joinTools(publicTools, selected) : selected;
       } else if (request.intent.kind !== "answer" && !(harness && request.delegation)) {
-        const toolInput = { request: { requestId: id, conversationId: request.receipt.conversationId, routine: !!request.routine }, mode, signal: abort.signal, guard, onAction: (action: ActionRef) => this.store.transaction(() => {
-          guard(); exact(action, ["id", "revision", "actionHash"]); identity(action.id); integer(action.revision, 1);
+        const toolInput = { request: { requestId: id, conversationId: request.receipt.conversationId, routine: !!request.routine }, mode, signal: abort.signal, guard: settle, onAction: (action: ActionRef) => this.store.transaction(() => {
+          settle(); exact(action, ["id", "revision", "actionHash"]); identity(action.id); integer(action.revision, 1);
           if (!/^[a-f0-9]{64}$/.test(action.actionHash)) throw new AppError("invalid_data");
           const current = this.store.request(id);
           if (current.actions.some(ref => ref.id === action.id && ref.revision === action.revision && ref.actionHash === action.actionHash)) return;
@@ -1141,6 +1145,7 @@ export class ConversationApplication<OwnerActor, WorkContext> {
           tools = research;
         } else tools = request.fileInputs ? await this.options.files!.open(work!, request, toolInput) : await this.options.tools.open(work!, toolInput);
         if (abort.signal.aborted) cancelTools();
+        await resume();
         guard();
       }
       // Screen outcomes belong to the actual placed computer, not every member of its logical resource pool.
@@ -1160,7 +1165,7 @@ export class ConversationApplication<OwnerActor, WorkContext> {
           execute: async (input, context) => {
             let slot: string | undefined;
             try {
-              if (this.isWorkPaused(this.store.request(id))) await this.#checkpoint(id, abort.signal);
+              await resume();
               guard(); const inputHash = digest(canonical(input));
               slot = this.store.transaction(() => {
                 guard(); const current = this.store.request(id);
@@ -1181,6 +1186,8 @@ export class ConversationApplication<OwnerActor, WorkContext> {
                 this.store.db.query("UPDATE tool_calls SET state='returned',evidence_json=? WHERE id=?").run(canonical(evidence), slot!);
                 this.store.event(this.store.request(id), "evidence", this.clock.now());
               });
+              // The result is recorded. It reaches the model, and so starts more work, only after a resume.
+              await resume();
               guard();
               if (request.memory && this.options.memory?.observe) {
                 const retained = this.options.memory.observe(work!, request, evidence, this.store.evidence(id));
@@ -1206,7 +1213,7 @@ export class ConversationApplication<OwnerActor, WorkContext> {
       });
       const answer = harness ? await harness.run({ work: work!, request, history, memory: memory?.section,
         ...(publicTools ? { tools: { definitions, public: publicTools } } : research ? { tools: { definitions, research } } : (coordinate || borrowed?.length) && definitions.length ? { tools: { definitions } } : {}),
-        signal: abort.signal, previousPin, continuationSection, screenOutcomes, guard: () => guard("model") }) : null;
+        signal: abort.signal, previousPin, continuationSection, screenOutcomes, resume, guard: () => settle("model") }) : null;
       const findings = research?.finish(answer!.text);
       const output = harness ? { text: findings?.text ?? answer!.text, usage: null } : this.options.runWork ? await this.options.runWork({ work: work!, request, definitions, memorySection: memory?.section, continuationSection, screenOutcomes, signal: abort.signal, guard: () => guard("model"), countModelCall, observeInput, steering }) : await runConversation({ directory: this.options.nativeDirectory, request, definitions, memorySection: memory?.section, continuationSection, screenOutcomes, signal: abort.signal, clock: this.clock, scripted: this.options.model, steering, ...(this.options.routeAuth ? { routeAuth: this.options.routeAuth } : {}),
         guard: () => guard("model"),
@@ -1220,7 +1227,7 @@ export class ConversationApplication<OwnerActor, WorkContext> {
         }), correlated: (sessionId, branchId) => {
           this.store.db.query("INSERT INTO native_sessions VALUES (?,?,?,?)").run(id, "work", sessionId, branchId);
         } });
-      if (this.isWorkPaused(this.store.request(id))) await this.#checkpoint(id, abort.signal);
+      await resume();
       const publish = (): undefined => this.store.transaction(() => {
         guard("publication"); const current = this.store.request(id), evidence = this.store.evidence(id);
         if (current.code) throw new AppError(current.code);

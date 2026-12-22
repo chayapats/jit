@@ -318,6 +318,7 @@ export function openCodexChat(options: {
       outputBytes: Math.min(ceiling.outputBytes, authority.limits.outputBytes) };
     if (tools && !limit.tools) throw new AppError("harness_budget_exhausted");
     if (Buffer.byteLength(text) > limit.inputBytes) throw new AppError("harness_input_limit");
+    await input.resume?.();
     const turn = budget.reserve(actor, { attemptId, child: childId, allocateChild: !!parent, limit,
       signal: parent ? AbortSignal.any([signal, parent.signal]) : signal, guard });
     const cleanup = childId ? Promise.withResolvers<void>() : undefined;
@@ -411,6 +412,7 @@ export function openCodexChat(options: {
           options.disclose(work, route, registration);
         } } : {}),
         timeoutMs: limit.activeMs, signal: turn.signal });
+      await input.resume?.();
       await turn.start(session, text);
       let terminal = false, result = "", item: string | undefined, readRequests = 0;
       for await (const event of session.events) {
@@ -497,6 +499,7 @@ export function openCodexChat(options: {
         const pending = budget.inspect(workId).attempts.flatMap(other =>
           other.child && other.state === "unknown" && children.has(other.id) ? [children.get(other.id)!] : []);
         if (pending.length) await Promise.all(pending);
+        await input.resume?.();
         return budget.publish(actor, attemptId, guard, write);
       } };
     } catch (error) {
