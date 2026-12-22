@@ -225,6 +225,7 @@ function Detail(props: LibraryProps & { detail: ClientRoutineDetail }) {
   const [stop, confirm] = useState(false),
     [names, set] = useState(""),
     [kind, choose] = useState<"signed" | "github" | "artifact">("signed"),
+    [before, page] = useState<string | null>(null),
     [secret, show] = useState("");
   const run = async (kind: string, extra: Record<string, unknown> = {}) => {
     const receipt = await session.perform((c, s) =>
@@ -324,14 +325,16 @@ function Detail(props: LibraryProps & { detail: ClientRoutineDetail }) {
                 onPress={() => {
                   choose(k);
                   set("");
+                  page(null);
                 }}
               />
             ))}
             {kind === "artifact" ? (
               <Read
                 {...props}
-                identity="artifacts"
-                load={(c, s) => c.artifacts({ q: "", type: "all", before: null, conversation: null }, s)}
+                // The service accepts only artifacts of this schedule's own conversation.
+                identity={`artifacts ${r.draft.conversationId} ${before}`}
+                load={(c, s) => c.artifacts({ q: "", type: "all", before, conversation: r.draft.conversationId }, s)}
               >
                 {(data) => (
                   <>
@@ -344,6 +347,29 @@ function Detail(props: LibraryProps & { detail: ClientRoutineDetail }) {
                         onPress={() => set(item.artifact.id)}
                       />
                     ))}
+                    {before && (
+                      <Button
+                        ui={ui}
+                        secondary
+                        compact
+                        label={t("s16.search.previous")}
+                        onPress={() => {
+                          set("");
+                          page(null);
+                        }}
+                      />
+                    )}
+                    {data.next && (
+                      <Button
+                        ui={ui}
+                        compact
+                        label={t("s16.search.next")}
+                        onPress={() => {
+                          set("");
+                          page(data.next);
+                        }}
+                      />
+                    )}
                   </>
                 )}
               </Read>
