@@ -198,7 +198,7 @@ The SDK is proprietary, so Jit never copies or redistributes it. It belongs to t
 
 ## Evidence and gaps
 
-Deterministic tests use a scripted CLI that follows recorded messages of version 2.1.348. An opt-in test runs the real binary against a local stand-in for the API, with a dummy key and empty folders. It covers one tool call, an interrupt and the file-mention layers. It does not cover a turn with an answer shape.
+Deterministic tests use a scripted CLI that follows recorded messages of version 2.1.348. An opt-in test runs the real binary against a local stand-in for the API, with a dummy key and empty folders. It covers one tool call, an interrupt, the file-mention layers and a turn with each answer shape.
 
 For the choice of Claude, one contract suite runs the same session cases against the scripted peer of each provider. Tests of the composed service cover the consent, the review of a conversation, chat, search, a file and a coding request, the limit, billing, sign-in and consent holds, Stop, a restart, schedules, a webhook, a file reaction and a Bot group.
 
