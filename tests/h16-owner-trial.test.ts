@@ -99,7 +99,7 @@ test("a rolling credit update fences the result and a later logout and restart c
     expect((await read()).state).toBe("connected");
     f.state.rollingCredits = true;
     const result = await f.message("Hello there", "hold");
-    expect(result.result?.text).not.toBe("Synthetic answer");
+    expect(result).toMatchObject({ state: "needs_you", result: null, needsYou: { code: "harness_billing_unproven" } });
     expect(f.state.turns).toBe(1);
     expect((await read()).state).toBe("billing");
     expect((await approve()).status).toBe(409);
@@ -107,6 +107,21 @@ test("a rolling credit update fences the result and a later logout and restart c
     await f.restart();
     expect((await read()).state).toBe("signedOut");
     expect((await approve()).status).toBe(409);
+  } finally { await f.close(); }
+}, 30000);
+
+test("a plan that runs out during a turn says so on that request and on the next one", async () => {
+  const f = await trialFixture();
+  const read = async () => (await f.request("codex-account")).json();
+  try {
+    expect((await f.request("codex-account", { action: "confirmReloadOff", revision: (await read()).revision })).status).toBe(200);
+    f.state.rollingUsed = 100;
+    const waits = { state: "needs_you", result: null, needsYou: { code: "quota_exceeded" } };
+    expect(await f.message("Hello there", "during")).toMatchObject(waits);
+    expect((await read()).state).toBe("quota");
+    expect(await f.message("Hello there", "after")).toMatchObject(waits);
+    expect(await f.message("Hello there", "chosen", { model: "gpt-6.3-astra", effort: "high" })).toMatchObject(waits);
+    expect(f.state.turns).toBe(1);
   } finally { await f.close(); }
 }, 30000);
 

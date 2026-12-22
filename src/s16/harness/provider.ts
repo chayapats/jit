@@ -55,6 +55,22 @@ export interface ChatProvider {
   refresh(guard: () => void): Promise<void>;
 }
 
+/** The first reason that a check of the account gave. The session itself closes with a general error. */
+function holds() {
+  let code: string | null = null;
+  return {
+    held: () => code,
+    keep(reason: string | null) { code ??= reason; },
+    note<T>(check: () => T): T {
+      try { return check(); } catch (error) {
+        // An account that changed during the work is no hold of its own. The next request reads the new state.
+        if (error instanceof AppError && error.code !== "account_changed") code ??= error.code;
+        throw error;
+      }
+    },
+  };
+}
+
 /** The existing Codex path. Every native option stays exactly as it was. */
 export function codexProvider(account: CodexAccount | undefined, host: CodexChatHost): ChatProvider {
   return {
@@ -65,12 +81,13 @@ export function codexProvider(account: CodexAccount | undefined, host: CodexChat
     connection() {
       if (!account) throw new AppError("route_needs_login");
       const bound = account.connection(), { instanceId, revision, userId } = bound;
-      const verifyUsage = host.verifyUsage && ((snapshot: Record<string, unknown>, rolling: boolean) => host.verifyUsage!(bound, snapshot, rolling));
+      const { held, note } = holds();
+      const verifyUsage = host.verifyUsage && ((snapshot: Record<string, unknown>, rolling: boolean) => note(() => host.verifyUsage!(bound, snapshot, rolling)));
       const launch: ProviderConnection["launch"] = (_turn, screen = false) =>
         host.launch({ args: ["app-server", "--listen", "stdio://", "-c", 'forced_login_method="chatgpt"'],
           env: { HOME: "/empty", CODEX_HOME: bound.home }, cwd: "/empty", isolation: "provider-only" }, screen);
       return {
-        instanceId, revision, held: () => null, launch,
+        instanceId, revision, held, launch,
         open({ route, tools, shape, promptBytes }, attempt) {
           return openCodexSession({ ...attempt, cwd: "/empty", model: route.modelId, userId,
             connection: { ...bound, effort: route.selection.effort },
@@ -113,18 +130,15 @@ export function claudeProvider(account: ClaudeAccount): ChatProvider {
     },
     connection(modelId) {
       const bound = account.connection(modelId), { host } = bound;
-      let held: string | null = null;
-      function note<T>(check: () => T): T {
-        try { return check(); } catch (error) { if (error instanceof AppError) held ??= error.code; throw error; }
-      }
+      const { held, keep, note } = holds();
       return {
-        instanceId: bound.instanceId, revision: bound.revision, held: () => held,
+        instanceId: bound.instanceId, revision: bound.revision, held,
         launch: turn => host.launch(claudeLaunch(native(host.home, turn))),
         open: (turn, attempt) => openClaudeSession({ ...attempt, ...native(host.home, turn), sdk: host.sdk,
           ...(turn.promptBytes ? { promptBytes: turn.promptBytes } : {}),
           verify: snapshot => note(() => bound.verify(snapshot)),
           verifyLimit: update => note(() => bound.verifyLimit(update)),
-          refused: error => { held ??= bound.refused(error); } }),
+          refused: error => keep(bound.refused(error)) }),
       };
     },
   };
