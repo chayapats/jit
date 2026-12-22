@@ -74,6 +74,12 @@ browserTest.each(["en", "th"] as const)("connection window chooses only a servic
   const window = await openDesktopConnection({ browser: process.env.JIT_BROWSER_EXECUTABLE || "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", locale, headless: true });
   const copy = locale === "en" ? en : th;
   try {
+    const connect = window.page.getByRole("button", { name: copy["s16.desktop.connect"], exact: true });
+    for (const colorScheme of ["light", "dark"] as const) {
+      await window.page.emulateMedia({ colorScheme });
+      expect(await connect.evaluate(button => getComputedStyle(button).backgroundColor))
+        .toBe(colorScheme === "light" ? "rgb(40, 36, 32)" : "rgb(247, 244, 239)");
+    }
     await window.page.getByLabel(copy["s16.desktop.address"], { exact: true }).fill("https://user:password@jit.example.test");
     await window.page.getByRole("button", { name: copy["s16.desktop.connect"], exact: true }).click();
     await window.page.getByText(copy["s16.desktop.addressInvalid"], { exact: true }).waitFor();

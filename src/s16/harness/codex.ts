@@ -36,12 +36,28 @@ const ignored = new Set([
 // Older text-only installations can answer without a Code Mode host. Never ignore its loss on a tool turn.
 const absentCodeHost = "Code Mode is unavailable because failed to spawn code-mode host /bin/codex-code-mode-host: host executable was not found. Code mode will fail closed; enable `features.code_mode_host` and install `codex-code-mode-host`.";
 
+// The saved instruction may ask for a literal answer. Keep that text out of
+// the classification response until CHAT has checked the proposal and scope.
+const interpretationSchema = {
+  type: "object", additionalProperties: false,
+  properties: {
+    intent: { type: "string", enum: ["answer", "accept", "inspect", "execute", "ambiguous"] },
+    purposeId: { type: "string" },
+    resourceIds: { type: "array", items: { type: "string" } },
+    access: { type: "string", enum: ["read", "reversible_write", "effect"] },
+    subject: { type: ["string", "null"] },
+  },
+  required: ["intent", "purposeId", "resourceIds", "access", "subject"],
+};
+
 /** Trusted host inputs only. The launcher owns qualification of the binary, account and isolated environment. */
 export interface CodexAttempt extends HarnessScope {
   readonly child: ChildProcessWithoutNullStreams;
   readonly model: string;
   /** A larger owner message requires a connected workspace with an independently reserved input budget. */
   readonly promptBytes?: 8192 | 24576;
+  /** Only for the tool-free proposal before a routine can be admitted. */
+  readonly routineInterpretation?: true;
   /** Protected host registrations only. Native execution environments remain empty. */
   readonly tools?: readonly { name: string; description: string; inputSchema: object }[];
   /** Only a separate, public-only research turn can use the provider's hosted search. */
@@ -350,7 +366,9 @@ export async function openCodexSession(input: CodexAttempt): Promise<HarnessSess
         throw new Error("turn_refused");
       }
       dispatched = true;
-      await call(4, "turn/start", { threadId, environments: codexEnvironments("interpret"), input: [{ type: "text", text, text_elements: [] }] });
+      await call(4, "turn/start", { threadId, environments: codexEnvironments("interpret"),
+        ...(input.routineInterpretation ? { outputSchema: interpretationSchema } : {}),
+        input: [{ type: "text", text, text_elements: [] }] });
     },
     toolResult(call, text, success, images = []) {
       if (closed || interrupted || signal.aborted || awaiting[0]?.call !== call ||

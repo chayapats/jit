@@ -1,5 +1,4 @@
 import type { ReactNode } from "react";
-import { appIcon } from "../../web-logo";
 
 /**
  * Jit line icons for the S16 client: authored on the same 24-unit grid and 1.6 stroke as the S14/S15 set
@@ -52,11 +51,6 @@ export function Icon({ name, className }: { name: IconName; className?: string }
   return <svg className={className ? `icon ${className}` : "icon"} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false">{paths[name]}</svg>;
 }
 
-/** The Jit mark (src/web-logo.ts geometry, no halo). Decorative: the surrounding element names the Bot or product. */
-export function JitMark({ className }: { className?: string }) {
-  return <svg className={className ? `jit-mark ${className}` : "jit-mark"} viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" focusable="false"><g transform="translate(0 -1.1)"><path d={appIcon.body} /><path fillRule="evenodd" d={appIcon.head} /><circle cx={appIcon.dot.cx} cy={appIcon.dot.cy} r={appIcon.dot.r} /></g></svg>;
-}
-
 /** Decorative conversation character. The adjacent heading or Bot name supplies its accessible text. */
 export function JitBloom({ className }: { className?: string }) {
   return <svg className={className ? `jit-bloom ${className}` : "jit-bloom"} aria-hidden="true" focusable="false" viewBox="0 0 64 64">
@@ -70,8 +64,8 @@ export function JitBloom({ className }: { className?: string }) {
   </svg>;
 }
 
-/** Respect a custom picture. Use the chat character only for the main Bot in a conversation. */
-export function BotAvatar({ name, main, className, picture, chat }: { chat?: boolean; picture?: string | undefined; name: string; main?: boolean; className?: string }) {
-  if (chat && main && !picture) return <JitBloom />;
-  return <span className={`bot-avatar${main ? " bot-avatar-main" : ""}${className ? " " + className : ""}`} aria-hidden="true">{picture ?? (main ? <JitMark /> : [...name.trim()][0]?.toUpperCase() ?? "•")}</span>;
+/** Keep the main Bot recognizable across the shell and honor custom pictures. */
+export function BotAvatar({ name, main, className, picture }: { picture?: string | undefined; name: string; main?: boolean; className?: string }) {
+  if (main && !picture) return <JitBloom />;
+  return <span className={`bot-avatar${main ? " bot-avatar-main" : ""}${className ? " " + className : ""}`} aria-hidden="true">{picture ?? ([...name.trim()][0]?.toUpperCase() ?? "•")}</span>;
 }

@@ -173,6 +173,36 @@ test("a submitted schedule restarts once, reusing the original request ID and de
   expect((await (await f.request("bootstrap")).json()).needsYou).toHaveLength(0);
 }, 30000);
 
+test("a literal response belongs to the work turn, never the scheduled classification after restart", async () => {
+  const { f, advance, service, rows } = await setup(1, "skip", true, "Offline test. Reply with exactly READY. No tools.");
+  f.state.answer = "READY";
+  await f.restart();
+  advance(15);
+  service().tick();
+  await f.service.drain();
+  expect(rows()).toMatchObject([{ state: "succeeded" }]);
+  expect(f.state.formats).toEqual([expect.objectContaining({
+    type: "object", additionalProperties: false,
+    required: ["intent", "purposeId", "resourceIds", "access", "subject"],
+  }), undefined]);
+  expect((await (await f.request("requests/" + rows()[0]!.requestId)).json()).row.result.text).toBe("READY");
+}, 30000);
+
+for (const malformed of ["READY", JSON.stringify({ intent: "execute", purposeId: "owner_requested_work",
+  resourceIds: ["unregistered"], access: "effect", subject: null })])
+  test("a routine never runs work on a malformed or overbroad classification: " + malformed, async () => {
+    const { f, advance, service, rows, current } = await setup(1, "skip", true, "Offline test. Reply with exactly READY.");
+    f.state.interpretationReply = malformed;
+    advance(15);
+    service().tick();
+    await f.service.drain();
+    await f.restart();
+    await f.service.drain();
+    expect(rows()).toMatchObject([{ state: "needs_you" }]);
+    expect(f.state.turns).toBe(1);
+    expect(current().runsUsed).toBe(1);
+  }, 30000);
+
 for (const fence of ["pause", "stop", "expired", "owner", "policy", "quota"] as const)
   test(fence + " prevents the scheduled answer before inference", async () => {
     const { f, advance, service, command, rows } = await setup();

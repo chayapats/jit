@@ -1,3 +1,5 @@
+import { JitBloom } from "./icons";
+import { FeatureHeading } from "./Feature";
 import { useEffect, useRef, useState } from "react";
 import type { Locale } from "../../i18n";
 import { JitClientError, type JitClient } from "../client";
@@ -16,6 +18,7 @@ export interface BotsViewProps {
   /** Server capability. When false, no request is made and no control is shown. */
   available: boolean;
   modelsAvailable?: boolean;
+  onAccount?: (() => void) | undefined;
   page: BotsPage;
   onNavigate(page: BotsPage): void;
   onStartChat(botId: string): void;
@@ -38,7 +41,7 @@ export function botName(t: Copy, bot: Pick<ClientBot, "main" | "name"> | undefin
  * New Bot form. Every change is one explicit command that is never retried silently; creating a Bot always goes
  * through the reviewed proposal card.
  */
-export function BotsView({ client, t, locale, available, modelsAvailable, page, onNavigate, onStartChat, onOpenConversation, onChanged, onFailure }: BotsViewProps) {
+export function BotsView({ client, t, locale, available, modelsAvailable, onAccount, page, onNavigate, onStartChat, onOpenConversation, onChanged, onFailure }: BotsViewProps) {
   const [data, setData] = useState<ClientBotsView | null>(null), [detail, setDetail] = useState<ClientBotDetail | null>(null), [loadError, setLoadError] = useState<string | null>(null);
   const [notice, setNotice] = useState<Notice | null>(null), [reload, setReload] = useState(0), [proposal, setProposal] = useState<ClientBotProposal | null>(null), [confirm, setConfirm] = useState(false);
   const noticeRef = useRef<HTMLDivElement>(null), heading = useRef<HTMLHeadingElement>(null), importer = useRef<HTMLInputElement>(null), commands = useRef(0);
@@ -96,7 +99,7 @@ export function BotsView({ client, t, locale, available, modelsAvailable, page, 
   }
   const accepted = (receipt: ClientBotReceipt) => { setProposal(null); onChanged(); setReload(value => value + 1); setNotice({ kind: "done", text: receipt.proposal?.edit ? t("s16.bots.saved") : t("s16.bots.created", { name: receipt.bot ? botName(t, receipt.bot) : "" }) }); if (receipt.bot) onNavigate({ kind: "bot", id: receipt.bot.id }); else setReload(value => value + 1); };
 
-  if (!available) return <section className="bots" aria-labelledby="bots-title"><h1 id="bots-title" ref={heading} tabIndex={-1}>{t("s16.bots.title")}</h1><p>{t("s16.bots.unavailable")}</p></section>;
+  if (!available) return <section className="bots" aria-labelledby="bots-title"><FeatureHeading id="bots-title" title={t("s16.bots.title")} heading={heading} /><p>{t("s16.bots.unavailable")}</p></section>;
   const busy = notice?.kind === "pending";
   const status = <div ref={noticeRef} tabIndex={-1} role={notice?.kind === "error" || notice?.kind === "unknown" ? "alert" : "status"} aria-live="polite">
     {notice?.kind === "done" && <p className="notice ok">{notice.text}</p>}
@@ -109,7 +112,7 @@ export function BotsView({ client, t, locale, available, modelsAvailable, page, 
 
   if (page.kind === "new") return <section className="bots" aria-labelledby="bots-title">
     <button type="button" className="memory-link" onClick={() => onNavigate({ kind: "list" })}>← {t("s16.bots.back")}</button>
-    <h1 id="bots-title" ref={heading} tabIndex={-1}>{t("s16.bots.new")}</h1>
+    <FeatureHeading id="bots-title" title={t("s16.bots.new")} heading={heading} />
     {loading}{status}
     {data && <BotForm key={JSON.stringify(page.seed ?? null)} t={t} data={data} initial={page.seed ?? null} onChange={() => setProposal(null)} busy={busy} submit={t("s16.bots.review")} creating onSubmit={draft => void review(draft)} />}
     {proposal && <div tabIndex={-1} ref={reviewPanel}>{proposalCard(proposal)}</div>}
@@ -119,7 +122,7 @@ export function BotsView({ client, t, locale, available, modelsAvailable, page, 
     const bot = detail?.bot;
     return <section className="bots" aria-labelledby="bots-title">
       <button type="button" className="memory-link" onClick={() => onNavigate({ kind: "list" })}>← {t("s16.bots.back")}</button>
-      <h1 id="bots-title" ref={heading} tabIndex={-1}>{bot ? botName(t, bot) : t("s16.bots.title")}</h1>
+      <FeatureHeading id="bots-title" title={bot ? botName(t, bot) : t("s16.bots.title")} heading={heading} />
       {loading}{status}
       {data && !detail && !loadError && <p role="status">{t("s16.common.loading")}</p>}
       {bot && data && <>
@@ -129,7 +132,7 @@ export function BotsView({ client, t, locale, available, modelsAvailable, page, 
           onSubmit={draft => void review(draft, bot)} />
           : bot.responsibility && <p className="owner-text">{bot.responsibility}</p>}
         {proposal?.edit && <div tabIndex={-1} ref={reviewPanel}>{proposalCard(proposal)}</div>}
-        {modelsAvailable && <ModelsPanel client={client} t={t} onFailure={onFailure} />}
+        {modelsAvailable && <ModelsPanel onAccount={onAccount} client={client} t={t} onFailure={onFailure} />}
         <div className="actions">
           {bot.state === "active" && <button type="button" className="primary" onClick={() => onStartChat(bot.id)}>{t("s16.bots.chat")}</button>}
           {data.creation.available && <button type="button" disabled={busy} onClick={() => void duplicate(bot)}>{t("s16.bots.duplicate")}</button>}
@@ -155,8 +158,7 @@ export function BotsView({ client, t, locale, available, modelsAvailable, page, 
   }
 
   return <section className="bots" aria-labelledby="bots-title">
-    <h1 id="bots-title" ref={heading} tabIndex={-1}>{t("s16.bots.title")}</h1>
-    <p className="lead">{t("s16.bots.lead")}</p>
+    <FeatureHeading id="bots-title" title={t("s16.bots.title")} heading={heading} lead={<>{t("s16.bots.lead")}</>} />
     {loading}{status}
     {data && <>
       <div className="actions">
@@ -168,7 +170,7 @@ export function BotsView({ client, t, locale, available, modelsAvailable, page, 
       {!!data.proposals.length && <><h2>{t("s16.bots.pending")}</h2>{data.proposals.filter(item => item.id !== proposal?.id).map(proposalCard)}</>}
       <ul className="bot-list" aria-label={t("s16.bots.title")}>{data.bots.map(bot => <li key={bot.id}>
         <button type="button" className="bot-card" onClick={() => onNavigate({ kind: "bot", id: bot.id })}>
-          <span className="avatar" aria-hidden="true">{bot.picture ?? [...botName(t, bot)][0] ?? "?"}</span>
+          <span className="avatar" aria-hidden="true">{bot.picture ?? (bot.main ? <JitBloom /> : [...botName(t, bot)][0] ?? "?")}</span>
           <span className="body"><strong>{botName(t, bot)}</strong>{bot.main && <span className="pill ok">{t("s16.bots.mainBadge")}</span>}{bot.state === "archived" && <span className="pill idle">{t("s16.bots.archived")}</span>}
             {bot.responsibility && <span className="snippet">{bot.responsibility}</span>}
             {bot.selectionLabel && <span className="meta">{bot.selectionLabel}</span>}</span>
@@ -178,7 +180,7 @@ export function BotsView({ client, t, locale, available, modelsAvailable, page, 
       </li>)}</ul>
       {data.groupsAvailable && <Groups onFailure={fail} client={client} t={t} bots={data.bots} open={onOpenConversation} changed={onChanged} />}
     </>}
-    {modelsAvailable && <ModelsPanel client={client} t={t} onFailure={onFailure} />}
+    {modelsAvailable && <ModelsPanel onAccount={onAccount} client={client} t={t} onFailure={onFailure} />}
   </section>;
 }
 

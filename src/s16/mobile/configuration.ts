@@ -6,6 +6,25 @@ export interface MobileConfiguration { contract: "s16-mobile-configuration/v1"; 
 export const emptyMobileConfiguration: MobileConfiguration = Object.freeze({ contract: "s16-mobile-configuration/v1", locale: "th", selected: null, services: Object.freeze([]) });
 const sha = (value: unknown): value is string => typeof value === "string" && value.length === 64 && /^[a-f0-9]{64}$/.test(value);
 const id = (value: unknown): value is string => typeof value === "string" && value.length >= 1 && value.length <= 128 && !/[^A-Za-z0-9_-]/.test(value);
+
+/** Turn an owner-entered site or Jit landing page into the exact origin shown before sign-in.
+ * Never apply these input conveniences to saved services, links or authenticated requests. */
+export function mobileServiceAddress(value: string): string | null {
+  if (value.length > 2048) return null;
+  // A copied URL may carry zero-width spacing or direction marks at its edges only.
+  const input = value.replace(/^[\s\u200b\u200e\u200f]+|[\s\u200b\u200e\u200f]+$/g, "");
+  const match = /^(?:(https?):\/\/)?([a-z0-9.-]+|\[[a-f0-9:]+\])(:[1-9]\d{0,4})?(?:\/(?:s16\/?|s14\/login)?)?$/i.exec(input);
+  if (!match) return null;
+  const [, scheme, hostname, port = ""] = match;
+  const host = hostname!.toLowerCase();
+  if (!scheme && !host.includes(".")) return null;
+  if (!host.startsWith("[") && host.split(".").some(label => !label || label.startsWith("-") || label.endsWith("-") || label.length > 63)) return null;
+  const protocol = scheme?.toLowerCase() ?? "https";
+  const defaultPort = protocol === "https" ? ":443" : ":80";
+  try { return mobileOrigin(protocol + "://" + host + (port === defaultPort ? "" : port)); }
+  catch { return null; }
+}
+
 /** Validate every restored service binding before any authenticated request; unknown keys are refused. */
 export async function mobileConfiguration(raw: string | null): Promise<MobileConfiguration> {
   if (raw === null) return emptyMobileConfiguration;

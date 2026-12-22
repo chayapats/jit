@@ -40,19 +40,41 @@ owner could still send a key after Stop and access loss removed the frame.
 Use `JIT_S16_BROWSER_TESTS=1` with `JIT_BROWSER_EXECUTABLE` and
 `JIT_WEBKIT_EXECUTABLE` set to the respective Playwright-compatible browsers.
 
-## Follow-up implementation · #523 through #527
+## Follow-up implementation · #523 through #529
 
 [ADR 0141](../adr/0141-everyday-personal-assistant.md) records the owner's follow-up. Start with a blank personal chat. Attach a file and press Send. The answer menu contains sources and reusable formats. A future attachment can use a reviewed format automatically. Explicit preferences can change the response style within existing memory scope.
 
 - [#523](https://github.com/chayapats/jit/issues/523) adds durable Pause and Resume independently of Take over and Hand back. A lost running operation needs review before a new request.
 - [#524](https://github.com/chayapats/jit/issues/524) adds reviewed report formats, daily schedule review and a [read-only MCP example](../../examples/report-source/README.md).
-- [#525](https://github.com/chayapats/jit/issues/525) adds [operator commands](../../ops/assistant/OPERATIONS.md) for a single installation. Recovery on another machine remains open.
+- [#525](https://github.com/chayapats/jit/issues/525) adds [operator commands and an isolated recovery drill](../../ops/assistant/OPERATIONS.md) for a single installation.
 - [#526](https://github.com/chayapats/jit/issues/526) removes the sample and visible diagnostics, applies harmless owner preferences and keeps read-only service failures out of the approval inbox.
-
 - [#527](https://github.com/chayapats/jit/issues/527) starts each eligible clock occurrence from one confirmed schedule.
 - [#528](https://github.com/chayapats/jit/issues/528) runs new personal webhook and file sources on verified events without per-run Start.
+- [#529](https://github.com/chayapats/jit/issues/529) provides a [separate optional listener](../../ops/assistant/tunnel/README.md) for signed deliveries only.
 
 Preserve the distinction between live service checks, scripted failures and independent owner acceptance. The default runtime remains unchanged.
+
+## Acceptance checks for [#521](https://github.com/chayapats/jit/issues/521)
+
+Use these checks on the candidate revision. Keep host-specific receipts and
+private observations in ignored local storage. A previous delivery test or CI
+run against another commit cannot qualify a release.
+
+| Scope | Repeatable check in this tree | Remaining evidence for the larger demonstration |
+| --- | --- | --- |
+| #522, #523 | `s16-computer-screen.browser` checks a stalled model and two tabs. Moving control rotates the lease. `jit-control-recovery` reopens a paused request, rejects stale control and keeps Pause across hand-back. Its guest test checks Stop during input, waits for the guest to settle and rejects late owner keys. | Observe a complete installed desktop through a real stall, including any uncertain external effect. A Stop receipt cannot prove cancellation of that effect. |
+| #524, #526 | `jit-report.browser` sends two different files, checks a cited result, reviews and reverses a format, rejects a changed audience and disables reuse. It also checks explicit schedule review. `s16-assistant.browser` and the assistant suites exercise ordinary chat and preference use. `s16-connections-import` runs the read-only MCP example through discovery and review. | Observe an unfamiliar owner after sign-in and time the first correct result. Have another developer add a tool using the example. |
+| #525 | `jit-assistant-operations` covers rollback without data rewind, incomplete images, stale points, both restore renames and single activation. `jit-assistant-recovery` checks history, file bytes, active and withdrawn skills, revoked authority, a paused schedule and one result across restart. | Have another operator follow the guide. The synthetic transfer tests a fresh provider profile under isolation. Moving the live writer to another machine still requires a retirement and custody protocol. |
+| #527, #528 | `jit-schedules` and the routine suites exercise confirmed clock and event starts, a single debit across restart, overlap, withdrawal, protected actions and legacy behavior. | Check the installed queue and occurrence ledger before and after maintenance. Do not enroll a new source or schedule to prove an existing one survived. |
+| #529 | `jit-webhook-tunnel` checks the host, method, path, signature boundary, no browser authority and wake behavior. Doctor checks both loopback listeners when configured. | Verify tunnel readiness and private route isolation separately. Attribute signed GitHub delivery evidence to the revision that received it. |
+
+Test names refer to `tests/<name>.test.ts`. On an isolated x86 Linux test host
+with GNU as, ld and QEMU, run
+`JIT_QEMU_SCREEN_TESTS=1 bun test --timeout 30000 tests/jit-control-recovery.test.ts`.
+The guest runs a small read-only boot image under TCG without a network interface.
+It supplies its own completion signal. The model and the surrounding service
+configuration are scripted. Follow the operator guide for the separate
+two-host recovery rehearsal.
 
 ## Reset record
 

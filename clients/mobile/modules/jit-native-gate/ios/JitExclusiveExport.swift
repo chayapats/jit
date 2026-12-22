@@ -9,7 +9,7 @@ enum JitExclusiveExport {
     guard let url = URL(string: directory), url.isFileURL, url.host == nil || url.host == "", url.user == nil, url.password == nil, url.port == nil, url.query == nil, url.fragment == nil,
       !name.isEmpty, name != ".", name != "..", name.utf8.count <= 255,
       !name.unicodeScalars.contains(where: { $0.value < 32 || $0.value == 127 || $0 == "/" || $0 == "\\" }),
-      bytes.count <= 4 * 1024 * 1024 else { throw ExportFailure() }
+      bytes.count <= 16 * 1024 * 1024 else { throw ExportFailure() }
     // The public Expo directory picker holds the selected security scope for the live Directory object.
     let parent = Darwin.open(url.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW)
     guard parent >= 0 else { throw ExportFailure() }; defer { Darwin.close(parent) }

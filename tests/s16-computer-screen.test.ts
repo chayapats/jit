@@ -131,6 +131,31 @@ describe("exclusive owner control", () => {
     expect(f.screen.sent).toEqual([text("a")]);
   });
 
+  test("moving control rotates a jumped generation, drops queued input and never releases the Bot", async () => {
+    const f = control();
+    f.control.observedBrowserGeneration("vm1", 19);
+    const first = await f.command({ kind: "takeover", generation: 0 });
+    expect(first).toMatchObject({ acquired: true, view: { generation: 20 } });
+    const pin = { generation: 20, takeoverId: first.view.takeoverId };
+    const gate = Promise.withResolvers<void>(), entered = Promise.withResolvers<void>();
+    f.screen.value.send = async input => { entered.resolve(); await gate.promise; f.screen.sent.push(input); };
+    const sending = f.command({ ...pin, kind: "input", input: text("a") });
+    await entered.promise;
+    const queued = f.command({ ...pin, kind: "input", input: text("b") });
+    const moving = f.command({ ...pin, kind: "transfer" });
+    await expect(f.command({ ...pin, kind: "hand_back" })).rejects.toMatchObject({ code: "stale_screen" });
+    expect(() => f.control.agentInput("vm1")).toThrow();
+    gate.resolve(); await sending;
+    await expect(queued).rejects.toMatchObject({ code: "stale_screen" });
+    const next = await moving;
+    expect(next).toMatchObject({ acquired: true, view: { state: "owner", generation: 21 } });
+    expect(next.view.takeoverId).not.toBe(pin.takeoverId);
+    await expect(f.command({ ...pin, kind: "renew" })).rejects.toMatchObject({ code: "stale_screen" });
+    await expect(f.command({ ...pin, kind: "input", input: text("c") })).rejects.toMatchObject({ code: "stale_screen" });
+    expect(f.screen.sent).toEqual([text("a")]);
+    expect(() => f.control.agentInput("vm1")).toThrow();
+  });
+
   test("old frames and input after hand-back or a second takeover are refused", async () => {
     const f = control();
     const taken = (await f.command({ kind: "takeover", generation: 0 })).view;

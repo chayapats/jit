@@ -1,3 +1,4 @@
+import { mobileStatus } from "../src/s16/mobile/status";
 import { expect, test } from "bun:test";
 import { MobileCommands } from "../src/s16/mobile/commands";
 import { MobileDrafts, mobileIntent } from "../src/s16/mobile/drafts";
@@ -152,4 +153,22 @@ test("active read-only refresh does not clear command CSRF while the owning boot
     f.m.intercept = request => new URL(request.url).pathname.endsWith("/bootstrap") ? Response.json({ error: "authentication_required" }, { status: 401 }) : null;
     await expect(f.session.poll()).rejects.toBeDefined(); expect(f.session.projection).toMatchObject({ phase: "locked", bootstrap: null, snapshot: null });
   } finally { release.resolve(); await f.m.close(); }
+});
+
+test("Decline leaves no outstanding question or mock delivery and both rows have a terminal label", async () => {
+  const f = await fixture();
+  try {
+    f.m.f.interpretation = { intent: "execute", purposeId: "purpose", resourceIds: ["account"], access: "effect", subject: null };
+    f.m.f.script = [{ type: "tool_call", id: "decline_once", name: "gmail_prepare_send", arguments: { ...mail() } }];
+    await f.commands.send("native_commands", "Send the prepared email to the recipient");
+    await f.m.f.service.conversation.drain(); await f.session.poll();
+    const pending = f.session.projection.snapshot!.conversation.rows[0]!.slips.find(slip => slip.state === "pending")!;
+    await f.commands.decide("native_commands", pending, "deny");
+    await f.m.f.service.conversation.drain(); await f.session.poll();
+    const { rows, needsYou } = f.session.projection.snapshot!.conversation;
+    expect(rows.map(mobileStatus)).toEqual(["s16.card.declined", "s16.card.declined"]);
+    expect(needsYou).toHaveLength(0);
+    expect(f.decisionPosts).toBe(1);
+    expect(f.m.f.google.sent.size).toBe(0);
+  } finally { await f.m.close(); }
 });

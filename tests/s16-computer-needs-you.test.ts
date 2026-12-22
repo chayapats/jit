@@ -108,7 +108,12 @@ test("yield survives posting-run cancellation; takeover settles existing work be
   const f = fixture(), ticket = f.screen.agentInput("vm"), result = f.cards.post(f.post);
   f.row.state = "stopped"; f.store.save(f.row);
   await expect(f.command("watch", result.cardId, 0)).rejects.toMatchObject({ code: "stale_screen" });
-  let view = (await f.command("watch", result.cardId, result.generation)).screen!;
+  const first = await f.command("watch", result.cardId, result.generation);
+  expect(first.acquired).toBe(true);
+  let view = first.screen!;
+  expect((await f.command("watch", result.cardId, view.generation)).acquired).toBeUndefined();
+  await expect(f.back()).rejects.toMatchObject({ code: "takeover_settling" });
+  expect(f.screen.cardOutcome(result.cardId)).toBeNull();
   expect(view).toMatchObject({ state: "settling", agentBusy: true });
   await expect(f.screen.command(f.owner, { contract: "s16-screen-command/v1", requestId: uid(), vmId: "vm", kind: "input", generation: view.generation, takeoverId: view.takeoverId, input: { kind: "text", text: "fixture" } })).rejects.toMatchObject({ code: "takeover_settling" });
   expect(f.sent).toEqual([]); ticket.end(); view = await f.screen.view(f.owner, "vm"); expect(view.state).toBe("owner");

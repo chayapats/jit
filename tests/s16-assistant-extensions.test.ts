@@ -1,4 +1,6 @@
 import { expect, test } from "bun:test";
+import { connect } from "node:net";
+import { campaignSource } from "../examples/report-source";
 import { trialFixture } from "./fixtures/h16-owner-trial";
 import { chatFixture } from "./fixtures/h16-chat";
 import { visualPort, visualTask } from "../src/s16/assistant/computer-use";
@@ -12,6 +14,55 @@ async function enrolled() {
   expect((await f.request("codex-account", { action: "enableWorkspace", revision })).ok).toBe(true);
   return f;
 }
+
+test("the report example reaches chat only through a reviewed read and loses access on removal", async () => {
+  const reads: unknown[] = [];
+  using server = Bun.serve({ hostname: "127.0.0.1", port: 0, async fetch(request) {
+    const rpc = await request.clone().json();
+    if (rpc.method === "tools/call") reads.push(rpc.params);
+    return campaignSource(request);
+  } });
+  // Exercise the production source client with a loopback fixture at the dial boundary.
+  const network = { allowHttp: true, resolve: async () => [{ address: "93.184.215.14", family: 4 as const }],
+    connect: () => connect({ host: "127.0.0.1", port: server.port! }) };
+  const f = await trialFixture(undefined, { lookup: async () => null }, undefined, undefined, undefined, undefined,
+    { network });
+  try {
+    const { revision } = await (await f.request("codex-account")).json();
+    expect((await f.request("codex-account", { action: "enableWorkspace", revision })).ok).toBe(true);
+    const command = async (action: object) => {
+      const reply = await f.request("connections/commands", {
+        contract: "s16-connection-command/v1", requestId: crypto.randomUUID(), ...action,
+      });
+      expect(reply.ok).toBe(true);
+      return reply.json();
+    };
+    const { source } = await command({ kind: "source.add", sourceKind: "mcp", label: "Campaign",
+      endpoint: `http://campaign.example.com:${server.port}/mcp`, document: null, origin: null, auth: { kind: "none" } });
+    expect(source.state).toBe("needs_review");
+    const text = "Use MCP Campaign to read week 2.";
+    const tool = "campaign_" + source.id.slice(4, 8) + "__campaign_week";
+    f.state.calls = [{ tool, arguments: { week: 2 } }];
+    expect((await f.message(text, "before_review", choice)).result).toBeNull();
+    expect(reads).toHaveLength(0);
+    const reviewed = await command({ kind: "source.review", sourceId: source.id, expectedRevision: source.revision,
+      catalogHash: source.catalogHash, decisions: { campaign_week: "read" } });
+    expect(reviewed.policy).toBe("installed");
+    await f.restart();
+    f.state.answer = JSON.stringify({ findings: [{ source: 1, quote: "128" }], assessment: "Week 2 had 128 saves." });
+    const row = await f.message(text, "read_week", choice);
+    expect(row.state).toBe("done");
+    expect(row.result.text).toContain("128");
+    expect(row.result.text).toContain("Campaign");
+    expect(reads).toEqual([{ name: "campaign_week", arguments: { week: 2 } }]);
+    const removed = await command({ kind: "source.remove", sourceId: source.id, expectedRevision: reviewed.source.revision });
+    expect(removed.policy).toBe("installed");
+    await f.restart();
+    expect((await (await f.request("requests/read_week")).json()).row.result).toBeNull();
+    expect((await f.message(text, "withdrawn", choice)).result).toBeNull();
+    expect(reads).toHaveLength(1);
+  } finally { await f.close(); }
+}, 30000);
 
 test("Codex app inventory, reviewed large MCP catalog, bound read and link drift in normal chat", async () => {
   const f = await enrolled();

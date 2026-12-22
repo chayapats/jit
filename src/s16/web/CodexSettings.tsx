@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { JitClientError, type JitClient } from "../client/client";
 import type { CodexAccountCommand, CodexAccountView } from "../client/codex-account";
 import type { Copy } from "./copy";
-import { Icon, JitMark } from "./icons";
+import { Icon, JitBloom } from "./icons";
 
 type Props = {
   reviewWork?: boolean; client: JitClient; t: Copy; onFailure(error: unknown): void;
@@ -80,7 +80,7 @@ export function CodexSettings({ reviewWork, client, t, onFailure, onState, onClo
     onClick={event => { if (event.target === event.currentTarget) onClose(); }}>
     <div className="account-body">
       <button type="button" className="icon-button account-close" aria-label={t("s16.common.close")} onClick={onClose}><Icon name="close" /></button>
-      <JitMark className="account-mark" />
+      <JitBloom className="account-mark" />
       <h2 id="account-title">{t(reviewing ? "s16.codex.trialTitle" : active ? "s16.codex.ready" : view?.state === "pending" ? "s16.codex.finish" : "s16.codex.title")}</h2>
       <p role="status">{failed ? t(stale ? "s16.codex.trialStale" : "s16.codex.retryHint") : reviewing ? t("s16.codex.trialBalance") : view?.state === "pending" && !view.code ?
         t("s16.codex.pendingElsewhere") : view ? t(`s16.codex.${view.state}`) : t("s16.common.loading")}</p>

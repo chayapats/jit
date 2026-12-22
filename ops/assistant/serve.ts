@@ -13,12 +13,14 @@ import { composeS15, type S15CompositionOptions } from "../../src/s15/compositio
 import { ConnectionVault } from "../../src/exec/connections";
 import { s15DefaultCatalog, s15SubscriptionModels } from "../../src/s15/policy/defaults";
 import { s15InstallerConfig } from "../package/installer/s15";
+import { entryPage, entryPath, entrySheet } from "../../src/s16/web/entry";
 import { openAssistant, assistantDisclosure, assistantRoutes } from "../../src/s16/assistant/account";
 import { publicReader } from "../../src/s16/assistant/web";
 import { binaryFileRuntime, validateBinaryFileConfig } from "../../src/s16/files/runtime";
 import { validateVmm } from "../../src/s15/vm/vmm";
 import { githubConnectionRuntime } from "../../src/s15/github/runtime";
 import { s15GithubRecipient } from "../../src/s15/github/connection";
+import { assertAssistantStartup, bindAssistantWriter, workspaceIdentity } from "./operations";
 import { openProvider } from "./provider";
 import { webhookHandler, webhookOrigin } from "./webhook";
 import { routineLimits } from "../../src/s16/routines/service";
@@ -30,7 +32,7 @@ if (process.getuid!() === 0 || !location || !profiles || !["open", "serve"].incl
   throw Error("assistant_mode");
 const base = resolve(location);
 // An offline recovery handoff must never trigger first-run initialization or dispatch.
-if (existsSync(join(base, "recovery.hold"))) throw Error("recovery_hold");
+assertAssistantStartup(base);
 const root = join(base, "trial"),
   port = Number(listenPort ?? 3016);
 if (!Number.isInteger(port) || port < 1024 || port > 65535) throw Error("assistant_port");
@@ -71,6 +73,7 @@ if (create) {
   writeFileSync(join(root, "id"), "s16_" + randomUUID().replaceAll("-", ""), { flag: "wx", mode: 0o600 });
 } else if (!existsSync(join(root, "complete")) || !existsSync(ownerFile)) throw Error("incomplete_installation");
 if (lstatSync(root).mode & 0o077 || !lstatSync(root).isDirectory()) throw Error("assistant_private");
+bindAssistantWriter(base, readFileSync("/etc/machine-id", "utf8").trim());
 const installationId = readFileSync(join(root, "id"), "utf8");
 const vmm = existsSync(join(base, "vmm.json"))
   ? validateVmm(JSON.parse(readFileSync(join(base, "vmm.json"), "utf8")))
@@ -125,7 +128,7 @@ const pins = () => ({ route: null, model: null, effort: null });
 let ports: import("../../src/s15/policy").OwnerPort;
 const assistant = await openAssistant({
   ...provider,
-  assistant: { reader: publicReader(), computer: config.vm.resource, team: () => service.team },
+  assistant: { reader: publicReader(), identity: workspaceIdentity(join(root, "owner")), computer: config.vm.resource, team: () => service.team, skills: () => service.skills?.records() ?? [] },
   route: config.models[0]!,
   installationId,
   bot: config.conversation.bot,
@@ -217,7 +220,9 @@ const server = Bun.serve({
       const url = new URL(request.url),
         p = url.pathname;
       if (url.origin !== origin || request.headers.get("host") !== url.host) return new Response(null, { status: 403 });
-      if (p === "/s14/login" || p === "/owner/setup" || p === "/s14/logout" || lookupS14Asset(p)) return auth(request);
+      if (request.method === "GET" && p === entryPath && !url.search) return entrySheet();
+      if (lookupS14Asset(p)) return auth(request);
+      if (p === "/s14/login" || p === "/owner/setup" || p === "/s14/logout") return entryPage(await auth(request));
       const oldChat = /^\/chats\/([A-Za-z0-9_-]{1,128})$/.exec(p);
       if (request.method === "GET" && (oldChat || ["/", "/setup", "/work", "/needs"].includes(p))) {
         const s = await service.fetch(new Request(origin + "/api/s16/client/session", { headers: request.headers }));
@@ -243,7 +248,7 @@ const server = Bun.serve({
           p.startsWith("/s16")
         )
           return redirect("/s14/login");
-        return response;
+        return p === "/rules" || p.startsWith("/s15/forms/rules/") ? entryPage(response) : response;
       }
       return new Response(null, { status: 404 });
     } catch {

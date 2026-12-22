@@ -83,7 +83,7 @@ browserTest.each([1440, 390])('actual search bundle: filters, labels, response l
     await page.getByLabel(copy['s16.search.type'], { exact: true }).selectOption('memory'); await query.press('Enter');
     await page.getByText(countText(1), { exact: true }).waitFor();
     f.service.memory.command(f.owner, { contract: 's15-memory-command/v1', requestId: 'browser_forget_search', kind: 'memory.forget', claim: { id: preference.id, revision: preference.revision } });
-    await page.locator('.search-heading').getByRole('button', { name: copy['s16.common.refresh'], exact: true }).click();
+    await page.locator('.feature-heading').getByRole('button', { name: copy['s16.common.refresh'], exact: true }).click();
     await page.getByText(copy['s16.search.empty'], { exact: true }).waitFor(); await page.getByText(countText(0), { exact: true }).waitFor();
     expect(await page.locator('.search-results').innerText()).not.toContain('concise');
     // A new authenticated binding never receives the prior binding's unresolved command or its label text.

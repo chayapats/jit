@@ -28,9 +28,10 @@ function mcpServer() {
   return { server, network: { allowHttp: true, resolve: async () => [{ address: "93.184.215.14", family: 4 }], connect: () => dial({ host: "127.0.0.1", port: server.port! }) } };
 }
 
-async function wire(page: Page, f: Awaited<ReturnType<typeof firstRunFixture>>, external: string[], language: string) {
+async function wire(page: Page, f: Awaited<ReturnType<typeof firstRunFixture>>, external: string[], language: string, beforeRead: () => Promise<void> | undefined) {
   await page.context().route("**/*", async route => {
     const request = route.request(), url = new URL(request.url()); if (url.origin !== "http://localhost:3098") { external.push(request.url()); await route.abort(); return; }
+    if (request.method() === "GET" && url.pathname === "/api/s16/client/connections") await beforeRead();
     const response = await f.request(url.pathname + url.search, request.method(), request.method() === "POST" ? request.postDataJSON() : undefined, { "accept-language": language });
     if (request.method() === "POST" && /\/messages$/.test(url.pathname)) await f.service.conversation.drain();
     await route.fulfill({ status: response.status, headers: Object.fromEntries(response.headers), body: Buffer.from(await response.arrayBuffer()) });
@@ -45,7 +46,8 @@ browserTest.each([1440, 390])("actual S16 Connections: chat card, add an MCP sou
   const context = await browser.newContext({ viewport: { width, height: 900 }, locale: width === 1440 ? "en-US" : "th-TH", timezoneId: "Asia/Bangkok" });
   const errors: string[] = [], external: string[] = [];
   const page = await context.newPage(); page.on("pageerror", error => errors.push(error.message));
-  await wire(page, f, external, language);
+  let delay: (() => Promise<void>) | undefined;
+  await wire(page, f, external, language, () => delay?.());
   const noOverflow = () => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth);
   try {
     // The default rules are installed once (as on first run); the Bot then suggests a connection in chat.
@@ -85,9 +87,29 @@ browserTest.each([1440, 390])("actual S16 Connections: chat card, add an MCP sou
     expect(source.review?.decisions).toEqual({ search: "read", create_issue: "change" });
     expect(f.service.policy.owner.current(f.owner())!.resources.map(r => r.id)).toContain(source.id);
     // Back to the conversation that asked; the card is done and nothing in it was approved by connecting.
-    await page.getByRole("button", { name: copy["s16.connections.back"], exact: true }).click();
-    await page.getByLabel(copy["s16.chat.prompt"]).waitFor();
-    expect(await page.getByRole("region", { name: copy["s16.connections.card.title"] }).count()).toBe(0);
+    const pending = Promise.withResolvers<void>(), resume = Promise.withResolvers<void>();
+    delay = () => { pending.resolve(); return resume.promise; };
+    const refreshed = page.waitForResponse("**/client/connections");
+    try {
+      await page.getByRole("button", { name: copy["s16.connections.back"], exact: true }).click();
+      await pending.promise;
+      await page.getByLabel(copy["s16.chat.prompt"]).waitFor();
+      expect(await card.count()).toBe(0);
+    } finally { resume.resolve(); }
+    await refreshed;
+    expect(await card.count()).toBe(0);
+
+    // Desktop stages the return fragment on the old page, then reloads it for a fresh owning read.
+    delay = undefined;
+    await page.goto("http://localhost:3098/s16/connections");
+    await page.locator("#tab-sources").waitFor();
+    await page.evaluate(() => { location.hash = "oauth_error=source_oauth_stale"; });
+    await page.locator("#tab-apps").click();
+    expect(new URL(page.url()).hash).toBe("#oauth_error=source_oauth_stale");
+    expect(await page.getByRole("alert").count()).toBe(0);
+    await page.reload();
+    await page.getByRole("alert").getByText(copy["s16.connections.oauthFailed"], { exact: true }).waitFor();
+    expect(new URL(page.url()).hash).toBe("");
     expect(errors).toEqual([]); expect(external).toEqual([]);
   } finally { await context.close(); await f.close(); mcp.server.stop(true); }
 }, 90000);

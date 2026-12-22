@@ -1,3 +1,4 @@
+import { FeatureHeading, Inspector } from "./Feature";
 import { TaskArt } from "./Illustrations";
 import { useEffect, useRef, useState, type ReactElement } from "react";
 import type { Locale, MessageKey } from "../../i18n";
@@ -44,7 +45,7 @@ export function RoutinesView({ client, t, locale, available, artifacts, initialR
   const [selected, setSelected] = useState<string | null>(initialRoutine), [detail, setDetail] = useState<ClientRoutineDetail | null>(null), [detailState, setDetailState] = useState<Load>("loading");
   const [notice, setNotice] = useState<Notice | null>(null), [minted, setMinted] = useState<Minted | null>(null), [reload, setReload] = useState(0);
   const [sheet, setSheet] = useState<RoutineSeed | null>(seed), [confirmStop, setConfirmStop] = useState(false);
-  const heading = useRef<HTMLHeadingElement>(null), noticeRef = useRef<HTMLDivElement>(null), returnFocus = useRef<HTMLElement | null>(null);
+  const noticeRef = useRef<HTMLDivElement>(null), returnFocus = useRef<HTMLElement | null>(null);
   const date = (value: number) => new Intl.DateTimeFormat(locale === "th" ? "th-TH" : "en-GB", { dateStyle: "medium", timeStyle: "short" }).format(value);
   const fail = (error: unknown) => { if (code(error) === "client_response_stale") return true; if (privateFailure(error)) { onFailure(error); return true; } return false; };
   useEffect(() => { if (seed) setSheet(seed); }, [seed?.nonce]);
@@ -87,7 +88,6 @@ export function RoutinesView({ client, t, locale, available, artifacts, initialR
     const summary = list?.routines.find(row => row.routine.id === routineId);
     // Opening a routine with unseen outcomes is the owner's explicit acknowledgement that they looked.
     if (summary && summary.routine.attention > 0) void client.routineCommand({ kind: "routine.seen", requestId: uid(), routineId, expectedRevision: summary.routine.revision }).then(() => setReload(value => value + 1)).catch(error => { fail(error); });
-    requestAnimationFrame(() => heading.current?.focus());
   }
   function close() { const id = selected; setSelected(null); setMinted(value => value?.kind === "feed" ? value : null); requestAnimationFrame(() => { if (returnFocus.current?.isConnected) returnFocus.current.focus(); else if (id) document.querySelector<HTMLElement>(`[data-routine-id="${id}"]`)?.focus(); }); }
 
@@ -106,10 +106,10 @@ export function RoutinesView({ client, t, locale, available, artifacts, initialR
     {notice.state === "error" && <><p>{t(errorKey(notice.code))}</p>{notice.code === "stale_revision" && <button type="button" onClick={() => { setNotice(null); setReload(value => value + 1); }}>{t("s16.common.refresh")}</button>}<details><summary>{t("s16.common.details")}</summary><code>{notice.code}</code></details></>}
   </div>;
 
-  if (!available) return <section className="memory" aria-labelledby="routines-title"><h2 id="routines-title">{t("s16.routine.title")}</h2><p className="memory-empty">{t("s16.routine.unavailable")}</p></section>;
+  if (!available) return <section className="memory" aria-labelledby="routines-title"><FeatureHeading id="routines-title" title={t("s16.routine.title")} /><p className="memory-empty">{t("s16.routine.unavailable")}</p></section>;
   const summary = detail?.summary, routine = summary?.routine;
   return <section className={`memory routines ${selected ? "memory-has-detail" : ""}`} aria-labelledby="routines-title">
-    <header className="memory-header routines-header"><div><h2 id="routines-title">{t("s16.routine.title")}</h2><p>{t("s16.routine.lead")}</p></div><button type="button" className="primary" onClick={() => setSheet({ conversationId: uid(), instruction: "", nonce: Date.now() })}>{t("s16.routine.new")}</button></header>
+    <FeatureHeading id="routines-title" title={t("s16.routine.title")} lead={t("s16.routine.lead")}><button type="button" className="primary" onClick={() => setSheet({ conversationId: uid(), instruction: "", nonce: Date.now() })}>{t("s16.routine.new")}</button></FeatureHeading>
     {!selected && noticeView}
     <div className="memory-results" aria-busy={listState === "loading"}>
       {listState === "loading" && !list && <p role="status">{t("s16.common.loading")}</p>}
@@ -125,8 +125,7 @@ export function RoutinesView({ client, t, locale, available, artifacts, initialR
         <FeedPanel t={t} feed={list.feed} run={run} minted={minted?.kind === "feed" ? minted.url : null} />
       </details>}
     </div>
-    {selected && <aside className="memory-detail routine-detail" aria-labelledby="routine-detail-title">
-      <header className="routine-detail-header"><h2 id="routine-detail-title" ref={heading} tabIndex={-1}>{routine?.draft.name ?? t("s16.common.loading")}</h2><button type="button" aria-label={t("s16.common.close")} onClick={close}>×</button></header>
+    {selected && <Inspector key={selected} t={t} id="routine-detail-title" title={routine?.draft.name ?? t("s16.common.loading")} className="memory-detail routine-detail" onClose={close}>
       {noticeView}
       {detailState === "loading" && !detail && <p role="status">{t("s16.common.loading")}</p>}
       {detailState === "error" && <div className="notice" role="alert"><p>{t("s16.common.error")}</p><button type="button" onClick={() => setReload(value => value + 1)}>{t("s16.common.refresh")}</button></div>}
@@ -163,7 +162,7 @@ export function RoutinesView({ client, t, locale, available, artifacts, initialR
           {row.code && <details><summary>{t("s16.common.details")}</summary><code>{row.code}</code></details>}
         </li>)}</ol>}
       </>}
-    </aside>}
+    </Inspector>}
     {sheet && <RoutineSheet key={sheet.nonce} client={client} t={t} seed={sheet} describe={describe} instant={instant} access={access} onClose={() => setSheet(null)} onSaved={id => { setSheet(null); setReload(value => value + 1); open(id, null); }} onFailure={fail} />}
   </section>;
 }

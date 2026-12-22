@@ -37,6 +37,25 @@ export class MobileDrafts {
     checkMobileIntent(intent); const value = update(this.get(intent.scope, intent.conversationId));
     this.#drafts.set(this.#key(intent.scope, intent.conversationId), Object.freeze({ text: value.text, files: Object.freeze([...value.files]) })); this.#notify();
   }
+  /** Copy only a freshly admitted revision into its producing chat, preserving a newer draft. */
+  stageRevision(intent: MobileIntent, conversation: string, expected: MobileDraft, chip: MobileFileChip, template: string): void {
+    checkMobileIntent(intent);
+    if (this.get(intent.scope, conversation) !== expected || chip.receipt?.conversationId !== conversation) throw new MobileIntentError("mobile_binding_changed");
+    if (expected.files.some(file => file.receipt?.id === chip.receipt!.id)) return;
+    this.#drafts.set(this.#key(intent.scope, conversation), Object.freeze({
+      text: expected.text.trim() ? expected.text : template, files: Object.freeze([...expected.files, chip])
+    }));
+    this.#notify();
+  }
+  /** Scoped unsent chats for the drawer, including drafts without a first admitted message. */
+  unsent(scope: string): { conversationId: string; firstMessage: string }[] {
+    const items: { conversationId: string; firstMessage: string }[] = [];
+    for (const [key, draft] of this.#drafts) {
+      if (!key.startsWith(scope + ":") || !(draft.text.trim() || draft.files.length)) continue;
+      items.push({ conversationId: key.slice(scope.length + 1), firstMessage: draft.text.trim().slice(0, 100) || draft.files[0]!.name });
+    }
+    return items.reverse();
+  }
   /** Forget private RAM drafts at sign-out/service switch or changed owner/session binding. */
   clear(): void { this.#drafts.clear(); this.#notify(); }
 }

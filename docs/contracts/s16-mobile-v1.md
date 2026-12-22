@@ -4,6 +4,8 @@ MOBILE16-01 (#426), S16-AC17; FR-10/11/18/24/25/28/35/37/38; NFR-05/07/09/11/13.
 
 ## Exact service and native session
 
+The native sign-in field accepts a domain (using HTTPS), a service origin, or the site's `/s16`, `/s16/` or `/s14/login` landing page. It strips outer whitespace and clipboard spacing or direction marks, shows the canonical origin on blur and rejects embedded credentials, queries, fragments and other paths before login. Only this interactive field normalizes input. Restored configuration, links and requests retain their exact binding checks.
+
 `s16-mobile-session/v1` is a native credential record, not a service auth mechanism. Canonical input is an absolute HTTPS origin, or literal-loopback HTTP for development, with no credentials/query/fragment/path beyond `/`. Its full origin, including port, determines a SHA-256 storage key. Reject opaque schemes, remote HTTP, lookalike/subdomain/cross-port substitutions and arbitrary native arguments.
 
 The native transport's only authenticated destination is that origin's existing `/api/s16/client` tree. Login is a separate exact POST to `/s14/login`, JSON `{ password }`, exact Origin, omitted native cookie jar and manual redirects. Accept only the actual 303 to the same service root, with exactly one expected session cookie (`__Host-jit_s14` for HTTPS, `jit_s14` for development), HttpOnly, Path=/, SameSite=Strict, Secure on HTTPS, no Domain, a bounded token and at most one day Max-Age. A malformed response cannot replace a valid stored credential. The password is not stored, logged or exported.
@@ -51,6 +53,18 @@ Check uses that lookup when the create reply was lost before an upload ID was kn
 The provider envelope uses `jit` for this exact payload: an object alongside APNs `aps`, or its JSON string in FCM `message.data.jit`. OS alert title/body is generic localized copy only; Android uses the stable notice ID as its tag and APNs as its collapse ID. The app extracts only `jit`, validates the exact inner keys and registered service binding, and treats malformed/unknown payloads as unavailable. The current source producers own `/s16`, `/s16/chat/<id>` and `/s16/routines/<id>`; a routine tap reads that current routine rather than treating its ID as a conversation. No provider envelope supplies an action or a command.
 
 An app notification tap or `jit://open/<service-sha256>/<conversation-id>[/<request-id>]` can select only an already configured service and bounded valid IDs. Reject unknown/extra query parameters, userinfo, fragments, encoded path tricks and alternate schemes/hosts. It never installs a new endpoint/session or submits a command. Always reauthenticate/bootstrap and read the current conversation/action. A changed/expired/withdrawn approval is unavailable; only an explicit owner press on the fresh in-app action uses the existing exact revision/hash decision route. No push/action-button approval, auto-send or work start.
+
+## Paper navigation and on-demand controls
+
+The drawer projects recent chats and session-scoped RAM drafts, including conversations without a first receipt. The only additional preference is an optional device-only SecureStore pair `{model, effort}` under `jit.mobile.choice.v1.<service-sha256>`. Ignore malformed choices. Recheck the current account catalog before a selected send. A public query requires an explicit selection with an empty composer, no files and the existing bounded public-query contract. No preference selects web search, an account, a grant or an approval.
+
+A card, search result or notification can only open a protected target. An in-chat browser decision uses its current immutable card identity. Studio reads the current placement, screen and generation before drawing a memory-only PNG. Only explicit owner actions may acquire or transfer a lease. Only that mounted lease may renew or submit input. Pausing and stopping work use the separate work-control contracts. An authenticated validation or version conflict leaves these controls reachable. Session loss and unverified responses still fence private state.
+
+A Files export or iOS owner export requires a fresh owner-selected directory, original selection and session revalidation, bounded verified bytes and exclusive leaf creation. The existing artifact limits still apply. The JSON export uses the existing owner-export ceiling of 16 MiB.
+
+Protected browser input uses a separate owner-only surface. Read only current generation controls and the owner frame. A failed read, generation change, loss of control or unmount discards both fields and image. Only the explicit protected hand-back or cancel gestures release that control. No input goes through the computer, conversation, draft or clipboard APIs.
+
+An iOS Listen gesture prepares one existing VOICE16 playback for the current conversation, result revision and text digest. The native module accepts only a current foreground epoch and a bounded, in-memory WAV (4 MiB, 60 seconds). An interruption, audio device disconnect, microphone start, target change, obsolete result or native visibility loss stops local audio. Nothing automatically starts or resumes listening.
 
 ## Protected native notifications
 

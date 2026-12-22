@@ -1,87 +1,49 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { JitClientError, type JitClient } from "../client";
-import { copy, type Copy } from "./copy";
-import type { SkillRecord } from "../skills/types";
+import { type Copy } from "./copy";
+import { instruction, reportPackage, inspect, changedAudience, submit, findMethod, type Method, type Saved, type Review } from "../client/report";
+export { reportDefault, reportPackage } from "../client/report";
 import { Icon } from "./icons";
 
 const uid = () => crypto.randomUUID().replaceAll("-", "");
-type Method = "brief" | "trend";
-const instruction = (method: Method, t: Copy) => t(method === "brief" ? "s16.report.brief" : "s16.report.trend");
-
-/** The generator takes no user content. Rebuilding the previous choice reproduces the same package pin. */
-export function reportPackage(method: Method, name: string) {
-  const markdown = ["---", "name: " + name, "description: Summarize a selected report with source references.", "---",
-    instruction(method, copy("en")), ""].join("\n");
-  return { kind: "folder" as const, label: "Jit report method", files: [{ path: "SKILL.md", base64: btoa(markdown) }] };
-}
-
-interface Saved { record: SkillRecord; name: string; method: Method }
-interface Review extends Saved { pin: string; hash: string; recipients: string[] }
-
-async function inspect(client: JitClient, id: string, botId: string, candidate: boolean, signal: AbortSignal): Promise<Saved> {
-  const detail = await client.skill(id, signal), record = detail.record, pkg = candidate ? detail.candidate : detail.active;
-  const scope = record.review?.availability;
-  if (!pkg || !/^jit-report-[a-f0-9]{12}$/.test(pkg.name) || pkg.origin.kind !== "upload" || pkg.origin.label !== "Jit report method" ||
-      pkg.files.length !== 1 || pkg.files[0]?.path !== "SKILL.md" || pkg.scripts.length || pkg.dependencies.length ||
-      !candidate && (record.state !== "active" || record.review?.executable || scope?.kind !== "bots" || scope.botIds.length !== 1 || scope.botIds[0] !== botId))
-    throw new Error("unavailable");
-  const file = await client.skillFile(id, pkg.pin, "SKILL.md", signal);
-  const method = (["brief", "trend"] as const).find(key => reportPackage(key, pkg.name).files[0]!.base64 === file.base64);
-  if (!method) throw new Error("unavailable");
-  return { record, name: pkg.name, method };
-}
-
-async function findMethod(client: JitClient, botId: string, signal: AbortSignal) {
-  const list = await client.skills(signal);
-  return list.items.find(({ record, name }) => {
-    const scope = record.review?.availability;
-    return record.state !== "revoked" && /^jit-report-[a-f0-9]{12}$/.test(name) &&
-      record.importSource?.kind === "folder" && record.importSource.label === "Jit report method" &&
-      (!scope || scope.kind === "bots" && scope.botIds.length === 1 && scope.botIds[0] === botId);
-  });
-}
-
-/** Use only a verified built-in format for an uncaptioned file. Never put imported text into the owner's message. */
-export async function reportDefault(client: JitClient, botId: string, t: Copy): Promise<string | null> {
-  const signal = AbortSignal.timeout(3000);
-  try {
-    const item = await findMethod(client, botId, signal);
-    if (!item?.record.activePin || item.record.candidatePin) return null;
-    const active = await inspect(client, item.record.id, botId, false, signal);
-    if (active.record.revision !== item.record.revision) return null;
-    return instruction(active.method, t);
-  } catch (error) {
-    if (error instanceof JitClientError && [401, 403].includes(error.status ?? 0)) throw error;
-    return null;
-  }
-}
-
 /** One personal instruction-only skill. Each change goes through existing import, disclosure and pin review. */
-export function ReportMethod({ client, t, botId, onFailure, onUse, schedule, library = false }: {
+export function ReportMethod({ client, t, botId, onFailure, onUse, schedule, blocked, library = false }: {
   client: JitClient; t: Copy; botId: string; onFailure(error: unknown): void;
-  onUse(text: string): void; schedule?: (() => void) | undefined; library?: boolean;
+  onUse(text: string): void; schedule?: (() => void) | undefined; blocked: boolean; library?: boolean;
 }) {
-  const [open, setOpen] = useState(false), [busy, setBusy] = useState(false), [error, setError] = useState(false);
+  const [open, setOpen] = useState(false), [working, setWorking] = useState(false), [error, setError] = useState(false);
+  const busy = working || blocked;
   const [method, setMethod] = useState<Method>("brief");
   const [saved, setSaved] = useState<Saved | null>(null), [review, setReview] = useState<Review | null>(null);
+  const sheet = useRef<HTMLElement>(null);
+  const reveal = useRef(false);
+  // Only an explicit interaction can move the reading position. Background refreshes leave it alone.
+  useLayoutEffect(() => {
+    if (!open || busy || !reveal.current) return;
+    reveal.current = false;
+    sheet.current?.scrollIntoView({ block: "nearest" });
+  }, [open, busy]);
   const pending = useRef<AbortController | null>(null);
   useEffect(() => () => pending.current?.abort(), []);
   async function run(action: (signal: AbortSignal) => Promise<void>) {
-    if (pending.current) return;
+    if (blocked || pending.current) return;
+    reveal.current = true;
     const job = pending.current = new AbortController();
-    setBusy(true); setError(false);
+    setWorking(true); setError(false);
     try { await action(job.signal); }
     catch (failure) {
       if (job.signal.aborted) return;
       if (failure instanceof JitClientError && [401,403].includes(failure.status ?? 0)) onFailure(failure);
       else setError(true);
-    } finally { pending.current = null; setBusy(false); }
+    } finally { pending.current = null; setWorking(false); }
   }
   async function activate(review: Review, signal: AbortSignal) {
-    const receipt = await client.skillCommand({ contract: "s16-skill-command/v1", requestId: uid(), kind: "skill.review",
+    const receipt = await submit(client, { contract: "s16-skill-command/v1", requestId: uid(), kind: "skill.review",
       skillId: review.record.id, expectedRevision: review.record.revision, pin: review.pin, recipientsHash: review.hash,
       availability: { kind: "bots", botIds: [botId] }, executable: false, dependencies: {} }, signal);
     const next = await inspect(client, receipt.skillId, botId, false, signal);
+    if (receipt.skillId !== review.record.id || next.record.revision !== receipt.revision ||
+        next.record.activePin !== review.pin || next.record.candidatePin) throw new Error("stale");
     setSaved(next); setReview(null);
   }
   async function preview(id: string, signal: AbortSignal, edit?: { previous: Saved; revision: number }) {
@@ -111,6 +73,7 @@ export function ReportMethod({ client, t, botId, onFailure, onUse, schedule, lib
       if (item.record.activePin) {
         const active = await inspect(client, item.record.id, botId, false, signal);
         setSaved(active); setMethod(active.method);
+        if (!item.record.candidatePin) setReview(await changedAudience(client, active, signal));
       }
       if (item.record.candidatePin) await preview(item.record.id, signal);
     });
@@ -119,7 +82,7 @@ export function ReportMethod({ client, t, botId, onFailure, onUse, schedule, lib
     void run(async signal => {
       const input = reportPackage(method, saved?.name ?? "jit-report-" + uid().slice(0, 12));
       const base = { contract: "s16-skill-command/v1" as const, requestId: uid(), input };
-      const result = await client.skillCommand(saved ? { ...base, kind: "skill.update", skillId: saved.record.id,
+      const result = await submit(client, saved ? { ...base, kind: "skill.update", skillId: saved.record.id,
         expectedRevision: saved.record.revision } : { ...base, kind: "skill.import" }, signal);
       await preview(result.skillId, signal, saved ? { previous: saved, revision: result.revision } : undefined);
     });
@@ -128,7 +91,7 @@ export function ReportMethod({ client, t, botId, onFailure, onUse, schedule, lib
   return <div className={library ? "report-method report-library" : "report-method"}>
     <button type="button" className="method-toggle" disabled={busy} aria-expanded={open} onClick={toggle}>
       <Icon name="spark" />{t(library ? "s16.report.library" : "s16.report.open")}</button>
-    {open && <section className="method-sheet" aria-busy={busy}>
+    {open && <section ref={sheet} className="method-sheet" aria-busy={busy}>
       {busy && <p role="status">{t("s16.common.loading")}</p>}
       {error ? <p role="alert">{t("s16.report.unavailable")}</p> : !busy && <>
         <div className="method-actions">{(["brief", "trend"] as const).map(key => <button key={key} type="button" disabled={!!review}
@@ -148,11 +111,13 @@ export function ReportMethod({ client, t, botId, onFailure, onUse, schedule, lib
             <button type="button" className="primary use-method" onClick={() => void run(async signal => {
               const active = await inspect(client, saved.record.id, botId, false, signal);
               if (active.record.revision !== saved.record.revision || signal.aborted) throw new Error("stale");
+              const changed = await changedAudience(client, active, signal);
+              if (changed) { setReview(changed); return; }
               onUse(instruction(active.method, t)); setOpen(false);
             })}>{t("s16.report.apply")}</button>
             {saved.record.revision >= 4 && <button type="button" onClick={() => setMethod(method === "brief" ? "trend" : "brief")}>{t("s16.report.undo")}</button>}
             <button type="button" className="disable-method" onClick={() => void run(async signal => {
-              await client.skillCommand({ contract: "s16-skill-command/v1", requestId: uid(), kind: "skill.revoke",
+              await submit(client, { contract: "s16-skill-command/v1", requestId: uid(), kind: "skill.revoke",
                 skillId: saved.record.id, expectedRevision: saved.record.revision }, signal);
               setSaved(null); setOpen(false);
             })}>{t("s16.report.disable")}</button>

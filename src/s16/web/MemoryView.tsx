@@ -1,3 +1,4 @@
+import { FeatureHeading, Inspector } from "./Feature";
 import { TaskArt } from "./Illustrations";
 import { useEffect, useRef, useState } from "react";
 import type { Locale } from "../../i18n";
@@ -35,7 +36,7 @@ export function MemoryView({ client, t, locale, available, initialClaim = null, 
   const [selected, setSelected] = useState<string | null>(initialClaim), [detail, setDetail] = useState<ClientMemoryDetail | null>(null), [detailState, setDetailState] = useState<Load>("loading");
   const [editing, setEditing] = useState<string | null>(null), [forgetting, setForgetting] = useState<{ claim: { id: string; revision: number }; state: Load; impact: ClientMemoryImpact | null } | null>(null);
   const [command, setCommand] = useState<Command | null>(null), [reload, setReload] = useState(0);
-  const current = useRef<string | null>(initialClaim), inspector = useRef<HTMLElement>(null), returnFocus = useRef<HTMLElement | null>(null), heading = useRef<HTMLHeadingElement>(null), notice = useRef<HTMLDivElement>(null);
+  const current = useRef<string | null>(initialClaim), returnFocus = useRef<HTMLElement | null>(null), notice = useRef<HTMLDivElement>(null);
   const date = (value: number) => new Intl.DateTimeFormat(locale === "th" ? "th-TH" : "en-GB", { dateStyle: "medium", timeStyle: "short" }).format(value);
   const fail = (error: unknown) => { if (code(error) === "client_response_stale") return true; if (privateFailure(error)) { onFailure(error); return true; } return false; };
 
@@ -53,19 +54,8 @@ export function MemoryView({ client, t, locale, available, initialClaim = null, 
     const stop = new AbortController(); setDetailState("loading"); setDetail(null);
     client.memoryDetail(selected, stop.signal).then(data => { if (!stop.signal.aborted) { setDetail(data); setDetailState("ready"); } })
       .catch(error => { if (!stop.signal.aborted && !fail(error)) setDetailState("error"); });
-    requestAnimationFrame(() => heading.current?.focus());
     return () => stop.abort();
   }, [selected, available, reload]);
-  useEffect(() => {
-    if (!selected) return;
-    const key = (event: KeyboardEvent) => {
-      if (event.key === "Escape") { event.preventDefault(); close(); return; }
-      if (event.key !== "Tab" || !matchMedia("(max-width: 900px)").matches) return;
-      const controls = [...(inspector.current?.querySelectorAll<HTMLElement>("button:not(:disabled),a[href],textarea,[tabindex='-1']") ?? [])].filter(element => element.tabIndex >= 0 || element === heading.current), first = controls[0], last = controls.at(-1);
-      if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last?.focus(); } else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus(); }
-    };
-    document.addEventListener("keydown", key); return () => document.removeEventListener("keydown", key);
-  }, [selected]);
 
   /** Clears only settled notices. A pending or unknown command keeps its identity and "Check again" until resolved. */
   function settle() { setCommand(value => value?.state === "pending" || value?.state === "unknown" ? value : null); }
@@ -109,11 +99,11 @@ export function MemoryView({ client, t, locale, available, initialClaim = null, 
     {command.state === "error" && <><p>{t(command.code === "stale_revision" ? "s16.memory.stale" : "s16.memory.failed")}</p>{command.code === "stale_revision" && <button type="button" onClick={() => { setCommand(null); setReload(value => value + 1); }}>{t("s16.memory.reopen")}</button>}<details><summary>{t("s16.common.details")}</summary><code>{command.code}</code></details></>}
   </div>;
 
-  if (!available) return <section className="memory" aria-labelledby="memory-title"><h2 id="memory-title">{t("s16.memory.title")}</h2><p className="memory-empty"><TaskArt name="spark" />{t("s16.memory.unavailable")}</p></section>;
+  if (!available) return <section className="memory" aria-labelledby="memory-title"><FeatureHeading id="memory-title" title={t("s16.memory.title")} /><p className="memory-empty"><TaskArt name="spark" />{t("s16.memory.unavailable")}</p></section>;
   const from = list && list.total ? list.query.offset + 1 : 0, to = list ? list.query.offset + list.items.length : 0;
   const item = detail?.item;
   return <section className={`memory ${selected ? "memory-has-detail" : ""}`} aria-labelledby="memory-title">
-    <header className="memory-header"><h2 id="memory-title">{t("s16.memory.title")}</h2><p>{t("s16.memory.lead")}</p></header>
+    <FeatureHeading id="memory-title" title={t("s16.memory.title")} lead={t("s16.memory.lead")} />
     <form className="memory-search" role="search" onSubmit={event => { event.preventDefault(); setQuery(current => ({ ...current, q: text.trim(), offset: 0 })); }}>
       <label htmlFor="memory-q">{t("s16.memory.search")}</label>
       <input id="memory-q" type="search" maxLength={256} value={text} placeholder={t("s16.memory.searchPlaceholder")} onChange={event => setText(event.target.value)} />
@@ -142,8 +132,7 @@ export function MemoryView({ client, t, locale, available, initialClaim = null, 
         {list.total > list.limit && <nav className="memory-pages" aria-label={t("s16.memory.count", { from, to, total: list.total })}><button type="button" disabled={list.query.offset === 0} onClick={() => setQuery(current => ({ ...current, offset: Math.max(0, current.offset - list.limit) }))}>{t("s16.memory.previous")}</button><button type="button" disabled={to >= list.total} onClick={() => setQuery(current => ({ ...current, offset: current.offset + list.limit }))}>{t("s16.memory.next")}</button></nav>}
       </>)}
     </div>
-    {selected && <aside ref={inspector} className="inspector memory-detail" role="dialog" aria-modal={matchMedia("(max-width: 900px)").matches} aria-labelledby="memory-detail-title">
-      <header><h2 id="memory-detail-title" ref={heading} tabIndex={-1}>{t("s16.memory.detail")}</h2><button type="button" aria-label={t("s16.common.close")} onClick={close}>×</button></header>
+    {selected && <Inspector key={selected} t={t} id="memory-detail-title" title={t("s16.memory.detail")} className="memory-detail" onClose={close}>
       {commandNotice}
       {detailState === "loading" && <p role="status">{t("s16.common.loading")}</p>}
       {detailState === "error" && <div className="notice" role="alert"><p>{t("s16.common.error")}</p><button type="button" onClick={() => setReload(value => value + 1)}>{t("s16.common.refresh")}</button></div>}
@@ -171,6 +160,6 @@ export function MemoryView({ client, t, locale, available, initialClaim = null, 
           <div className="memory-actions"><button type="button" className="memory-danger" disabled={pending || forgetting.state !== "ready"} onClick={() => { if (forgetting.claim.id === item.id && forgetting.claim.revision === item.revision) void run({ contract: "s15-memory-command/v1", requestId: uid(), kind: "memory.forget", claim: forgetting.claim }); }}>{t(command?.state === "pending" ? "s16.memory.saving" : "s16.memory.forgetConfirm")}</button><button type="button" disabled={command?.state === "pending"} onClick={() => setForgetting(null)}>{t("s16.memory.cancel")}</button></div>
         </div>}
       </>}
-    </aside>}
+    </Inspector>}
   </section>;
 }

@@ -31,3 +31,38 @@ No migration, new API, remote assets or change to the default runtime.
 Reverting the Web change restores the prior presentation. The separate
 Computers page remains available. [ADR 0136](0136-s16-simplicity-and-owner-control.md)
 still requires real-device evidence and independent work pause and recovery.
+
+## 2026-12-21 · Continuity across the installed assistant
+
+The owner extended the selected direction to the whole Jit experience.
+Keep the same rail, header, conversation identity and navigation positions
+when opening a tool. The active tool owns the page heading and its own
+scrolling body. Use the same labelled inspector for file, memory and
+schedule details. Use the system dialog behavior on phones. Keep the
+working computer mounted through a resize. A change of view grants no
+authority and sends no work.
+
+The web client, PWA and desktop package use one destination parser for
+initial links and history traversal. Keep conversation origins, drafts,
+review seeds and reading positions in memory. A history entry may hold
+an opaque reference to a conversation in this tab. Only a layout preference
+is added to persistent storage. A full reload can reopen an addressable
+resource or recover a receipt, but cannot restore an unsent draft. Discard
+private projections at the existing session boundary. A late receipt must
+never replace another destination or submit a second command.
+
+Use the shared Paper palette in the native client and in the installed
+assistant's sign-in, first-run and standing rules screens. Primary actions
+use charcoal on light surfaces and warm off-white on dark surfaces. Orange
+marks the character, focus and selection. Studio uses dark Paper even
+beside a light conversation. Retain the native client's platform controls
+and supported features. Keep policy
+review in a separate document with the original server forms, session,
+CSP and explicit confirmation. The assistant does not expose the legacy
+product menu. Other installations keep their own routing. No store,
+permission, provider or service configuration changes are required.
+
+See the [navigation journey](../../tests/jit-navigation.browser.test.ts),
+[address checks](../../tests/jit-navigation.test.ts) and
+[protected entry checks](../../tests/jit-entry.test.ts). Real-device
+qualification and first-time owner acceptance remain separate.

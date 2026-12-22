@@ -1,3 +1,4 @@
+import { FeatureHeading } from "./Feature";
 import { useEffect, useRef, useState } from "react";
 import type { Locale, MessageKey } from "../../i18n";
 import { JitClientError, type JitClient } from "../client";
@@ -76,7 +77,7 @@ export function ComputersView({ client, t, locale, available, files, onFailure, 
   function closeConfirm() { setConfirm(null); if (returnFocus.current?.isConnected) returnFocus.current.focus(); }
   function ask(next: Confirm, from: HTMLElement) { returnFocus.current = from; setConfirm(next); }
 
-  if (!available) return <section className="computers" aria-labelledby="computers-title"><h1 id="computers-title">{t("s16.computers.title")}</h1><p>{t("s16.computers.unavailable")}</p></section>;
+  if (!available) return <section className="computers" aria-labelledby="computers-title"><FeatureHeading id="computers-title" title={t("s16.computers.title")} /><p>{t("s16.computers.unavailable")}</p></section>;
   const busy = pending?.state === "pending";
   const title = (item: ComputerView) => computerTitle(data?.computers ?? [], item, t, botName);
   const status = (item: ComputerView) => {
@@ -88,8 +89,7 @@ export function ComputersView({ client, t, locale, available, files, onFailure, 
     return null;
   };
   return <section className="computers" aria-labelledby="computers-title">
-    <h1 id="computers-title">{t("s16.computers.title")}</h1>
-    <p className="lead">{data?.idleStopMs ? t("s16.computers.lead", { minutes: Math.round(data.idleStopMs / 60000) }) : t("s16.computers.leadNoIdle")}{files ? " " + t("s16.computers.files") : ""}</p>
+    <FeatureHeading id="computers-title" title={t("s16.computers.title")} lead={<>{data?.idleStopMs ? t("s16.computers.lead", { minutes: Math.round(data.idleStopMs / 60000) }) : t("s16.computers.leadNoIdle")}{files ? " " + t("s16.computers.files") : ""}</>} />
     <div ref={notice} tabIndex={-1} role={pending?.state === "error" || pending?.state === "unknown" ? "alert" : "status"} aria-live="polite">
       {pending?.state === "done" && <p className="notice ok">{t("s16.computers.saved")}</p>}
       {pending?.state === "error" && <p className="notice warn">{t("s16.computers.failed", { reason: pending.code ?? "client_unavailable" })}</p>}

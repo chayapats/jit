@@ -12,7 +12,8 @@ from [README](README.md). Use a different absolute directory for PROFILES. Keep
 the profile and BASE mode 0700. Install Bun 1.4.2, systemd, util-linux, curl,
 trusted CA roots and the documented provider sandbox dependencies. Run the following
 as the service user with noninteractive sudo access to the systemd and unit file
-operations on that host. The launcher serializes commands with flock on BASE.
+operations on that host. Use a canonical BASE path without symlinks and a stable, unique Linux machine ID.
+The launcher serializes commands with flock on BASE.
 It never takes a password or login token. A status of 75 means another operation is running.
 
 Stage each reviewed release in a *new* directory. From the Git checkout on the host:
@@ -28,7 +29,23 @@ git archive HEAD src ops vendor third_party bun.lock package.json LICENSE NOTICE
 jit="$BASE/releases/$release/ops/assistant/jit"
 ```
 
+On a clean Ubuntu controller install the distribution's `bubblewrap` package.
+The host launcher at `/usr/bin/bwrap` and the pinned provider helper under
+`codex-resources` are separate prerequisites. Keep the distribution's user
+namespace restrictions in place. A successful version check alone cannot
+establish whether the service account can actually start the sandbox.
+
 On a **new** installation only, run `"$jit" install "$BASE" "$release" "$PROFILES"`.
+Before writing a unit or initializing owner state, install checks the three
+binary pins and opens an empty provider in the runtime sandbox with no network,
+account profile or inference call. For `installation_missing_bubblewrap`,
+install the host package. For `installation_provider_preflight_failed`, check
+the pins, executable temporary storage and sandbox support as the service user.
+Retry the new install after correcting the dependency. If a previous attempt
+already created a unit or trial directory, retain both and inspect the first
+startup failure in the private service log. Never delete state to bypass
+`incomplete_installation`.
+
 This registers the unit, binds TLS to loopback port 3016 and checks the login and
 private endpoints. Arrange HTTPS ingress separately. In a private terminal use
 `bun "$BASE/releases/$release/ops/assistant/serve.ts" open "$BASE" "$PROFILES"`
@@ -46,7 +63,10 @@ installations keep their systemd environment and provider bindings.
 ```
 
 Doctor checks the effective release, maintenance state, TLS login and rejection
-of an unauthenticated API request. Verify the signed-in account separately. Let
+of an unauthenticated API request. If the webhook origin is configured, it also
+checks that the second loopback listener rejects login and API routes with 404
+and an unsigned delivery with 401. Check the tunnel and the signed-in account
+separately. Let
 active work settle before maintenance. The service briefly stops for a consistent
 backup. Updates take their own backup. Use a migration-specific plan for changes
 to dependencies or storage formats. Failed health checks select the previous
@@ -70,7 +90,10 @@ For a planned handoff on the same installation, choose a maintenance window:
 Use the point ID returned by park. Park prevents systemd activation. Restore
 verifies the manifest, store integrity, release and host binding, retains the
 original directory and leaves dispatch off. An interrupted restore can be
-retried with the same parked point. Activate starts exactly one service.
+retried with the same parked point. A missing live tree is recoverable only
+between the two recorded renames, with the original still intact. Preserve
+both directories and the journal on refusal. Never delete the hold to retry.
+Activate starts exactly one service.
 Check owner sign-in, workspace, connections and routine status. Reconnect via
 the protected account view if needed. Confirmed automatic schedules run after activation under their saved misfire rules.
 Newly enabled sources automatically start on verified deliveries or revisions of the selected file.
@@ -81,14 +104,92 @@ Legacy manual sources retain their original behavior. Use a release that support
 routine ledger format 3 after saving an automatic schedule and format 4 after enabling
 an automatic source. Do not repeat an uncertain external action.
 
+The first service start on this release records a private writer binding
+in trial. Upgrade in place on the original host. A changed machine ID or
+BASE refuses startup with the new reader. Legacy points lack this marker.
+Do not remove it, clone the machine identity or revert to a reader that
+ignores it. A local check cannot arbitrate two machines with identical
+identities. Keep the private and webhook origins, parser and VM settings
+unchanged throughout maintenance. A stopped installation with a missing
+hold or mismatched journal needs inspection before any activation.
+
+Verify matches the current point to its journal and checks the owner lifecycle database and every ledger named by
+the runtime composition, including usage. It checks SQLite integrity on
+scratch copies. Compare the installation and release separately. A passing
+check cannot establish that a missing external profile is still usable.
+
 Points contain private controller data including the owner database and vault.
 Keep them under BASE on protected storage. They are **not export archives**.
 The digest detects accidental change within this trusted directory. It does
 not protect against a hostile service account. The image covers trial, including
-history, grants, file bytes, skills, schedules and controller ledgers. External
-credentials, TLS configuration, infrastructure, provider profiles and VM disks
-are separate. Keep the original host and its bindings available. A previous
+history, grants, file bytes, skills, schedules and controller ledgers. The protected
+provider profile, including its access receipt, is separate, as are TLS,
+external credentials, tunnel configuration, infrastructure and VM disks. Keep the original host and its bindings available. A previous
 online backup can be verified and inspected offline. It cannot overwrite later
 authority. A missing machine, lost provider credentials or migration to a
 different host requires separate custody and single-writer recovery evidence.
 Do not use these commands to clone a running assistant.
+
+## Reconnection and isolated drill
+
+A cold point does not include a provider login. Reconnect through the protected
+account view and explicitly confirm the workspace. A protected comparison digest
+in the owner directory identifies the previously verified profile, owner,
+installation, model choices and scope. It cannot authenticate a request. With
+the same live policy and binding, confirmation keeps the revision and caps
+the new receipt at the existing expiry. Check the file history after reconnect.
+Changed identity, missing binding or expired policy cannot reuse that revision.
+Review affected schedules and sources before enabling replacements. A revoked
+policy needs separate owner review. Never reset policy to make a restore pass.
+
+Run `bun test tests/jit-assistant-operations.test.ts tests/jit-assistant-recovery.test.ts`
+with the frozen dependencies. For a two-host rehearsal, use the same revision
+on both hosts. Start a dedicated shell at each checkout root and run this
+block on **both** hosts. Keep each shell open for its next step.
+
+```sh
+set -eu
+umask 077
+mkdir -p .local
+private=$(mktemp -d "$PWD/.local/rehearsal.XXXXXXXX")
+printf '%s\n' "$private"
+```
+
+On the source (Linux or macOS), create and park a synthetic installation.
+
+```sh
+point=$(bun tests/fixtures/assistant-recovery.ts seed "$private/source")
+test -f "$private/source/recovery.hold"
+test "$(cat "$point/trial/id")" = trial_fixture
+if [ "$(uname -s)" = Darwin ]; then
+  COPYFILE_DISABLE=1 tar --no-xattrs -C "$point" -cf "$private/fixture.tar" fixture.json manifest.json trial
+  (cd "$private" && shasum -a 256 fixture.tar >fixture.sha256)
+else
+  tar -C "$point" -cf "$private/fixture.tar" fixture.json manifest.json trial
+  (cd "$private" && sha256sum fixture.tar >fixture.sha256)
+fi
+```
+
+Keep the source stopped. Transfer only `fixture.tar` and `fixture.sha256` from
+the printed source directory to the printed target directory over a trusted
+channel. The checksum detects a damaged transfer. It cannot authenticate the
+sender. On the isolated Linux target, verify the archive before extraction.
+
+```sh
+(cd "$private" && sha256sum --check --strict fixture.sha256)
+mkdir "$private/incoming"
+tar -C "$private/incoming" -xpf "$private/fixture.tar"
+bun tests/fixtures/assistant-recovery.ts check "$private/incoming" "$private/target"
+```
+
+The checker refuses an existing target. It compares the complete byte image,
+proves the installed writer binding refuses the copy, then exercises the test
+composition with a new scripted provider. Expect `bots: 2` after replaying the
+original acceptance of a second Bot. Both Bot records must match the source.
+`methodReused: true` means the chat client selected the reviewed format for
+Jit, withheld it from the second Bot and used it in the next report. Expect
+one turn across retry and restart, the original skill pin, a revoked skill
+and source, and a paused routine.
+The fixture omits the optional GitHub connection ledger. The source and target
+are disposable. Never substitute a real point. There is no production command
+for releasing a machine binding or transferring live writer authority.

@@ -34,6 +34,7 @@ import UIKit
     transition(UIApplication.shared.applicationState == .active)
   }
   private func transition(_ next: Bool) {
+    JitReplyAudio.shared.stop()
     JitNativeCaptureRuntime.shared.invalidate()
     guard epoch < 9_007_199_254_740_991 else { active = false; covered = true; coverRoots(); return }
     epoch += 1; active = next; covered = true; coverRoots()

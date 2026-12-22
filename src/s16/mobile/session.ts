@@ -125,8 +125,8 @@ export class MobileSession {
     try { const result = await operation(this.#client, this.#stop.signal); this.#current(generation); return result; }
     catch (error) {
       this.#current(generation);
-      // A protected lookup can truthfully report an absent original receipt without losing authentication.
-      if (!(error instanceof JitClientError && error.status === 404 && error.outcome === "response")) this.#failed(generation, error);
+      // An absent receipt, stale version or invalid input does not invalidate independent Stop or Hand back.
+      if (!(error instanceof JitClientError && [400, 404, 409, 413, 422].includes(error.status ?? 0) && error.outcome === "response" && this.transport.authenticated)) this.#failed(generation, error);
       throw error;
     }
   }

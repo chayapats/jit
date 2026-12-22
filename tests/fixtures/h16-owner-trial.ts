@@ -2,9 +2,10 @@ import { Database } from "bun:sqlite";
 import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
 import type { ChildProcessWithoutNullStreams } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { workspaceIdentity } from "../../ops/assistant/operations";
 import { openTrialChat, trialDisclosure, trialModelRoutes } from "../../ops/evidence/h16-trial-chat";
 import { s15InstallerConfig } from "../../ops/package/installer/s15";
 import { AppError } from "../../src/errors";
@@ -12,12 +13,16 @@ import { ConnectionVault } from "../../src/exec/connections";
 import { composeS15, type S15CompositionOptions } from "../../src/s15/composition";
 import { s15DefaultCatalog, s15SubscriptionModels } from "../../src/s15/policy/defaults";
 import type { CodexLoginHost } from "../../src/s16/harness/account-protocol";
+import type { SourceNetworkPorts } from "../../src/s16/connections/net";
 
 /** Real owner route, policy, chat, budget and reload with an in-memory scripted app-server and a disposable store. */
 export async function trialFixture(origin = "http://localhost:3099", reader?: import("../../src/s16/assistant/web").PublicReader,
   parserRuntime?: import("../../src/attachments/sanitizer-runtime").AttachmentSanitizerRuntime,
-  screen?: import("../../src/s15/vm/screen").VmScreenDevice, clock?: import("schway/host").HostClock, webhookOrigin?: string) {
-  const root = mkdtempSync(join(tmpdir(), "h16-chat-"));
+  screen?: import("../../src/s15/vm/screen").VmScreenDevice, clock?: import("schway/host").HostClock, webhookOrigin?: string,
+  options: { storage?: { root: string; create: boolean }; network?: SourceNetworkPorts } = {}) {
+  const { storage, network } = options;
+  if (storage && readFileSync(join(storage.root, "id"), "utf8") !== "trial_fixture") throw Error("not_fixture");
+  const root = storage?.root ?? mkdtempSync(join(realpathSync(tmpdir()), "h16-chat-"));
   const db = new Database(":memory:");
   const proof = {}, revision = crypto.randomUUID(), cookie = crypto.randomUUID(), csrf = crypto.randomUUID();
   const config = s15InstallerConfig({ installationId: "trial_fixture", origin, vmm: null });
@@ -33,6 +38,7 @@ export async function trialFixture(origin = "http://localhost:3099", reader?: im
   };
   const vault = new ConnectionVault(join(root, "vault"), { forbidden: [join(root, "runtime")] });
   const state = { generation: 1, now: clock?.now() ?? Date.now(), balance: "0.00", account: "personal", user: "person",
+    formats: [] as unknown[], interpretationReply: undefined as string | undefined,
     quota: false, matched: true, negotiated: true, rollingCredits: false, checks: 0, turns: 0, choices: [] as string[], drop: false, downgrade: false, lost: false,
     childCalls: [] as { tool: string; arguments: object }[], mcpCalls: 0, appLink: "first", answer: "Synthetic answer", assistant: !!reader, offers: [] as string[][], publicQueries: [] as string[], webEvents: "normal", batch: false, missingHost: false, history: [] as string[], rpcResults: [] as number[], lastInput: "", retain: false, instruction: "", calls: [] as { tool: string; arguments: object }[], successes: [] as boolean[], warning: {} as Record<string, unknown>, moderation: {} as Record<string, unknown> };
   const host: CodexLoginHost = {
@@ -88,6 +94,7 @@ export async function trialFixture(origin = "http://localhost:3099", reader?: im
           thread: { id: threadId, ephemeral: true, environments: state.negotiated ? [] : ["local"] },
           sandbox: { type: "readOnly", networkAccess: false }, runtimeWorkspaceRoots: [], instructionSources: [] });
         if (method !== "turn/start" || !checked) throw new Error("unverified_send");
+        state.formats.push(params.outputSchema);
         state.turns++; state.choices.push(selected);
         // A missing companion is tolerated only on the old text-only path.
         if (!state.assistant || state.missingHost || Object.keys(state.warning).length)
@@ -113,7 +120,7 @@ export async function trialFixture(origin = "http://localhost:3099", reader?: im
         state.instruction = prompt.instruction;
         state.history = prompt.history.map((item: {text: string}) => item.text);
         if (!prompt.data.purposes) state.lastInput = prompt.owner;
-        const delta = prompt.data.purposes ? JSON.stringify({ intent: "answer", purposeId: "owner_requested_work",
+        const delta = prompt.data.purposes ? state.interpretationReply ?? JSON.stringify({ intent: "answer", purposeId: "owner_requested_work",
           resourceIds: [], access: "read", subject: null }) : state.answer;
         const calls = prompt.instruction?.startsWith("Analyze this untrusted assignment") || prompt.instruction?.startsWith("Analyze only the assigned task") ? state.childCalls : state.calls;
         let index = 0;
@@ -142,7 +149,7 @@ export async function trialFixture(origin = "http://localhost:3099", reader?: im
     },
   };
   async function start(create: boolean) {
-    const trial = await openTrialChat({ host, db, ...(state.assistant && reader ? { assistant: { reader, computer: config.vm.resource, team: () => service.team } } : {}), installationId: config.installationId, bot: config.conversation.bot, route,
+    const trial = await openTrialChat({ host, db, ...(state.assistant && reader ? { assistant: { reader, ...(storage ? { identity: workspaceIdentity(join(root, "owner")) } : {}), computer: config.vm.resource, team: () => service.team, skills: () => service.skills?.records() ?? [] } } : {}), installationId: config.installationId, bot: config.conversation.bot, route,
       owner: () => service.policy.owner, generation: () => state.generation, now: () => state.now,
       matches: (identity, g) => state.matched && g === 1 && identity.userId === "person" && identity.accountId === "personal",
       account: {
@@ -164,13 +171,14 @@ export async function trialFixture(origin = "http://localhost:3099", reader?: im
       disclosure: trialDisclosure(config.disclosure!, route, catalogs, undefined, trial.approvals),
       codexAccount: trial.account, codexChat: trial.chat, proposedPolicy: null, ...(reader ? { defaultPolicy: { concurrency: 2 } } : {}),
       subscriptionModels: s15SubscriptionModels(trial.chat.registry.list, state.assistant ? 2 : 1), team: { maxConcurrentOperations: 1, retention: work => state.retain ? { kind: "bot", botId: work.request.bot.id, origin: "s15" } : null },
-      files: { memory: true, ...(parserRuntime ? { parserRuntime, imageProbes: [] } : {}) }, bots: {}, skills: {}, connections: { vault }, routines: webhookOrigin ? { webhookOrigin } : {}, notifications: {}, computers: { idleStopMs: 1800000 },
+      files: { memory: true, ...(parserRuntime ? { parserRuntime, imageProbes: [] } : {}) }, bots: {}, skills: {},
+      connections: { vault, ...(network ? { network } : {}) }, routines: webhookOrigin ? { webhookOrigin } : {}, notifications: {}, computers: { idleStopMs: 1800000 },
       ...(screen ? { screen: {} } : {}),
       vm: { id: config.vm.id, resource: config.vm.resource, managers: new Map<string, import("../../src/s15/vm/types").VmManagement>(), managementVault: vault,
         upperBound: () => config.vm.upperBound, destination: () => null },
     });
   }
-  let service: Awaited<ReturnType<typeof composeS15>> = await start(true);
+  let service: Awaited<ReturnType<typeof composeS15>> = await start(storage?.create ?? true);
   if (screen) {
     const manager = { screen: () => screen, async inspect(): Promise<never> { throw Error("unexpected inspection"); },
       async stop() {}, async snapshot() {}, async restore() {}, async retireSnapshot() {} };
@@ -183,14 +191,14 @@ export async function trialFixture(origin = "http://localhost:3099", reader?: im
     method: body ? "POST" : "GET", headers: { cookie: "jit_s14=" + cookie, origin, "x-csrf-token": csrf, "content-type": "application/json", ...headers },
     ...(body ? { body: JSON.stringify(body) } : {}),
   }));
-  return { state, request, cookie, get service() { return service; },
+  return { state, request, cookie, owner: () => service.policy.owner.authenticate(proof), get service() { return service; },
     async upload(id: string, body: string | Buffer<ArrayBuffer>) {
       const response = await service.fetch(new Request(origin + "/api/s16/client/uploads/" + id + "/bytes", { method: "POST",
         headers: { cookie: "jit_s14=" + cookie, origin, "x-csrf-token": csrf, "content-type": "application/octet-stream" }, body }));
       return response.json();
     },
     async restart() { await service.close(); service = await start(false); },
-    async close() { await service.close(); db.close(); rmSync(root, { recursive: true, force: true }); },
+    async close() { await service.close(); db.close(); if (!storage) rmSync(root, { recursive: true, force: true }); },
     async message(text: string, requestId: string, choice?: { model: string; effort: string }) {
       const response = await request("conversations/conversation/messages", { ...(choice ? { contract: "s16-selected-chat/v1", choice } : { contract: "s15-conversation/v1" }), requestId, conversationId: "conversation", text, continuation: null });
       if (!response.ok) throw new Error(JSON.stringify(await response.json()));

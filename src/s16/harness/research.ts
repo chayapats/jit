@@ -73,9 +73,21 @@ function command(text: string) {
 const conditional = /(?:\b(?:not|never|without|unless|if|when|don't|don’t)\b|อย่า|ห้าม|ไม่ต้อง|ถ้า|หาก|เมื่อ)/iu;
 
 /** A local report is not permission for a connected write. Only explicit owner instructions select one. */
-function report(text: string) {
-  const instruction = command(text);
+function report(text: string, attached = false) {
+  const words = command(text);
+  // Strip only a complete read instruction for the owner's selected input. A sentence
+  // somewhere in a document, example or connected request cannot enable a file tool.
+  const instruction = attached ? words.replace(/^(?:read|review|analy[sz]e|inspect)\s+(?:(?:the|my|this|these|attached|uploaded|selected)\s+){0,3}(?:csvs?|pdfs?|files?|documents?|notes|attachments?)\s*[.!]\s+(?:please\s+)?/u, "") : words;
   return !conditional.test(instruction) && /(?:^turn (?:these |my |the )?(?:notes|files|documents) into (?:a |an )?(?:brief|report|summary)\b|(?:^|\b(?:and|then)\s+)(?:write|create|make|produce|deliver)\s+(?:(?:a|an|the|downloadable|short|brief|text|markdown|summary|research)\s+){0,4}(?:file|report|brief|summary)\b|(?:^|แล้ว|และ)\s*(?:สร้าง|เขียน|ทำ)\s*(?:ไฟล์|รายงาน))/u.test(instruction);
+}
+
+// Excerpts and names are data, even in a Markdown viewer. Keep chat citations
+// verbatim and escape markup and block boundaries in the download.
+function reportFile(instruction: string, text: string) {
+  if (!/\bmarkdown\s+(?:report|file|brief|summary)\b/iu.test(instruction)) return { name: "report.txt", text };
+  const paragraphs = text.split("\n\n").map(line =>
+    "> " + line.replace(/\s+/gu, " ").replace(/[\\`*_{}\[\]()<>#+!|~&-]/gu, "\\$&"));
+  return { name: "report.md", text: paragraphs.join("\n\n") };
 }
 
 /** Only these protected factories can supply tools. No VM session, general plugin, raw HTTP or model-provided URL fetcher. */
@@ -203,7 +215,7 @@ export function createResearchPort(options: Options): ResearchPort<Work> {
                 reportText = value.text;
               } else if (create) reportText = render(value);
               acting = kind === "action";
-              const result = await definition.execute(create && !draft ? { name: "report.txt", text: reportText } : value, context);
+              const result = await definition.execute(create && !draft ? reportFile(instruction, reportText!) : value, context);
               guard();
               if (kind === "action") {
                 const status = JSON.parse(result.content).state;
