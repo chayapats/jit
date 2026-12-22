@@ -56,13 +56,14 @@ export function ChatModelPicker({ models: own, claude, onClaude, choice, onPick,
     </button>;
   };
   const label = valid ? modelName(choice.model) + " · " + effortName(choice.effort) : t("s16.picker.unavailable");
+  // The composer always shows when a message would go to Claude. ChatGPT stays the unnamed default.
   const modeLabel = auto ? t("s16.picker.auto") : valid ? mode(choice.effort) : t("s16.picker.title");
   return <>
     <button type="button" className="trial-mode" id="chat-model" aria-haspopup="dialog" title={label} aria-label={modeLabel + " · " + label}
       disabled={disabled} onClick={() => {
         setAll(own.slice(3).some(m => m.model === choice?.model));
         dialog.current?.showModal();
-      }}><span>{valid ? modeLabel : label}</span><Icon name="chevron" /></button>
+      }}><span>{!valid ? label : others.includes(current!) ? `Claude · ${modeLabel}` : modeLabel}</span><Icon name="chevron" /></button>
     <dialog ref={dialog} className="account-sheet model-sheet" aria-labelledby="picker-heading"
       onClick={event => { if (event.target === event.currentTarget) dialog.current?.close(); }}>
       <div className="model-body">

@@ -79,6 +79,7 @@ for (const [name, engine, executablePath] of [["Chromium", chromium, process.env
     await shot("picker");
     await press("s16.picker.apply", ".model-sheet");
     expect(await page.locator("#chat-model").getAttribute("title")).toBe("Claude Opus 5.5 · High");
+    expect(await page.locator("#chat-model").innerText()).toBe(`Claude · ${t("s16.start.high")}`);
 
     f.script({ answer: "Cool and dry this week" });
     const draft = page.locator("#message"), review = page.locator("#recipient-review");
