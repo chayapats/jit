@@ -62,6 +62,9 @@ for (const [name, engine, executablePath] of [["Chromium", chromium, process.env
     await press("s16.claude.start", ".model-sheet");
     const card = page.locator("#claude-settings");
     await card.getByRole("button", { name: t("s16.claude.start"), exact: true }).click();
+    // The running service supplies the link. Without it the owner cannot reach Anthropic's page.
+    expect(await card.getByRole("link", { name: t("s16.claude.open") }).getAttribute("href")).toStartWith("https://claude.ai/");
+    await shot("sign-in");
     await card.getByRole("textbox", { name: t("s16.claude.code") }).fill("good#state");
     await card.getByRole("button", { name: t("s16.claude.submit"), exact: true }).click();
     // Signing in alone sends nothing to Anthropic. The owner first reads what Jit will send.
@@ -116,6 +119,44 @@ for (const [name, engine, executablePath] of [["Chromium", chromium, process.env
     await page.waitForURL(url => !url.pathname.endsWith("/conversation"));
     expect(await draft.inputValue()).toBe("Plan a picnic");
   }), 90_000);
+
+  run(`the owner connects Claude while the ChatGPT plan is used up in ${name}`, () => open("th", 375, async ({ f, page, t, press, shot, go }) => {
+    f.state.quota = true;
+    await f.restart();
+    await go("/s16/chat/conversation");
+    // ChatGPT offers no model, so its own button opens the account card. Claude has its own entry in the settings.
+    await page.locator(".menu-toggle").click();
+    await page.locator(".settings-entry").click();
+    await shot("quota-settings");
+    await page.getByRole("button", { name: t("s16.claude.title"), exact: false }).first().click();
+    const card = page.locator("#claude-settings");
+    await card.getByRole("button", { name: t("s16.claude.start"), exact: true }).click();
+    expect(await card.getByRole("link", { name: t("s16.claude.open") }).getAttribute("href")).toStartWith("https://claude.ai/");
+    await card.getByRole("textbox", { name: t("s16.claude.code") }).fill("good#state");
+    await card.getByRole("button", { name: t("s16.claude.submit"), exact: true }).click();
+    await card.getByRole("button", { name: t("s16.claude.allow"), exact: true }).click();
+    await card.getByText(t("s16.claude.enabled")).waitFor();
+    await shot("quota-enabled");
+    await page.keyboard.press("Escape");
+    // Without a choice a message still belongs to ChatGPT, and its card names the used-up plan. Nothing moves to Claude.
+    const draft = page.locator("#message"), chatgpt = page.locator("#codex-settings");
+    await draft.fill("สวัสดี");
+    await page.locator("button.send").click();
+    await chatgpt.getByText(t("s16.codex.quota")).waitFor();
+    await shot("quota-chatgpt");
+    await page.keyboard.press("Escape");
+    expect(f.turns()).toEqual([]);
+    expect(await draft.inputValue()).toBe("สวัสดี");
+    await picker(page);
+    await shot("quota-picker");
+    await page.locator(".model-list").getByRole("button", { name: "Claude Sonnet 5.5" }).click();
+    await press("s16.picker.apply", ".model-sheet");
+    f.script({ answer: "สวัสดีครับ" });
+    await page.locator("button.send").click();
+    await page.getByText("สวัสดีครับ").waitFor({ timeout: 15000 });
+    expect(f.turns().at(-1)).toMatchObject({ model: "claude-sonnet-5-5" });
+    await shot("quota-answer");
+  }), 60_000);
 
   run(`a used-up Claude model shows its reset and keeps the draft in ${name}`, () => open("en", 375, async ({ f, page, t, shot, go, now }) => {
     await f.enable();

@@ -141,7 +141,11 @@ export function openClaudeChat(options: {
     chat, provider: claudeProvider(account),
     account: {
       ...account, view,
-      async command(input: unknown, guard: () => void) { await account.command(input, guard); return view(); },
+      async command(input: unknown, guard: () => void) {
+        // Only the reply that started a sign-in carries its link. A later view never repeats it.
+        const { signInUrl } = await account.command(input, guard);
+        return { ...view(), ...(signInUrl ? { signInUrl } : {}) };
+      },
       /** One press in the owner's settings. It adds Anthropic to the installed rules, then records the consent for this account. */
       async approveChat(input: unknown, actor: unknown, guard: () => void): Promise<ClaudeAccountView> {
         guard();
