@@ -28,6 +28,7 @@ const workspaceLimits = { turns: 6, activeMs: 540000, inputBytes: 1179648, outpu
 const limits = { turns: 1, activeMs: 90000, inputBytes: 8192, outputBytes: 32768, tools: 0 };
 const object = (x: unknown): x is Frame => !!x && typeof x === "object" && !Array.isArray(x);
 const zero = (x: unknown) => typeof x === "string" && /^0(?:\.0+)?$/.test(x);
+const holdCode = (state: CodexAccountView["state"]) => state === "quota" ? "quota_exceeded" : "harness_billing_unproven";
 function requireCurrent(ok: unknown): asserts ok { if (!ok) throw new AppError("account_changed", 409); }
 
 const modelIds = ["gpt-6.2-sol", "gpt-6.3-astra", "gpt-6.2-astra", "gpt-6.1-terra", "gpt-6.1-sol",
@@ -167,6 +168,8 @@ export async function openAssistant(options: {
     if (!offer || offer.expiresAt - period + 600000 <= now()) offer = { ...observed, revision: randomUUID(), expiresAt: now() + period };
     return { ...(assistant ? { workspace: true } : {}), state: "review", email: offer.email, revision: offer.revision, trialUntil: offer.expiresAt, choices: structuredClone(offer.choices) };
   }
+  /** The hold for a sign-in that is not ready. A used-up plan keeps its own reason, so the owner knows to wait. */
+  const stopped = (state: typeof hold) => state === "quota" ? "quota" : "billing";
   function holdAt(state: typeof hold) {
     observed = undefined;
     hold = state;
@@ -178,7 +181,7 @@ export async function openAssistant(options: {
   async function inspect(guard: () => void) {
     guard();
     const profile = account.view(), g = generation();
-    if (profile.state !== "billing") return holdAt(profile.state === "unavailable" || profile.state === "expired" ? "unavailable" : "billing");
+    if (profile.state !== "billing") return holdAt(profile.state === "unavailable" || profile.state === "expired" ? "unavailable" : stopped(profile.state));
     let routed: string | null = null, read = false, invalid = false;
     const channel = await openAccountChannel(host, (method, params) => {
       if (method === "account/updated" && !read && !routed && initialRoutingPlan(params)) routed = initialRoutingPlan(params);
@@ -227,7 +230,7 @@ export async function openAssistant(options: {
   }
   function connection() {
     const receipt = active();
-    if (!observed || !receipt) throw new AppError(hold === "quota" ? "quota_exceeded" : "harness_billing_unproven");
+    if (!observed || !receipt) throw new AppError(holdCode(hold));
     return { ...observed.identity, instanceId: "qualification", home: host.home, revision: receipt.revision };
   }
   const chat: CodexChatHost = {
@@ -276,8 +279,10 @@ export async function openAssistant(options: {
     verifyUsage(bound, snapshot, rolling) {
       requireCurrent(equal(bound, connection()));
       const state = trialUsage(bound, snapshot, rolling);
-      if (state !== "connected") { holdAt(state); throw new AppError("harness_billing_unproven"); }
+      if (state !== "connected") { holdAt(state); throw new AppError(holdCode(state)); }
     },
+    /** Only a used-up plan has its own reason here. The ordinary checks name every other one. */
+    hold: selection => hold === "quota" && !active() && registered.some(r => equal(r.selection, selection)) ? { code: holdCode(hold) } : null,
     launch(spec, screenTurn) { connection(); return host.launch(spec, screenTurn); },
   };
   const managed: CodexAccount = {
@@ -294,7 +299,7 @@ export async function openAssistant(options: {
         if (input.action === "logout" || input.action === "cancel" || input.action === "start") holdAt("billing");
         const result = await account.command({ ...input, revision: account.view().revision }, guard);
         guard();
-        if (result.state !== "billing") { holdAt("billing"); return result; }
+        if (result.state !== "billing") { holdAt(stopped(result.state)); return result; }
         await inspect(guard);
         guard();
         return view();

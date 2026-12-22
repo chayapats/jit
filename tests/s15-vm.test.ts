@@ -210,6 +210,13 @@ describe("real helper semantics in disposable host-local stand-ins (not VM evide
     expect(readFileSync(`${root}/a`, "utf8")).toBe("second"); expect(readFileSync(`${root}/link`, "utf8")).toBe("x");
     symlinkSync(directory, `${root}/escape`);
     expect((await call({ op: "read", path: `${root}/escape/private` })).ok).toBe(false);
+    // A file in a folder that does not exist yet is absent, so a write can create both.
+    const absent = { path: `${root}/new/deep/file`, data: "eA==" };
+    expect(await call({ op: "observe", path: absent.path, content: true })).toMatchObject({ ok: true, result: { token: null, data: null } });
+    expect((await call({ op: "write", ...absent, observed: null, createParents: false })).code).toBe("ENOENT");
+    expect((await call({ op: "write", ...absent, observed: null, createParents: true })).ok).toBe(true);
+    expect(readFileSync(absent.path, "utf8")).toBe("x");
+    for (const inside of ["escape/new/file", "a/file"]) expect((await call({ op: "observe", path: `${root}/${inside}`, content: true })).ok).toBe(false);
   });
   test("real shell helper strips ambient environment, caps output, and terminates a timed out process group", async () => {
     const directory = mkdtempSync(join(tmpdir(), "jit-vm-spawn-")); directories.push(directory);

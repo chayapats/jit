@@ -34,7 +34,8 @@ def filedata(p):
   finally: os.close(f)
  finally: os.close(fd)
 def observe(p):
- fd,name=parent(p)
+ try: fd,name=parent(p)
+ except FileNotFoundError: return None
  try:
   try: s=os.stat(name,dir_fd=fd,follow_symlinks=False)
   except FileNotFoundError: return None

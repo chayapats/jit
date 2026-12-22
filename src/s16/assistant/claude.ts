@@ -40,7 +40,7 @@ const partners = [{ recipient: claudeRecipient, route: ref(claudeRouteId) }];
  */
 export function withoutClaude(chat: CodexChatHost): CodexChatHost {
   const off = (selection: Selection) => equal(selection.route, partners[0]!.route) ? { code: "route_unavailable" } : null;
-  return { ...chat, partners, hold: off, preflight: off };
+  return { ...chat, partners, hold: selection => off(selection) ?? chat.hold?.(selection) ?? null, preflight: off };
 }
 
 /**
@@ -121,7 +121,7 @@ export function openClaudeChat(options: {
         instanceId: selected.instanceId, ownerGeneration: work.ownerGeneration, scopeHash: work.policyHash, expiresAt: work.expiresAt,
         concurrency: 2, limits: { ...limits.work }, parentReserve: { ...limits.parent } };
     },
-    hold(selection) { const own = find(selection); return own ? hold(own) : null; },
+    hold(selection) { const own = find(selection); return own ? hold(own) : base.hold?.(selection) ?? null; },
     /** The same pairs as in the owner's model picker: only what the signed-in Claude Code reports, also while its plan is used up. */
     offers(selection) { const own = find(selection); return !own || ready() && !!account.offered().models.get(own.modelId)?.includes(selection.effort); },
     preflight(selection) {
