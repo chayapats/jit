@@ -1,4 +1,5 @@
 import type { ChildProcessWithoutNullStreams } from "node:child_process";
+import type { ClaudeSdk } from "./claude-sdk";
 
 /** The Agent SDK and the Claude Code executable are one matched, reviewed pair. */
 export const claudeVersion = "2.1.348";
@@ -28,6 +29,8 @@ export interface ClaudeLaunch {
 export interface ClaudeHost {
   readonly sha256: string;
   readonly home: string;
+  /** The matching Agent SDK, loaded with `loadClaudeSdk` from the same protected host folder. */
+  readonly sdk: ClaudeSdk;
   launch(spec: ClaudeLaunch): ChildProcessWithoutNullStreams;
 }
 
@@ -52,8 +55,13 @@ export function checkClaudeHost(host: Pick<ClaudeHost, "sha256" | "home">): void
 }
 
 const tool = /^[A-Za-z0-9_-]{1,54}$/;
+/** A rule for every tool of the one server. Claude Code reports the exact set before a turn may use it. */
+export const claudeAllowed = "mcp__jit";
 
-/** The exact request that the pinned SDK makes for one Jit turn. The adapter compares both before use. */
+/**
+ * The exact request that the pinned SDK makes for one Jit turn. The adapter compares both before use.
+ * It names Jit's server and none of its tools, because the process starts before Jit records that disclosure.
+ */
 export function claudeTurnLaunch(input: {
   home: string; model: string; effort: ClaudeEffort; tools: readonly string[]; maxTurns: number;
 }): ClaudeLaunch {
@@ -65,7 +73,7 @@ export function claudeTurnLaunch(input: {
     command: "/bin/claude", cwd: "/empty", isolation: "provider-only",
     args: ["--output-format", "stream-json", "--verbose", "--input-format", "stream-json",
       `--effort=${effort}`, `--max-turns=${maxTurns}`, `--model=${model}`,
-      ...(tools.length ? [`--allowedTools=${tools.map(name => `mcp__jit__${name}`).join(",")}`] : []),
+      ...(tools.length ? [`--allowedTools=${claudeAllowed}`] : []),
       "--tools=", "--setting-sources=", "--strict-mcp-config", "--permission-mode=dontAsk",
       "--include-partial-messages", "--await-initialize", "--no-session-persistence", "--initialize-fields=settings"],
     env: { ...claudeEnvironment(input.home), CLAUDE_CODE_ENTRYPOINT: "sdk-ts", CLAUDE_AGENT_SDK_VERSION: claudeSdkVersion,

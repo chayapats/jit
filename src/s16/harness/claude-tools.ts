@@ -1,5 +1,3 @@
-import type { McpSdkServerConfigWithInstance } from "@anthropic-ai/claude-agent-sdk";
-
 type Frame = Record<string, unknown>;
 const record = (value: unknown): value is Frame => !!value && typeof value === "object" && !Array.isArray(value);
 
@@ -25,7 +23,7 @@ export function claudeToolServer(
   tools: readonly { name: string; description: string; inputSchema: object }[],
   receive: (request: ClaudeToolRequest) => void,
   fail: () => void,
-): McpSdkServerConfigWithInstance {
+): { type: "sdk"; name: string; instance: object } {
   // Claude Code cuts longer descriptions. Refuse them instead of showing the model a partial contract.
   if (tools.some(tool => Buffer.byteLength(tool.description) > 2048)) throw new Error("invalid_tools");
   const definitions = tools.map(({ name, description, inputSchema }) => ({ name, description, inputSchema }));
@@ -55,6 +53,6 @@ export function claudeToolServer(
     },
     async close() {},
   };
-  // The SDK uses only connect and close here. Its class type would pull in the full MCP package.
-  return { type: "sdk", name: "jit", instance: server as unknown as McpSdkServerConfigWithInstance["instance"] };
+  // The SDK uses only connect and close here.
+  return { type: "sdk", name: "jit", instance: server };
 }

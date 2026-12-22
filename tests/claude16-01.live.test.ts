@@ -6,8 +6,10 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { claudeLaunch, openClaudeSession, type ClaudeTurn } from "../src/s16/harness/claude";
+import { loadClaudeSdk } from "../src/s16/harness/claude-sdk";
 import type { HarnessEvent } from "../src/s16/harness/session";
 import { claudeApi, type Script } from "./fixtures/claude-api";
+import { installClaudeSdk } from "./fixtures/claude-sdk";
 
 const binary = process.env.JIT_CLAUDE_BINARY;
 const root = mkdtempSync(join(tmpdir(), "jit-claude-"));
@@ -22,8 +24,9 @@ async function open(script: Script, tools: ClaudeTurn["tools"] = [lookup], witho
     ANTHROPIC_BASE_URL: api.origin, ANTHROPIC_API_KEY: "dummy-not-a-key", CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1" };
   for (const name of without) delete env[name];
   const child = spawn(binary!, [...spec.args], { cwd: dir, stdio: "pipe", env });
+  const sdk = await loadClaudeSdk(join(installClaudeSdk(root), "sdk.mjs"));
   let snapshot: unknown;
-  const session = await openClaudeSession({ ...turn, child, instanceId: "claude", attemptId: "attempt", offlineKey: true, timeoutMs: 60_000,
+  const session = await openClaudeSession({ sdk, ...turn, child, instanceId: "claude", attemptId: "attempt", offlineKey: true, timeoutMs: 60_000,
     signal: signal.signal, verify: value => { snapshot = value; }, verifyLimit() {}, transportEvent: reason => reasons.push(reason) });
   return { api, child, session, signal, reasons, snapshot, dir };
 }

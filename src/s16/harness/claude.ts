@@ -1,8 +1,8 @@
-import { query, type Query, type SDKMessage, type SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import type { ChildProcessWithoutNullStreams } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
-import { claudeEnvironment, claudeSettings, claudeTurnLaunch, claudeVersion, type ClaudeEffort, type ClaudeLaunch } from "./claude-launch";
+import { claudeAllowed, claudeEnvironment, claudeSettings, claudeTurnLaunch, claudeVersion, type ClaudeEffort, type ClaudeLaunch } from "./claude-launch";
+import type { ClaudeMessage, ClaudeQuery, ClaudeSdk, ClaudeUserMessage } from "./claude-sdk";
 import { checkToolReply, claudeToolServer, type ClaudeToolRequest } from "./claude-tools";
 import { harnessObservations } from "./observations";
 import type { HarnessScope, HarnessSession, HarnessToolCall, TransportEvent } from "./session";
@@ -22,13 +22,14 @@ export interface ClaudeTurn {
 
 /** Trusted host inputs only. The launcher owns qualification of the executable, account and sandbox. */
 export interface ClaudeAttempt extends HarnessScope, ClaudeTurn {
+  readonly sdk: ClaudeSdk;
   readonly child: ChildProcessWithoutNullStreams;
   readonly promptBytes?: 8192 | 24576;
   /** Runs before each turn on the same process that will serve it. Throw to refuse the turn. */
   readonly verify: (snapshot: ClaudeSnapshot) => void;
   /** Runs on each limit update during the turn. Throw to stop before the next request. */
   readonly verifyLimit: (update: unknown) => void;
-  /** Revalidate tool metadata immediately before the turn can disclose it. */
+  /** Runs once, before the process receives any tool metadata. Throw to keep all of it from the process. */
   readonly beforeRegister?: () => void;
   readonly timeoutMs: number;
   readonly startupMs?: number;
@@ -65,19 +66,19 @@ export function claudeLaunch(turn: ClaudeTurn): ClaudeLaunch {
 }
 
 /** Attach the pinned SDK to a process that the host already started. A different request never reaches it. */
-function attach(turn: ClaudeTurn, child: ChildProcessWithoutNullStreams, prompt: AsyncIterable<SDKUserMessage>,
-  receive: (request: ClaudeToolRequest) => void, fail: () => void): Query {
+function attach(sdk: ClaudeSdk, turn: ClaudeTurn, child: ChildProcessWithoutNullStreams, prompt: AsyncIterable<ClaudeUserMessage>,
+  receive: (request: ClaudeToolRequest) => void, fail: () => void): ClaudeQuery {
   const expected = claudeLaunch(turn), tools = turn.tools ?? [];
   let bytes = 0;
   const count = (chunk: Buffer) => { if ((bytes += chunk.length) > outputLimit) fail(); };
-  return query({ prompt, options: {
+  return sdk.query({ prompt, options: {
     pathToClaudeCodeExecutable: expected.command, cwd: expected.cwd, env: claudeEnvironment(turn.home),
     model: turn.model, effort: turn.effort, maxTurns: turn.maxTurns, systemPrompt: instructions,
-    tools: [], settings: claudeSettings, settingsDelivery: "initialize", allowedTools: tools.map(tool => `mcp__jit__${tool.name}`),
+    tools: [], settings: claudeSettings, settingsDelivery: "initialize", allowedTools: tools.length ? [claudeAllowed] : [],
     permissionMode: "dontAsk", settingSources: [], skills: [], plugins: [], strictMcpConfig: true,
     mcpServers: tools.length ? { jit: claudeToolServer(tools, receive, fail) } : {},
     includePartialMessages: true, persistSession: false,
-    spawnClaudeCodeProcess({ command, args, cwd, env }) {
+    spawnClaudeCodeProcess({ command, args, cwd, env }: { command: string; args: string[]; cwd?: string; env: object }) {
       if (command !== expected.command || cwd !== expected.cwd || !isDeepStrictEqual(args, expected.args) ||
           !isDeepStrictEqual({ ...env }, expected.env)) throw new Error("claude_unavailable");
       child.stdout.on("data", count);
@@ -96,9 +97,9 @@ function processExit(child: ChildProcessWithoutNullStreams): Promise<void> {
 }
 
 /** End input first, so the CLI can finish writing a renewed sign-in. Kill it after a short grace period. */
-async function endProcess(child: ChildProcessWithoutNullStreams, sdk: Query | undefined): Promise<void> {
+async function endProcess(child: ChildProcessWithoutNullStreams, live: ClaudeQuery | undefined): Promise<void> {
   const exit = processExit(child);
-  try { sdk?.close(); } catch { /* The process is ended below in every case. */ }
+  try { live?.close(); } catch { /* The process is ended below in every case. */ }
   child.stdin.end();
   const wait = (ms: number) => Promise.race([exit.then(() => true), Bun.sleep(ms).then(() => false)]);
   if (await wait(exitGraceMs)) return;
@@ -107,7 +108,7 @@ async function endProcess(child: ChildProcessWithoutNullStreams, sdk: Query | un
 }
 
 /** Read the signed-in account and its limits. It sends no prompt, so no model runs. */
-export async function readClaudeAccount(turn: Pick<ClaudeTurn, "home" | "model" | "effort">,
+export async function readClaudeAccount(sdk: ClaudeSdk, turn: Pick<ClaudeTurn, "home" | "model" | "effort">,
   child: ChildProcessWithoutNullStreams, timeoutMs = 20_000): Promise<ClaudeSnapshot> {
   const stopped = Promise.withResolvers<never>(), hold = Promise.withResolvers<void>();
   const fail = () => stopped.reject(new Error("claude_unavailable"));
@@ -116,24 +117,24 @@ export async function readClaudeAccount(turn: Pick<ClaudeTurn, "home" | "model" 
   child.once("exit", fail);
   child.stderr.resume();
   const timer = setTimeout(fail, timeoutMs);
-  let sdk: Query | undefined;
+  let live: ClaudeQuery | undefined;
   try {
-    sdk = attach({ ...turn, maxTurns: 1 }, child, (async function* () { await hold.promise; })(), fail, fail);
-    const messages = sdk;
+    live = attach(sdk, { ...turn, maxTurns: 1 }, child, (async function* () { await hold.promise; })(), fail, fail);
+    const messages = live;
     void (async () => { for await (const message of messages) if (message.type === "result") fail(); })().catch(fail);
-    return await Promise.race([snapshot(sdk), stopped.promise]);
+    return await Promise.race([snapshot(live), stopped.promise]);
   } catch { throw new Error("claude_unavailable"); }
   finally {
     clearTimeout(timer);
     hold.resolve();
-    await endProcess(child, sdk);
+    await endProcess(child, live);
   }
 }
 
-async function snapshot(sdk: Query): Promise<ClaudeSnapshot> {
-  const { account } = await sdk.initializationResult();
+async function snapshot(live: ClaudeQuery): Promise<ClaudeSnapshot> {
+  const { account } = await live.initializationResult();
   // Only the limits are read. Skip the scan of local transcripts, which Jit never keeps.
-  const usage = await sdk.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET({ skipBehaviors: true });
+  const usage = await live.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET({ skipBehaviors: true });
   return { account, usage };
 }
 
@@ -147,12 +148,12 @@ export async function openClaudeSession(input: ClaudeAttempt): Promise<HarnessSe
   const turnId = randomUUID();
   let threadId = "", messageId = "", streamed = "";
   let dispatched = false, started = false, interrupted = false, closed = false;
-  let sdk: Query | undefined;
+  let live: ClaudeQuery | undefined;
   const announced = new Map<string, { name: string; input: unknown }>();
   const called = new Map<string, ClaudeToolRequest>();
   const seen = new Set<string>();
   const awaiting: { call: HarnessToolCall; request: ClaudeToolRequest }[] = [];
-  const prompt = Promise.withResolvers<SDKUserMessage | null>();
+  const prompt = Promise.withResolvers<ClaudeUserMessage | null>();
   const ended = Promise.withResolvers<void>();
   const acknowledged = Promise.withResolvers<void>();
   const stopped = Promise.withResolvers<never>();
@@ -186,7 +187,7 @@ export async function openClaudeSession(input: ClaudeAttempt): Promise<HarnessSe
       ended.resolve();
       end(complete ? undefined : error);
     }
-    return closing ??= endProcess(child, sdk);
+    return closing ??= endProcess(child, live);
   }
   function fail(reason: TransportEvent) {
     if (!closed) input.transportEvent?.(reason);
@@ -214,7 +215,7 @@ export async function openClaudeSession(input: ClaudeAttempt): Promise<HarnessSe
     match(request.toolUseId);
   }
 
-  function begin(message: Extract<SDKMessage, { type: "system"; subtype: "init" }>) {
+  function begin(message: Extract<ClaudeMessage, { type: "system"; subtype: "init" }>) {
     const servers = message.mcp_servers.map(({ name, status }) => [name, status]);
     if (started || !dispatched || message.claude_code_version !== claudeVersion || message.model !== input.model ||
         message.permissionMode !== "dontAsk" || message.apiKeySource !== (input.offlineKey ? "ANTHROPIC_API_KEY" : "none") ||
@@ -225,7 +226,7 @@ export async function openClaudeSession(input: ClaudeAttempt): Promise<HarnessSe
     emit({ type: "started" });
     acknowledged.resolve();
   }
-  function receive(message: SDKMessage): void {
+  function receive(message: ClaudeMessage): void {
     if (threadId && "session_id" in message && message.session_id && message.session_id !== threadId) return fail("protocol_identity");
     if ("parent_tool_use_id" in message && message.parent_tool_use_id) return fail("protocol_identity");
     switch (message.type) {
@@ -292,7 +293,9 @@ export async function openClaudeSession(input: ClaudeAttempt): Promise<HarnessSe
     id(instanceId); id(attemptId);
     if (signal.aborted || !Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 3_600_000) throw new Error("invalid_attempt");
     input.onHandshake?.();
-    const live = sdk = attach(input, child, (async function* () {
+    // The SDK sends the tool definitions with its first message, before the account and limits are known.
+    input.beforeRegister?.();
+    const current = live = attach(input.sdk, input, child, (async function* () {
       const message = await prompt.promise;
       if (!message) return;
       yield message;
@@ -300,15 +303,14 @@ export async function openClaudeSession(input: ClaudeAttempt): Promise<HarnessSe
     })(), relay, () => fail("protocol_callback"));
     void (async () => {
       try {
-        for await (const message of live) {
+        for await (const message of current) {
           if (closed) return;
           try { receive(message); } catch { fail("protocol"); }
         }
       } catch { /* Exception text can hold private data. */ }
       fail("stream_lost");
     })();
-    input.verify(await Promise.race([snapshot(live), stopped.promise]));
-    input.beforeRegister?.();
+    input.verify(await Promise.race([snapshot(current), stopped.promise]));
     if (closed) throw new Error("harness_unavailable");
     clearTimeout(startup);
   } catch {
@@ -345,7 +347,7 @@ export async function openClaudeSession(input: ClaudeAttempt): Promise<HarnessSe
         await stop(false);
         throw new Error("harness_outcome_unknown");
       }
-      try { await Promise.race([sdk!.interrupt(), stopped.promise]); }
+      try { await Promise.race([live!.interrupt(), stopped.promise]); }
       catch { if (!closed) fail("provider_error"); }
     },
     close() { return stop(false); },

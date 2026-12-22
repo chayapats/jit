@@ -5,7 +5,6 @@
     "": {
       "name": "jit",
       "dependencies": {
-        "@anthropic-ai/claude-agent-sdk": "0.3.348",
         "playwright-core": "1.64.1",
         "react": "19.3.0",
         "react-dom": "19.3.0",
@@ -20,22 +19,7 @@
       },
     },
   },
-  "overrides": {
-    "@anthropic-ai/claude-agent-sdk-darwin-arm64": "file:third_party/claude-agent-sdk/not-installed",
-    "@anthropic-ai/claude-agent-sdk-darwin-x64": "file:third_party/claude-agent-sdk/not-installed",
-    "@anthropic-ai/claude-agent-sdk-linux-arm64": "file:third_party/claude-agent-sdk/not-installed",
-    "@anthropic-ai/claude-agent-sdk-linux-arm64-musl": "file:third_party/claude-agent-sdk/not-installed",
-    "@anthropic-ai/claude-agent-sdk-linux-x64": "file:third_party/claude-agent-sdk/not-installed",
-    "@anthropic-ai/claude-agent-sdk-linux-x64-musl": "file:third_party/claude-agent-sdk/not-installed",
-    "@anthropic-ai/claude-agent-sdk-win32-arm64": "file:third_party/claude-agent-sdk/not-installed",
-    "@anthropic-ai/claude-agent-sdk-win32-x64": "file:third_party/claude-agent-sdk/not-installed",
-    "@anthropic-ai/sdk": "file:third_party/claude-agent-sdk/not-installed",
-    "@modelcontextprotocol/sdk": "file:third_party/claude-agent-sdk/not-installed",
-    "zod": "file:third_party/claude-agent-sdk/not-installed",
-  },
   "packages": {
-    "@anthropic-ai/claude-agent-sdk": ["@anthropic-ai/claude-agent-sdk@0.3.348", "", { "optionalDependencies": { "@anthropic-ai/claude-agent-sdk-darwin-arm64": "0.3.348", "@anthropic-ai/claude-agent-sdk-darwin-x64": "0.3.348", "@anthropic-ai/claude-agent-sdk-linux-arm64": "0.3.348", "@anthropic-ai/claude-agent-sdk-linux-arm64-musl": "0.3.348", "@anthropic-ai/claude-agent-sdk-linux-x64": "0.3.348", "@anthropic-ai/claude-agent-sdk-linux-x64-musl": "0.3.348", "@anthropic-ai/claude-agent-sdk-win32-arm64": "0.3.348", "@anthropic-ai/claude-agent-sdk-win32-x64": "0.3.348" }, "peerDependencies": { "@anthropic-ai/sdk": ">=0.93.0", "@modelcontextprotocol/sdk": "^1.29.0", "zod": "^4.0.0" } }, "sha512-AAZP9mU9n9QK+OxT2EOkEke7tpShD+Bo/S7TA+/+7BADBv4EQw6Co5eFPvqrUNQVZjN0TZhB4+XCaZpE9Dp4zw=="],
-
     "@opentui/core": ["@opentui/core@0.5.17", "", { "dependencies": { "bun-ffi-structs": "0.3.1", "diff": "9.0.0", "marked": "17.0.1", "string-width": "7.2.0", "strip-ansi": "7.1.2" }, "optionalDependencies": { "@opentui/core-darwin-arm64": "0.5.17", "@opentui/core-darwin-x64": "0.5.17", "@opentui/core-linux-arm64": "0.5.17", "@opentui/core-linux-arm64-musl": "0.5.17", "@opentui/core-linux-x64": "0.5.17", "@opentui/core-linux-x64-musl": "0.5.17", "@opentui/core-win32-arm64": "0.5.17", "@opentui/core-win32-x64": "0.5.17" }, "peerDependencies": { "web-tree-sitter": "0.25.10" } }, "sha512-75vMaKPKc6tnnUWEultPxiiSU0kqNSdAjbcsFGQecjCF4Z1Jrr4NZBiRo3SoMciai/nq24JCiYcVqPjaKtl/6Q=="],
 
     "@opentui/core-darwin-arm64": ["@opentui/core-darwin-arm64@0.5.17", "", { "os": "darwin", "cpu": "arm64" }, "sha512-ptobzW+1zM29nHvadwy+8uW9jvV8NJr63vcQXWe2rQNtpwN/6k7lEXWiS5LndeBs9AMV5tTsXMEMhttgts4BDQ=="],
@@ -183,28 +167,6 @@
     "undici-types": ["undici-types@8.12.2", "", {}, "sha512-VoMeD2O0KdHhcn+oPqOrpivN+7aDOklVSwOLD7JNjbzV1CboAFek9IFOXnreoufTUtAsCsOK0iETiERPNR/fDA=="],
 
     "web-tree-sitter": ["web-tree-sitter@0.25.10", "", { "peerDependencies": { "@types/emscripten": "^1.40.0" }, "optionalPeers": ["@types/emscripten"] }, "sha512-Y09sF44/13XvgVKgO2cNDw5rGk6s26MgoZPXLESvMXeefBf7i6/73eFurre0IsTW6E14Y0ArIzhUMmjoc7xyzA=="],
-
-    "@anthropic-ai/claude-agent-sdk/@anthropic-ai/claude-agent-sdk-darwin-arm64": ["@anthropic-ai/claude-agent-sdk-darwin-arm64@file:third_party/claude-agent-sdk/not-installed", {}],
-
-    "@anthropic-ai/claude-agent-sdk/@anthropic-ai/claude-agent-sdk-darwin-x64": ["@anthropic-ai/claude-agent-sdk-darwin-x64@file:third_party/claude-agent-sdk/not-installed", {}],
-
-    "@anthropic-ai/claude-agent-sdk/@anthropic-ai/claude-agent-sdk-linux-arm64": ["@anthropic-ai/claude-agent-sdk-linux-arm64@file:third_party/claude-agent-sdk/not-installed", {}],
-
-    "@anthropic-ai/claude-agent-sdk/@anthropic-ai/claude-agent-sdk-linux-arm64-musl": ["@anthropic-ai/claude-agent-sdk-linux-arm64-musl@file:third_party/claude-agent-sdk/not-installed", {}],
-
-    "@anthropic-ai/claude-agent-sdk/@anthropic-ai/claude-agent-sdk-linux-x64": ["@anthropic-ai/claude-agent-sdk-linux-x64@file:third_party/claude-agent-sdk/not-installed", {}],
-
-    "@anthropic-ai/claude-agent-sdk/@anthropic-ai/claude-agent-sdk-linux-x64-musl": ["@anthropic-ai/claude-agent-sdk-linux-x64-musl@file:third_party/claude-agent-sdk/not-installed", {}],
-
-    "@anthropic-ai/claude-agent-sdk/@anthropic-ai/claude-agent-sdk-win32-arm64": ["@anthropic-ai/claude-agent-sdk-win32-arm64@file:third_party/claude-agent-sdk/not-installed", {}],
-
-    "@anthropic-ai/claude-agent-sdk/@anthropic-ai/claude-agent-sdk-win32-x64": ["@anthropic-ai/claude-agent-sdk-win32-x64@file:third_party/claude-agent-sdk/not-installed", {}],
-
-    "@anthropic-ai/claude-agent-sdk/@anthropic-ai/sdk": ["@anthropic-ai/sdk@file:third_party/claude-agent-sdk/not-installed", {}],
-
-    "@anthropic-ai/claude-agent-sdk/@modelcontextprotocol/sdk": ["@modelcontextprotocol/sdk@file:third_party/claude-agent-sdk/not-installed", {}],
-
-    "@anthropic-ai/claude-agent-sdk/zod": ["zod@file:third_party/claude-agent-sdk/not-installed", {}],
 
     "@types/node/undici-types": ["undici-types@8.9.0", "", {}, "sha512-KTDyRTYX8sWmKXAikPHHSyc63CRPETMctyjKFupcC6OBLXT3xsN0e9aF7m+mIXutFWpUXuedtowG7iLOzp0kQg=="],
 

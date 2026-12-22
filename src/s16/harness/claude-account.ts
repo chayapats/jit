@@ -81,7 +81,7 @@ export function openClaudeAccount(options: ClaudeAccountOptions) {
     if (signedIn) save(next, generation);
     else if (binding.digest !== next) return drop("changed");
     const turn = { home: host.home, model: options.model, effort: options.effort, maxTurns: 1 };
-    const result = judge(await readClaudeAccount(turn, host.launch(claudeLaunch(turn))), identity, options.model);
+    const result = judge(await readClaudeAccount(host.sdk, turn, host.launch(claudeLaunch(turn))), identity, options.model);
     guard();
     if (result === "changed") return drop("changed");
     account = identity;

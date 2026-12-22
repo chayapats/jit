@@ -55,7 +55,7 @@ Read 2026-12-22. Recheck at the live gate. This is an engineering reading, not l
 
 The Agent SDK drives a process that Jit's own launcher starts. The adapter compares the command, arguments and environment that the SDK requests with the reviewed launch, byte for byte, and refuses any difference.
 
-- **Tools.** Claude Code offers none of its own tools. Jit's tools are the only ones, through one in-process MCP server on the existing pipe. Jit's policy, cards, budget and leases decide every call. A call runs only after the model message that announces it arrives with the same identity and arguments.
+- **Tools.** Claude Code offers none of its own tools. Jit's tools are the only ones, through one in-process MCP server on the existing pipe. Jit's policy, cards, budget and leases decide every call. A call runs only after the model message that announces it arrives with the same identity and arguments. Jit records the disclosure of its tool definitions before the process receives them. The command line names only Jit's server.
 - **Local settings.** No user, project or plugin settings, hooks, skills or memory files load. No session is saved.
 - **File mentions.** With every tool off, the pinned Claude Code still replaces `@/path` in prompt text with the content of that file, even inside a JSON string. Quoted mail or a web page could then pull the credential file into a request. Jit turns attachments off, denies file reads in the settings, and escapes the at sign in every prompt. Offline checks with the real binary prove that the last two layers each stop the read alone.
 - **Model.** The session and each answer must name the selected model. A substitute model ends the turn.
@@ -69,7 +69,7 @@ The usage call is marked experimental in the SDK. An unexpected shape holds the 
 
 ## Dependency
 
-The SDK is proprietary. Jit lists it as a pinned npm dependency and never copies or redistributes it. [Its dependency note](../../third_party/claude-agent-sdk/README.md) explains why the bundled executables and three peer packages are not installed.
+The SDK is proprietary, so Jit never copies or redistributes it. It belongs to the Claude host, next to the Claude Code executable, and is not in Jit's own lockfile. [ADR 0128](0128-s16-installed-upgrade-with-original-host-binding.md) lets an installed Jit upgrade only to a release with an unchanged lockfile, so a new root dependency would have stopped every installed host from upgrading. The adapter checks the file's SHA-256 before it loads it. [The dependency note](../../third_party/claude-agent-sdk/README.md) has the pinned package and the installation command. The launcher slice installs it.
 
 ## Delivery
 

@@ -1,6 +1,0 @@
-{
-  "name": "jit-not-installed",
-  "version": "0.0.0",
-  "private": true,
-  "description": "Stands in for transitive packages that Jit does not install. See third_party/claude-agent-sdk/README.md."
-}

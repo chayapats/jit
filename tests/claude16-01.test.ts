@@ -2,7 +2,7 @@ import { Database } from "bun:sqlite";
 import { afterAll, afterEach, expect, test } from "bun:test";
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { appendFileSync, copyFileSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { claudeAccountView, claudeSignInUrl } from "../src/s16/client/claude-account";
@@ -10,10 +10,13 @@ import { claudeLaunch, claudePrompt, openClaudeSession, type ClaudeAttempt, type
 import { openClaudeAccount } from "../src/s16/harness/claude-account";
 import { claudeBinaries, claudeSdkVersion, claudeTurnLaunch, claudeVersion, type ClaudeHost } from "../src/s16/harness/claude-launch";
 import { claudeCode, extractClaudeSignInUrl } from "../src/s16/harness/claude-login";
+import { loadClaudeSdk } from "../src/s16/harness/claude-sdk";
 import { claudeLimitUpdate, claudeUsage } from "../src/s16/harness/claude-usage";
 import type { HarnessEvent, HarnessSession } from "../src/s16/harness/session";
+import { installClaudeSdk } from "./fixtures/claude-sdk";
 
 const root = mkdtempSync(join(tmpdir(), "jit-claude-"));
+const sdkPackage = installClaudeSdk(root), sdk = await loadClaudeSdk(join(sdkPackage, "sdk.mjs"));
 const active = new Set<ChildProcessWithoutNullStreams>();
 afterEach(() => { for (const child of active) child.kill("SIGKILL"); });
 afterAll(() => rmSync(root, { recursive: true, force: true }));
@@ -26,7 +29,7 @@ function cli(scenario: string, args: readonly string[], state = "", env: Record<
 const lookup = { name: "lookup", description: "Look up one value.", inputSchema: { type: "object" } };
 const turn: ClaudeTurn = { home: "/providers/claude", model: "claude-opus-5-5", effort: "medium", maxTurns: 8 };
 async function open(scenario: string, input: Partial<ClaudeAttempt> = {}) {
-  const reasons: string[] = [], next = { ...turn, ...input };
+  const reasons: string[] = [], next = { sdk, ...turn, ...input };
   const child = cli(scenario, claudeLaunch(next).args);
   try {
     const session = await openClaudeSession({ instanceId: "claude", attemptId: "work", timeoutMs: 5000, signal: new AbortController().signal,
@@ -55,22 +58,31 @@ const text = (events: HarnessEvent[]) => events.map(event => event.type === "tex
 const reply = (event: HarnessEvent, session: HarnessSession) => { if (event.type === "tool") session.toolResult!(event.call, "found", true); };
 
 test("the SDK package, its reviewed executable and the T3 Code source stay one pinned set", () => {
-  const sdk = join(import.meta.dir, "../node_modules/@anthropic-ai/claude-agent-sdk");
-  const manifest = JSON.parse(readFileSync(join(sdk, "manifest.json"), "utf8"));
-  expect(JSON.parse(readFileSync(join(sdk, "package.json"), "utf8")).version).toBe(claudeSdkVersion);
+  const manifest = JSON.parse(readFileSync(join(sdkPackage, "manifest.json"), "utf8"));
+  expect(JSON.parse(readFileSync(join(sdkPackage, "package.json"), "utf8")).version).toBe(claudeSdkVersion);
   expect(manifest.version).toBe(claudeVersion);
   for (const [platform, sha] of Object.entries(claudeBinaries)) expect(manifest.platforms[platform].checksum).toBe(sha);
-  // Jit installs only the SDK wrapper. The owner installs Claude Code from Anthropic.
-  expect(existsSync(join(sdk, "../claude-agent-sdk-linux-x64"))).toBe(false);
-  expect(existsSync(join(sdk, "../../zod"))).toBe(false);
+  // A host gets only the SDK wrapper. The owner installs Claude Code from Anthropic.
+  expect(readdirSync(join(sdkPackage, "../.."))).toEqual(["@anthropic-ai"]);
+  expect(readdirSync(join(sdkPackage, ".."))).toEqual(["claude-agent-sdk"]);
   const license = readFileSync(join(import.meta.dir, "../third_party/t3code/LICENSE"));
   expect(createHash("sha256").update(license).digest("hex")).toBe("935d8f2af0c703f9c39517ee57cc4930b19d02d533be930b63f0e82f93614b43");
+});
+
+test("the SDK stays out of Jit's lockfile, and a changed copy never loads", async () => {
+  // An installed Jit refuses an upgrade whose lockfile differs from the running release (ADR 0128).
+  for (const name of ["package.json", "bun.lock"]) expect(readFileSync(join(import.meta.dir, "..", name), "utf8")).not.toContain("claude-agent-sdk");
+  const changed = join(mkdtempSync(join(root, "changed-")), "sdk.mjs");
+  copyFileSync(join(sdkPackage, "sdk.mjs"), changed);
+  appendFileSync(changed, "\n");
+  for (const path of [changed, join(root, "missing/sdk.mjs"), join(sdkPackage, "core.mjs"), "sdk.mjs"]) await expect(loadClaudeSdk(path)).rejects.toThrow("claude_unavailable");
 });
 
 test("the launch offers only Jit tools, reads no local settings and carries no credential", () => {
   const spec = claudeLaunch({ ...turn, tools: [lookup] });
   for (const flag of ["--tools=", "--setting-sources=", "--strict-mcp-config", "--permission-mode=dontAsk", "--no-session-persistence",
-    "--allowedTools=mcp__jit__lookup"]) expect(spec.args).toContain(flag);
+    "--allowedTools=mcp__jit"]) expect(spec.args).toContain(flag);
+  expect(JSON.stringify(spec)).not.toContain("lookup");
   expect(spec.env).toMatchObject({ CLAUDE_CODE_DISABLE_ATTACHMENTS: "1", CLAUDE_AGENT_SDK_CLIENT_APP: "jit/0.1.0", CLAUDE_CONFIG_DIR: "/providers/claude" });
   expect(Object.keys(spec.env).filter(key => /TOKEN|KEY|SECRET/.test(key))).toEqual([]);
   // The authentication choice stays with the owner and Claude Code.
@@ -169,7 +181,6 @@ test("deadlines, an owner stop and a refused account leave no process behind", a
   await expect(open("hang-init", { timeoutMs: 200 })).rejects.toThrow("harness_unavailable");
   await expect(open("normal", { signal: AbortSignal.abort() })).rejects.toThrow("harness_unavailable");
   await expect(open("normal", { verify() { throw new Error("private reason"); } })).rejects.toThrow("harness_unavailable");
-  await expect(open("normal", { tools: [lookup], beforeRegister() { throw new Error("private reason"); } })).rejects.toThrow("harness_unavailable");
   const stop = new AbortController();
   const { session } = await open("hang-start", { signal: stop.signal });
   const events = collect(session);
@@ -181,6 +192,27 @@ test("deadlines, an owner stop and a refused account leave no process behind", a
   await session.close();
   expect(active.size).toBe(0);
 }, 20_000);
+
+test("tool metadata reaches the process only after its disclosure is recorded", async () => {
+  const run = async (refuse: boolean) => {
+    const child = cli("normal", claudeLaunch({ ...turn, tools: [lookup] }).args), order: string[] = [], sent: string[] = [];
+    const write = child.stdin.write.bind(child.stdin) as (...args: unknown[]) => boolean;
+    child.stdin.write = ((chunk: unknown, ...rest: unknown[]) => { sent.push(String(chunk)); return write(chunk, ...rest); }) as typeof child.stdin.write;
+    const session = openClaudeSession({ sdk, ...turn, tools: [lookup], child, instanceId: "claude", attemptId: "work", timeoutMs: 5000, signal: new AbortController().signal,
+      beforeRegister() { order.push("disclosed after " + sent.length); if (refuse) throw new Error("private reason"); },
+      verify() { order.push("verified"); }, verifyLimit() {} });
+    return { session, order, sent };
+  };
+  const refused = await run(true);
+  await expect(refused.session).rejects.toThrow("harness_unavailable");
+  expect(refused.order).toEqual(["disclosed after 0"]);
+  expect(refused.sent).toEqual([]);
+  const allowed = await run(false);
+  await (await allowed.session).close();
+  expect(allowed.order).toEqual(["disclosed after 0", "verified"]);
+  expect(allowed.sent[0]).toContain(lookup.description);
+  expect(active.size).toBe(0);
+});
 
 test("tool replies keep the shared limits", async () => {
   let checked = false;
@@ -232,7 +264,7 @@ test("only Anthropic's own sign-in page and a complete code are accepted", () =>
 function service(scenario = "normal", options: { db?: Database; state?: string; creditsOff?: boolean; signInMs?: number } = {}) {
   const db = options.db ?? new Database(":memory:"), state = options.state ?? mkdtempSync(join(root, "state-"));
   const mode = { scenario }, owner = { generation: 1, present: true }, launches: string[][] = [];
-  const host: ClaudeHost = { sha256: claudeBinaries["linux-x64"], home: "/providers/claude", launch(spec) {
+  const host: ClaudeHost = { sha256: claudeBinaries["linux-x64"], home: "/providers/claude", sdk, launch(spec) {
     expect(spec).toMatchObject({ command: "/bin/claude", cwd: "/empty", isolation: "provider-only" });
     launches.push([...spec.args]);
     return cli(mode.scenario, spec.args, state, spec.env.BROWSER ? { BROWSER: spec.env.BROWSER } : {});
@@ -340,5 +372,5 @@ test("an executable or folder outside the reviewed pair never starts", () => {
   const options = { db: new Database(":memory:"), instanceId: "claude", model: turn.model, effort: turn.effort, ownerGeneration: () => 1, usageCreditsOff: () => false };
   const launch = () => { throw new Error("started"); };
   for (const host of [{ sha256: "0".repeat(64), home: "/providers/claude" }, { sha256: claudeBinaries["linux-x64"], home: "/home/owner/.claude" }])
-    expect(() => openClaudeAccount({ ...options, host: { ...host, launch } })).toThrow("claude_unavailable");
+    expect(() => openClaudeAccount({ ...options, host: { ...host, sdk, launch } })).toThrow("claude_unavailable");
 });
