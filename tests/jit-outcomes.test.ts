@@ -15,6 +15,10 @@ test("numbers stay bound to cited observations and search summaries require page
   const pages = new Map<number, string[]>();
   expect(verifyCitations("Price 12.10. [1]", sources, pages)).toBe(true);
   expect(() => verifyCitations("12.10 [2]", sources, pages)).toThrow();
+  // A list number is not a figure, but the sentence behind it is still checked.
+  expect(verifyCitations("1. The April price was 12.10 USD [1].\n2) May was 13.30 USD [2].", sources, pages)).toBe(true);
+  expect(() => verifyCitations("1. The April price was 13.30 USD [1].", sources, pages)).toThrow();
+  expect(() => verifyCitations("The price rose by 1. [2]", sources, pages)).toThrow();
   expect(() => verifyCitations("2.1 [1]", sources, pages)).toThrow();
   expect(() => verifyCitations("12.10 [1]", [{ ...sources[0]!, summary: true }], pages)).toThrow();
   pages.set(1, ["Checked 12.10 USD"]);

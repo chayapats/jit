@@ -340,7 +340,8 @@ export function createResearchPort(options: Options): ResearchPort<Work> {
           const workspace = options.workspace;
           const task = workspaceTask(assignmentSubject(request.command.text));
           const analysis = analysisInput(request.command.text);
-          const reuse = !task && !analysis && previous && recalculate(request.command.text) ? previous.table : undefined;
+          // CHAT supplies `previous` only after it selected that exact snapshot over a new lookup.
+          const reuse = !task && analysis !== "inline" && previous && recalculate(request.command.text) ? previous.table : undefined;
           const isolated = !task && !!(analysis || reuse) && input.mode === "execute";
           if (!workspace || !owns(workspace.resource) || resources.length !== 1 || request.group || request.delegation ||
               request.routine || request.intent.hold || request.fileInputs || request.research.report || request.research.desktop ||

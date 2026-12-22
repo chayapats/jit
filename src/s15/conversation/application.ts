@@ -1,5 +1,5 @@
 import { phaseTimer } from "../../s16/assistant/timing";
-import { analysisParameters, freshTopic, previousAnalysis, recalculate, type AnalysisContext } from "../../s16/assistant/analysis-context";
+import { analysisParameters, freshTopic, namesSnapshot, previousAnalysis, recalculate, type AnalysisContext } from "../../s16/assistant/analysis-context";
 import { analysisInput } from "../../s16/assistant/series";
 import { assignmentSubject, assistantDelegation, assistantHelp, joinTools } from "../../s16/assistant/extensions";
 import { previousTable, compactReference, methodObservation, taskReference } from "../../s16/assistant/continuity";
@@ -1018,11 +1018,15 @@ export class ConversationApplication<OwnerActor, WorkContext> {
       const routing = eligible && harness?.computerRouting && harness.workspaceReady?.();
       const inTaskChoice = literalChoice || request.intent.hold === "conditional" && gameContinuation(request.command.text);
       const guest = eligible && !request.intent.hold ? workspaceTask(assignmentSubject(request.command.text)) : null;
+      const series = analysisInput(request.command.text);
       const reuse = eligible && !guest && !mixed && !request.intent.hold && harness?.workspaceReady?.() &&
         recalculate(request.command.text) && "predecessor" in interpretationContext && interpretationContext.predecessor;
       const analysis = eligible && harness?.workspaceReady?.() && !request.intent.hold && !guest && !mixed &&
-        (analysisInput(request.command.text) || reuse);
-      if (reuse && !analysisInput(request.command.text)) previousId = reuse;
+        (series || reuse);
+      // An earlier result named as the data wins over a source named beside it. Never download a replacement.
+      const snapshot = series !== "inline" && namesSnapshot(request.command.text);
+      if (analysis && snapshot && !reuse) throw new AppError("material_ambiguity");
+      if (reuse && (!series || snapshot)) previousId = reuse;
       // A grounded data calculation has its own narrow port. A structured
       // quote or public read needs no speculative screen classifier either.
       const preferCli = !mixed && (analysis || guest && cliOnly(request.command.text));

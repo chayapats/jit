@@ -21,7 +21,9 @@ export function supportedFigures(claim: string, observed: readonly string[]): bo
 export function unitSummary(instruction: string, text: string): string[] | undefined {
   if (!/\b(?:total|sum of)(?: the)? units\b/i.test(instruction) ||
       !/\b(?:leading|top|highest|leader|largest)\b/i.test(instruction) ||
-      /\b(?:not|never|without|exclude|except|only|forecast|before|after|lowest|average|percent|difference|compare|median|estimate)\b/i.test(instruction)) return;
+      /\b(?:not|never|without|exclude|except|only|forecast|before|after|lowest|average|percent|difference|compare|median|estimate|ascending|bottom|smallest|least|fewest)\b/i.test(instruction)) return;
+  // The rows are complete, so an order over them is derived the same way as the total.
+  const ranked = /\b(?:rank\w*|order(?:ed)?|sort(?:ed)?|descending|second|third|(?:top|leading|highest|largest) (?:\d{1,2}|two|three|four|five|six|seven|eight|nine|ten))\b/i.test(instruction);
   const rows: { label: string; units: number; quote: string }[] = [];
   const groups = new Set<string>();
   let measure = "";
@@ -43,7 +45,10 @@ export function unitSummary(instruction: string, text: string): string[] | undef
   const highest = Math.max(...rows.map(row => row.units));
   const leaders = rows.filter(row => row.units === highest).map(row => row.label);
   return ["Total units " + measure + ": " + total + ". " + (leaders.length === 1 ? "Leader: " : "Joint leaders: ") +
-    leaders.join(", ") + " (" + highest + "). [1]", ...rows.map(row => "“" + row.quote + "” [1]")];
+    leaders.join(", ") + " (" + highest + "). [1]",
+    ...(ranked ? ["Ranking: " + rows.toSorted((a, b) => b.units - a.units)
+      .map(row => (1 + rows.filter(other => other.units > row.units).length) + ") " + row.label + " (" + row.units + ")").join(", ") + ". [1]"] : []),
+    ...rows.map(row => "“" + row.quote + "” [1]")];
 }
 
 /** A list of search links does not attest that the cited news was actually read. */
@@ -58,10 +63,12 @@ export function hasNewsEvidence(answer: string, sources: PublicSource[], pages: 
 /** Check indexed claims before adding links. A hosted search summary is not a page observation. */
 export function verifyCitations(answer: string, sources: PublicSource[], pages: ReadonlyMap<number, string[]>) {
   let checked = false;
-  for (const line of answer.split(/\n|(?<=[.!?])\s+(?!\s*\[\d+\])/u)) {
+  // A list number is layout, not a claim. Remove it first: its dot also looks like the end of a sentence.
+  const claims = answer.replace(/^\s*(?:[#>*_]+\s*)?\d{1,3}[.)]\s+/gmu, "");
+  for (const line of claims.split(/\n|(?<=[.!?])\s+(?!\s*\[\d+\])/u)) {
     const ids = [...line.matchAll(/\[(\d+)\]/g)].map(m => Number(m[1]));
     if (ids.some(id => !sources[id - 1])) throw new AppError("public_search_unavailable");
-    const claim = line.replace(/^\s*\d+[.)]\s+/u, "").replace(/\[\d+\]|https?:\/\/\S+/gu, "");
+    const claim = line.replace(/\[\d+\]|https?:\/\/\S+/gu, "");
     if (!figures(claim).length) continue;
     const evidence = ids.flatMap(id => {
       const row = sources[id - 1]!;

@@ -1,5 +1,5 @@
 import { phaseTimer } from "../src/s16/assistant/timing";
-import { analysisParameters, previousAnalysis, recalculate } from "../src/s16/assistant/analysis-context";
+import { analysisParameters, previousAnalysis, namesSnapshot, recalculate } from "../src/s16/assistant/analysis-context";
 import { expect, test } from "bun:test";
 import { analysisInput, loadSeries } from "../src/s16/assistant/series";
 import { publicReader } from "../src/s16/assistant/web";
@@ -101,6 +101,24 @@ test("one private snapshot survives restart and a correction reuses only paramet
     await f.chat(change, "afterchange");
     expect(offers.at(-1)).not.toContain("python_table");
     expect(JSON.stringify(prompts.at(-1))).not.toContain("Bangkok");
+  } finally {await f.close()}
+},20000);
+
+test("a named snapshot wins over the source described beside it and is never replaced by a download", async () => {
+  const {f,urls,offers}=await setup();
+  const described = "Using the same dataset, compare the top three USGS magnitude 4.5+ earthquakes from the past week.";
+  try {
+    expect(analysisInput(described)).toBe("earthquakes");
+    expect(await f.chat(described,"unknown")).toMatchObject({state:"held",code:"material_ambiguity",result:null});
+    expect(urls).toEqual([]);
+    expect((await f.chat(task,"first")).code).toBeNull();
+    expect(urls).toHaveLength(2);
+    expect((await f.chat(described,"reused")).code).toBeNull();
+    expect(offers.at(-1)).toEqual(["python_table"]);
+    expect(urls).toHaveLength(2);
+    // Neither a comparison with earlier results nor a request for fresh data names the snapshot as input.
+    expect(namesSnapshot("Compare the top three USGS magnitude 4.5+ earthquakes from the past week with the previous results.")).toBe(false);
+    expect(namesSnapshot("Refresh the same dataset and compare the top three USGS magnitude 4.5+ earthquakes from the past week.")).toBe(false);
   } finally {await f.close()}
 },20000);
 

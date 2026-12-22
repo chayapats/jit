@@ -163,6 +163,11 @@ test("a private Markdown report recomputes unit totals and leaders from the comp
       expect(unitSummary(text, note.replace("shipped 9 units",variant))).toBeUndefined();
     expect(unitSummary(text + " Exclude East.", note)).toBeUndefined();
     expect(unitSummary(text, note.replace("35","47"))?.[0]).toContain("Joint leaders: East, South");
+    const ranking = "Create a report with total units and the top three regions in order. Cite the attachment.";
+    expect(unitSummary(ranking, note)?.[1]).toBe("Ranking: 1) South (47), 2) East (35), 3) West (9). [1]");
+    expect(unitSummary(ranking, note.replace("35","47"))?.[1]).toBe("Ranking: 1) East (47), 1) South (47), 3) West (9). [1]");
+    expect(unitSummary(text, note)?.join()).not.toContain("Ranking");
+    expect(unitSummary(ranking + " Sort ascending.", note)).toBeUndefined();
   } finally { await f.close(); }
 }, 15000);
 

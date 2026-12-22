@@ -52,7 +52,7 @@ export function workspaceTools(port: ConversationTools, mode: "inspect" | "execu
   const run = tests || /^(?:(?:please|can you|could you)\s+|ช่วย|กรุณา)*(?:run\b|execute\b|รัน|เรียกใช้)/iu.test(task);
   const writeRequested = /\b(?:write|edit|create|save|update)\b.{0,60}(?:\bfile\b|[\w-]+\.\w+)|(?:เขียน|แก้|สร้าง|บันทึก)ไฟล์/iu.test(task);
   const outputs = new Set(Array.from(task.matchAll(
-    /(?:\b(?:create|save|write|edit|update|export)\b|สร้าง|บันทึก|เขียน|แก้ไข|ส่งออก)\s*(?:(?:a |the )?file\s+(?:named\s+)?|ไฟล์\s*)?(?:\.\/)?([\w-]+\.[a-z0-9]{1,10})\b/giu),
+    /(?:\b(?:create|save|write|edit|update|export)\b|สร้าง|บันทึก|เขียน|แก้ไข|ส่งออก)\s*(?:(?:a |the )?file\s+(?:named\s+)?|ไฟล์\s*)?(?:\.\/)?([\w-]+(?:\.[\w-]+)*\.[a-z0-9]{1,10})\b(?!\.?[\w/-])/giu),
     m => m[1]!));
   const named = namedVmCsv(message);
   if (named) outputs.add(named);

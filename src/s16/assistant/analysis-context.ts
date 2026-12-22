@@ -30,6 +30,14 @@ export function recalculate(message: string) {
   return change && (reference || correction);
 }
 
+/** The owner names an earlier dataset as the input itself. A provider or period in the same message then
+ * only describes it. A comparison with earlier results is not enough, because it can also need new data. */
+export function namesSnapshot(message: string) {
+  return recalculate(message) &&
+    /\bsame (?:data(?:\s?set)?|table|rows|sample|snapshot|series)\b|\b(?:using|use|reuse|from|in|on) (?:that |the |this )?(?:previous|earlier|prior|last|original) (?:data\s?set|table|sample|snapshot)\b|(?:ชุด|ข้อมูล|ตาราง)(?:ข้อมูล)?เดิม/iu
+      .test(ownerInstructionText(message));
+}
+
 const goals = {
   nearest: /\b(?:closest|nearest|great.circle|distance)\b|\u0e43\u0e01\u0e25\u0e49|\u0e23\u0e30\u0e22\u0e30\u0e17\u0e32\u0e07/iu,
   median: /\bmedian\b|\u0e21\u0e31\u0e18\u0e22\u0e10\u0e32\u0e19/iu,
