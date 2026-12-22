@@ -171,10 +171,14 @@ test("the owner can connect and use Claude while the ChatGPT plan is used up, an
   expect(await chat(f, "Hello Claude", "claude", opus)).toMatchObject({ state: "done", choice: opus });
   // ChatGPT work waits. Nothing moves it to Claude.
   const sent = f.turns().length;
-  expect(await chat(f, "Hello ChatGPT", "held", sol, { reviewed: "codex" })).toMatchObject({ state: "needs_you", result: null });
+  const act = async (action: string) => (await f.request("codex-account", { action, revision: (await f.read("codex-account")).revision })).json();
+  const waits = { state: "needs_you", result: null, needsYou: { code: "quota_exceeded" } };
+  expect(await chat(f, "Hello ChatGPT", "held", sol, { reviewed: "codex" })).toMatchObject(waits);
+  expect(await act("refresh")).toMatchObject({ state: "quota" });
+  expect(await chat(f, "Hello again, ChatGPT", "chosen", sol, { reviewed: "codex" })).toMatchObject(waits);
+  expect(await chat(f, "Hello Jit", "default", undefined, { reviewed: "codex" })).toMatchObject(waits);
   expect([f.state.turns, f.turns().length]).toEqual([0, sent]);
   f.state.quota = false;
-  const act = async (action: string) => (await f.request("codex-account", { action, revision: (await f.read("codex-account")).revision })).json();
   expect(await act("refresh")).toMatchObject({ state: "review" });
   expect(await act("enableWorkspace")).toMatchObject({ state: "connected", workspace: true });
   expect(await chat(f, "Hello again", "codex", sol, { reviewed: "codex" })).toMatchObject({ state: "done", choice: sol });

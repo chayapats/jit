@@ -46,7 +46,7 @@ export async function trialFixture(origin = "http://localhost:3099", reader?: im
   const vault = new ConnectionVault(join(root, "vault"), { forbidden: [join(root, "runtime")] });
   const state = { generation: 1, now: clock?.now() ?? Date.now(), balance: "0.00", account: "personal", user: "person",
     memory: "", formats: [] as unknown[], interpretationReply: undefined as string | undefined,
-    quota: false, matched: true, negotiated: true, rollingCredits: false, checks: 0, turns: 0, choices: [] as string[], drop: false, downgrade: false, lost: false,
+    quota: false, matched: true, negotiated: true, rollingCredits: false, rollingUsed: 10, checks: 0, turns: 0, choices: [] as string[], drop: false, downgrade: false, lost: false,
     childCalls: [] as { tool: string; arguments: object }[], mcpCalls: 0, appLink: "first", answer: "Synthetic answer", assistant: !!reader, offers: [] as string[][], publicQueries: [] as string[], webEvents: "normal", batch: false, missingHost: false, history: [] as string[], rpcResults: [] as number[], lastInput: "", retain: false, instruction: "", calls: [] as { tool: string; arguments: object }[], successes: [] as boolean[], warning: {} as Record<string, unknown>, moderation: {} as Record<string, unknown> };
   const host: CodexLoginHost = {
     home: "/providers/qualification", sha256: "3a06dba71debee8e224a2456767df20081b94478eae5341af05a8ba5f132885f",
@@ -112,7 +112,7 @@ export async function trialFixture(origin = "http://localhost:3099", reader?: im
         reply({ turn });
         emit({ method: "turn/started", params: { threadId, turn } });
         emit({ method: "account/rateLimits/updated", params: { rateLimits: { limitId: "codex",
-          credits: state.rollingCredits ? { hasCredits: true } : null, primary: { usedPercent: 10 } } } });
+          credits: state.rollingCredits ? { hasCredits: true } : null, primary: { usedPercent: state.rollingUsed } } } });
         const prompt = JSON.parse(params.input[0].text);
         if (web) {
           state.publicQueries.push(params.input[0].text);

@@ -10,7 +10,7 @@ import type { ConversationTools, ResearchTools } from "../../s15/conversation/ty
  */
 export function workspaceTask(message: string): "inspect" | "execute" | null {
   const text = ownerInstructionText(message).replace(/^(?:(?:please|can you|could you|help me)\s+|(?:ช่วย|กรุณา)\s*)+/iu, "");
-  if (!text || /\b(?:unless|if|when|don't|do not|don’t|never|without|explain|suggest|recommend|draft|translate|example|how to)\b|อย่า|ห้าม|ไม่ต้อง|ยังไม่|ไม่ให้|ถ้า|หาก|อธิบาย|ตัวอย่าง|แนะนำ|แปล|วิธี/iu.test(text)) return null;
+  if (!text || /\b(?:unless|if|when|don't|do not|don’t|never|without|explain|suggest|recommend|draft|translate|example|how to)\b|อย่า|ห้าม|ไม่ต้อง|ยังไม่|ไม่ให้|ถ้า|หาก|อธิบาย|ตัวอย่าง|แนะนำ|แปล(?!ง)|วิธี/iu.test(text)) return null;
   const guest = /\b(?:vm|cli|command line|terminal|workspace|shell|sandbox|working computer)\b|เครื่องทำงาน|เทอร์มินัล/iu.test(text);
   if (guest && namedVmCsv(message)) return "execute";
   if (guest && /^(?:inspect|check|read|list|search|find|show|review)\b|^(?:ตรวจ|ดู|อ่าน|แสดง|หา|ค้น)/iu.test(text)) return "inspect";
@@ -92,9 +92,9 @@ export function workspaceTools(port: ConversationTools, mode: "inspect" | "execu
         const name = definition.name;
         const args = value as Record<string, unknown>;
         const mutating = access !== "read";
+        // Duplicate calls may carry different Codex RPC IDs. Never redispatch the same payload.
+        const key = mutating ? digest(canonical([name, value])) : "";
         if (mutating) {
-          // Duplicate calls may carry different Codex RPC IDs. Never redispatch the same payload.
-          const key = digest(canonical([name, value]));
           if (effects.has(key)) return { isError: true, content: "Already attempted. Inspect the result. Do not repeat the operation." };
           effects.add(key);
         }
@@ -116,17 +116,22 @@ export function workspaceTools(port: ConversationTools, mode: "inspect" | "execu
             failed = true;
             return { isError: true, content: result.content.slice(0, 3000) + "\nCommand did not succeed. Inspect the cause before changing the approach." };
           }
-          if (result.isError && mutating) failed = true;
+          if (result.isError && mutating) {
+            failed = true;
+            // A write replaces the whole file, so the same one is safe to send again after the model removed the cause.
+            if (name === "write") effects.delete(key);
+          }
           if (!result.isError) {
             observed = true;
             if (mutating) { acted = true; failed = false; }
             if (name === "bash") {
               ran = true;
-              // Recognize a direct runner only. Echoing a command or appending '|| true' is not proof.
+              // Recognize a direct runner only, also from one named folder. Echoing a command or appending '|| true' is not proof.
               const cmd = String(args.command).trim();
               python = directPython(cmd);
-              if (/^(?:(?:bun|npm|pnpm|yarn|cargo|go) test|(?:python3? -m )?pytest|(?:npx )?(?:vitest|jest))(?: [\w./:=@-]+)*$/u.test(cmd))
-                passed = !info?.truncated && !/(?:^|\s)(?:--(?:help|version|dry-run|listTests|list|collect-only|showConfig|passWithNoTests)|-[hVv])(?:\s|=|$)/u.test(cmd);
+              const runner = /^(?:cd [\w./-]+ && )?(?:((?:cargo|go) test|python3? -m unittest|(?:python3? -m )?pytest)|(?:bun|npm|pnpm|yarn) test|(?:npx )?(?:vitest|jest))(?: [\w./:=@-]+)*$/u.exec(cmd);
+              // These flags start no test. `-v` prints more for the first group and the version for the others.
+              if (runner) passed = !info?.truncated && !/(?:^|\s)(?:--(?:help|version|dry-run|listTests|list|collect-only|showConfig|passWithNoTests)|-[hV])(?:\s|=|$)/u.test(cmd) && (!!runner[1] || !/\s-v(?:\s|$)/u.test(cmd));
             }
             if (name === "write" || name === "edit") {
               passed = false;
