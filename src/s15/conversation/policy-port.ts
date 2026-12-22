@@ -32,6 +32,11 @@ export function createConversationPolicy(host: S15PolicyService, input: {
   modelCallUpperBound: ModelCallBound;
   /** Optional controller limit for interactive screens only, still subject to the enrolled harness budget. */
   screenToolCalls?: number;
+  /**
+   * The working computer, and how many physical reads one tool call on it may need. A guest tool resolves its path and
+   * checks the file in separate reads before it acts, so one read for each tool call would end small tasks early.
+   */
+  guest?: { resourceId: string; readsPerCall: number };
   /** Protected repository catalog distinguishes the selected issue resource from an accompanying VM. */
   subjectResourceIds?: readonly string[];
   /** AUTH16-01: binds the recipients one live owner message names (S16 recipient directory). Never called for a routine. */
@@ -105,7 +110,8 @@ export function createConversationPolicy(host: S15PolicyService, input: {
         const limits = limitsFor(reads?.delegation);
         if (reads?.workingScreen && reads.ownerMessage && !reads.delegation && intent.kind === "execute" &&
             scope.access === "reversible_write") limits.toolCalls = screenToolCalls;
-        const readLimit = Math.min(limits.toolCalls + images * limits.modelCalls, policy.budget?.ceiling.reads ?? host.control.subscriptionLimits()?.tools?.reads ?? 0);
+        const guestReads = input.guest && resources.some(r => r.id === input.guest!.resourceId) ? limits.toolCalls * input.guest.readsPerCall : 0;
+        const readLimit = Math.min(limits.toolCalls + images * limits.modelCalls + guestReads, policy.budget?.ceiling.reads ?? host.control.subscriptionLimits()?.tools?.reads ?? 0);
         // S16-D07 b: only the owner's own message names recipients, and only under a policy the owner accepted with that rule.
         // DELEG16-01: a temporary worker keeps the route its parent was admitted with.
         const selection = reads?.delegation?.selection ?? bot.selection;

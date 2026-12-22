@@ -568,7 +568,9 @@ export async function composeS15(options: S15CompositionOptions) {
             !equal(original.recipient, picked.recipient) || !equal(original.selection.route, picked.selection.route)))
           throw new AppError("selection_pinned", 409);
         return { selection: picked.selection, route: { provider: picked.provider, model: picked.modelId } };
-      } } : {}), ...(options.codexChat?.hold ? { hold: options.codexChat.hold } : {}), ...(gh ? { subjectResourceIds: options.github ? options.github.repositories.map(r => r.resource.id) : subjectIds } : {}), ownerGeneration: options.owner.generation,
+      } } : {}), ...(options.codexChat?.hold ? { hold: options.codexChat.hold } : {}), ...(gh ? { subjectResourceIds: options.github ? options.github.repositories.map(r => r.resource.id) : subjectIds } : {}),
+      // The longest guest tool resolves the root, the path and its parents, then checks the file and reads it.
+      ...(options.codexChat?.assistant ? { guest: { resourceId: options.vm.resource.id, readsPerCall: 6 } } : {}), ownerGeneration: options.owner.generation,
       ...(options.recipients ? { namedRecipients: (text: string) => options.recipients!.named(text, options.google?.recipients() ?? []), onApproved: (action: import('./policy').PreparedAction) => options.recipients!.remember(action) } : {}),
       ...(bots ? { bots: (() => {
         // A Bot's own route also carries its interpretation send. A missing explicit pin never selects the default.
