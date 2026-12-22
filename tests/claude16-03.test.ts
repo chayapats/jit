@@ -6,6 +6,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { s15DefaultPolicy, s15PolicyProvider } from "../src/s15/policy/defaults";
 import { assistantRoutes } from "../src/s16/assistant/account";
 import { claudePolicy, claudeRoutes } from "../src/s16/assistant/claude";
+import { claudeAccountView } from "../src/s16/client/claude-account";
 import { loadClaudeSdk } from "../src/s16/harness/claude-sdk";
 import { scriptedClaude } from "./fixtures/claude-account";
 import { claudeChat, opus, sol, sonnet, type ClaudeChat } from "./fixtures/claude-chat";
@@ -40,6 +41,17 @@ async function settle(f: ClaudeChat, id: string) {
 }
 const reached = async (check: () => boolean) => { for (let i = 0; i < 600 && !check(); i++) await Bun.sleep(5); expect(check()).toBe(true); };
 const policyOf = (f: ClaudeChat) => f.service.policy.owner.current(f.owner())!;
+
+test("the running service gives the owner Anthropic's sign-in link once", async () => {
+  const f = await start(), started = await f.press("start");
+  expect(claudeAccountView(await started.json(), true)).toMatchObject({ state: "pending", signInUrl: expect.stringMatching(/^https:\/\/claude\.ai\//) });
+  // Reading the card again never shows the link.
+  expect(await f.card()).toEqual({ state: "pending", email: null, revision: expect.any(String) });
+  expect(JSON.stringify(await f.read("bootstrap"))).not.toContain("claude.ai");
+  const connected = await (await f.press("code", { code: "good#state" })).json();
+  expect(connected).toMatchObject({ state: "connected", chat: false });
+  expect(connected).not.toHaveProperty("signInUrl");
+});
 
 test("one press names Anthropic in the standing rules, and nothing goes there before it", async () => {
   const f = await start();
@@ -145,6 +157,29 @@ test("Claude needs the workspace that the owner enabled for Codex", async () => 
   const refused = await f.press("enableChat");
   expect([refused.status, await refused.json()]).toEqual([409, { error: "workspace_required" }]);
   expect(await f.card()).toMatchObject({ state: "connected", chat: false });
+}, 30000);
+
+test("the owner can connect and use Claude while the ChatGPT plan is used up, and both work after its reset", async () => {
+  const f = await start();
+  f.state.quota = true;
+  await f.restart();
+  expect((await f.read("codex-account")).state).toBe("quota");
+  expect(await f.enable()).toMatchObject({ state: "connected", chat: true });
+  const { harnessChat } = (await f.read("bootstrap")).capabilities;
+  expect(harnessChat).toMatchObject({ workspace: true });
+  expect(harnessChat).not.toHaveProperty("choices");
+  expect(await chat(f, "Hello Claude", "claude", opus)).toMatchObject({ state: "done", choice: opus });
+  // ChatGPT work waits. Nothing moves it to Claude.
+  const sent = f.turns().length;
+  expect(await chat(f, "Hello ChatGPT", "held", sol, { reviewed: "codex" })).toMatchObject({ state: "needs_you", result: null });
+  expect([f.state.turns, f.turns().length]).toEqual([0, sent]);
+  f.state.quota = false;
+  const act = async (action: string) => (await f.request("codex-account", { action, revision: (await f.read("codex-account")).revision })).json();
+  expect(await act("refresh")).toMatchObject({ state: "review" });
+  expect(await act("enableWorkspace")).toMatchObject({ state: "connected", workspace: true });
+  expect(await chat(f, "Hello again", "codex", sol, { reviewed: "codex" })).toMatchObject({ state: "done", choice: sol });
+  expect(await chat(f, "And you?", "after", opus, { reviewed: "claude" })).toMatchObject({ state: "done", choice: opus });
+  expect(f.turns().length).toBeGreaterThan(sent);
 }, 30000);
 
 test("an earlier conversation goes to another company only after the owner reviews that", async () => {

@@ -42,7 +42,7 @@ Anthropic's own documentation supports this reading. The Consumer Terms allow au
 
 ## What the published terms say
 
-Read 2026-12-22. Recheck at the live gate. This is an engineering reading, not legal advice.
+Read 2026-12-22 and again before the live check on the same day, with no change. Recheck before a release that changes this lane. This is an engineering reading, not legal advice.
 
 | Source | Relevant statement | Consequence for Jit |
 | --- | --- | --- |
@@ -56,10 +56,10 @@ Read 2026-12-22. Recheck at the live gate. This is an engineering reading, not l
 | Automatic: [GitHub Actions](https://code.claude.com/docs/en/github-actions) | A `schedule` trigger can run Claude Code with a subscription token. | A scheduler outside Claude Code may start it. |
 | [Agent SDK on a plan](https://support.claude.com/en/articles/15036540-use-the-claude-agent-sdk-with-your-claude-plan) | With a plan sign-in, the Agent SDK, `claude -p` "and third-party app usage still draw from your subscription limits". | The SDK and third-party apps work on a plan today. That can change. |
 | [Agent SDK overview](https://code.claude.com/docs/en/agent-sdk/overview) | Without prior approval, a product may not offer claude.ai login or rate limits, "including agents built on the Claude Agent SDK". | See the residual below. |
-| [Plan sign-in](https://support.claude.com/en/articles/13189465-log-in-to-your-claude-account) | API keys are preferred for third-party tools, open source included. A tool may not misrepresent its identity. | Send the documented client identifier `jit/0.1.0`. Never imitate another client. |
+| [Plan sign-in](https://support.claude.com/en/articles/13189465-log-in-to-your-claude-account) | API keys are preferred for third-party tools, open source included. Anthropic "may at its discretion allow paid subscribers who have enabled usage credits to use certain third-party tools", and may draw that use from usage credits. A tool may not misrepresent its identity or "route third-party traffic against subscription limits". | Send the documented client identifier `jit/0.1.0`. Never imitate another client. With usage credits off, the expected worst case is a refusal, not a charge. |
 | [API credits for subscribers](https://platform.claude.com/docs/en/about-claude/api-credits-for-subscribers) | Included monthly credits need no payment method, and requests stop at zero. | The later option adds no cost if no credits are purchased. |
 
-**Residual that the owner accepted.** T3 Code describes its method as compliant. That is T3's reading, not a statement from Anthropic, and the MIT License covers T3's source only. The hosting language above supports the method. The same page and the SDK overview leave room for a stricter reading of a product that shows the sign-in link and passes on the code. The statements on automatic use describe Anthropic's own schedulers, CI and scripts. None of them names a third-party scheduler. Anthropic can enforce its reading without notice, so a sign-in can stop working. Jit then holds the work and says so. A written answer from Anthropic would close this question.
+**Residual that the owner accepted.** T3 Code describes its method as compliant. That is T3's reading, not a statement from Anthropic, and the MIT License covers T3's source only. The hosting language above supports the method. The same page, the SDK overview and the plan sign-in article leave room for a stricter reading of a product that shows the sign-in link and passes on the code. The statements on automatic use describe Anthropic's own schedulers, CI and scripts. None of them names a third-party scheduler. Anthropic can enforce its reading without notice, so a sign-in can stop working. Jit then holds the work and says so. A written answer from Anthropic would close this question.
 
 ## Boundary
 
@@ -205,5 +205,7 @@ For the choice of Claude, one contract suite runs the same session cases against
 The launcher tests start the real sandbox on Linux x64 in CI, with a compiled stand-in for Claude Code. An opt-in test does the same with the real 2.1.348 binary and no internet access: it installs the pair, reports no account and offers a sign-in link.
 
 On 2026-12-22 a disposable Linux x64 environment (emulated on arm64) ran the installed service with the real Claude Code and Codex. The installer command in the operations guide produced a file with the pinned SHA-256 at the documented path. The owner route offered a `claude.ai` link, which was not in the service log or in stored state. A restart during sign-in left no process. An update and a rollback between two releases kept Claude available. That was before the owner could enable Claude for work. A changed executable turned Claude off while Codex and the service stayed healthy.
+
+The first check on the installed host found that the running service dropped the sign-in link after CLAUDE16-03 joined both providers, so the owner could not sign in. The earlier tests read the link from the account service, or skipped it. The composed test and the browser test now require it. They also cover an owner who connects Claude while the ChatGPT plan is used up.
 
 Not verified: a real sign-in, a real plan limit report and a model answer from Anthropic. No step used the owner's account. No chat, routine or group has run on Claude outside the scripted tests.
