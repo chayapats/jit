@@ -43,7 +43,7 @@ export interface ClientCapabilities {
   /** H16-04 protected settings. Separate from model routes and conversations. */
   codexAccount?: { available: true; state?: import("./codex-account").CodexAccountState };
   /** CLAUDE16-02 protected settings. Present only when the owner set up Claude Code on this host. */
-  claudeAccount?: { available: true; state: import("./claude-account").ClaudeAccountState };
+  claudeAccount?: { available: true; state: import("./claude-account").ClaudeAccountState; choices?: import("./chat-models").ChatModel[] };
   /** MODEL16-01: configured routes and recorded work usage; reads never start provider work. */
   models?: { available: true; contract: "s16-client-models/v1" };
   /** BROW16-01B protected sign-in/control, separate from the working computer's desktop. */

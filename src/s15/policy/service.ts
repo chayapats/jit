@@ -97,22 +97,30 @@ export function openPolicyService(options: T.PolicyOptions): T.S15PolicyService 
    * of its resources is dropped when all of its adapters are resource-bound (each of their actions names at least one
    * resource of the rule, so it can never act for this work), and everything else, including this Bot's own memberships
    * and every rule touching the work's resources, must be identical. An unchanged reinstall is not exempt.
+   * CLAUDE16-03 (ADR 0150): a model selection that a pinned work can never use is dropped in the same way, so enabling
+   * another provider does not end running work.
    */
   function sameForWork(w: T.WorkAuthority, p: T.StandingPolicy): boolean {
     if (w.policyRevision >= p.revision || p.revision - w.policyRevision > 256 || w.ownerGeneration !== p.ownerGeneration) return false;
     const resources = new Set(w.request.resources.map(r => r.id)), recipients = new Set(w.request.recipients.map(r => r.id));
+    const pin = w.request.selectionPin, usable = (list: T.Selection[]) => pin ? list.filter(s => v.equal(s, pin)) : list;
     const view = (x: T.StandingPolicy) => { const own = (refs: T.Ref[]) => refs.filter(r => r.id === w.request.bot.id);
       const used = (refs: T.Ref[]) => refs.filter(r => resources.has(r.id)), reached = (refs: T.Ref[]) => refs.filter(r => recipients.has(r.id));
-      return v.canonical({ ...x, revision: 0, bots: own(x.bots), resources: used(x.resources), recipients: reached(x.recipients),
+      return v.canonical({ ...x, revision: 0, bots: own(x.bots), resources: used(x.resources), recipients: reached(x.recipients), selections: usable(x.selections),
         rules: x.rules.filter(r => !(r.resources.length && !used(r.resources).length && r.adapters.length && r.adapters.every(a => resourceBoundAdapters.has(a))))
-          .map(r => ({ ...r, bots: own(r.bots), resources: used(r.resources), recipients: reached(r.recipients) })) }); };
-    let previous = parse<T.StandingPolicy>(ledger.get('SELECT json FROM policies WHERE revision=?', w.policyRevision));
-    if (!previous || w.policyHash !== v.digest('s15.policy.v1', previous)) return false;
-    // Every step from the work's revision to the current one must be exempt: one non-exempt revision in between
-    // (a reinstall or any other change) made the work stale for good, whatever later revisions look like.
-    for (let revision = w.policyRevision + 1; revision <= p.revision; revision++) {
-      const next = revision === p.revision ? p : parse<T.StandingPolicy>(ledger.get('SELECT json FROM policies WHERE revision=?', revision));
-      if (!next || next.ownerGeneration !== w.ownerGeneration) return false;
+          .map(r => ({ ...r, bots: own(r.bots), resources: used(r.resources), recipients: reached(r.recipients), selections: usable(r.selections) })) }); };
+    const installed = parse<T.StandingPolicy>(ledger.get('SELECT json FROM policies WHERE revision=?', w.policyRevision));
+    return !!installed && w.policyHash === v.digest('s15.policy.v1', installed) && exempt(installed, p, view);
+  }
+  /**
+   * Every step from one revision to the current one must be exempt: one non-exempt revision in between (a reinstall or
+   * any other change) ends the earlier scope for good, whatever later revisions look like.
+   */
+  function exempt(from: T.StandingPolicy, to: T.StandingPolicy, view: (policy: T.StandingPolicy) => string): boolean {
+    let previous = from;
+    for (let revision = from.revision + 1; revision <= to.revision; revision++) {
+      const next = revision === to.revision ? to : parse<T.StandingPolicy>(ledger.get('SELECT json FROM policies WHERE revision=?', revision));
+      if (!next || next.ownerGeneration !== from.ownerGeneration) return false;
       // An owner's reinstall of the same rules still starts fresh: only membership this work does not use is exempt.
       if (v.canonical({ ...previous, revision: 0 }) === v.canonical({ ...next, revision: 0 }) || view(previous) !== view(next)) return false;
       previous = next;
@@ -701,6 +709,12 @@ export function openPolicyService(options: T.PolicyOptions): T.S15PolicyService 
     usage() { return tx(() => ({ charged: clone(ledger.meta<T.BudgetVector>('charged')!), unsettled: unsettled() })); },
     reservations(workId) { return tx(() => { if (workId !== undefined) v.id(workId); return ledger.all<{ json: string }>('SELECT json FROM reservations').map(row => JSON.parse(row.json) as T.Reservation).filter(row => workId === undefined || row.workId === workId).map(clone); }); },
     maintenanceSource: () => ledger.db,
+    modelProvidersOnly(revision, providers) { return tx(() => {
+      v.nat(revision, true); const p = policyCurrent(), from = parse<T.StandingPolicy>(ledger.get('SELECT json FROM policies WHERE revision=?', revision));
+      if (!from || p.revision - revision > 256 || from.ownerGeneration !== p.ownerGeneration) return false;
+      const recipients = (list: T.Ref[]) => list.filter(r => !providers.some(x => v.equal(x.recipient, r))), selections = (list: T.Selection[]) => list.filter(s => !providers.some(x => v.equal(x.route, s.route)));
+      return exempt(from, p, x => v.canonical({ ...x, revision: 0, recipients: recipients(x.recipients), selections: selections(x.selections), rules: x.rules.map(r => ({ ...r, recipients: recipients(r.recipients), selections: selections(r.selections) })) }));
+    }); },
     subscriptionLimits() { return tx(() => clone(subscriptionBounds)); },
     close() { if (!closed) { closed = true; ledger.db.close(); } },
   };

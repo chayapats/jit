@@ -94,7 +94,7 @@ export class JitClient {
         Object.keys(account).some(key => key !== "available" && key !== "state"))) return invalid();
     const claude = data.capabilities.claudeAccount;
     if (claude !== undefined && (!record(claude) || claude.available !== true || !claudeStates.some(state => state === claude.state) ||
-        Object.keys(claude).length !== 2)) return invalid();
+        "choices" in claude && !chatModels(claude.choices) || Object.keys(claude).some(key => !["available", "state", "choices"].includes(key)))) return invalid();
     if (data.capabilities.dataExport !== undefined) {
       const capability = data.capabilities.dataExport;
       if (!record(capability) || capability.available !== true || capability.contract !== 's16-owner-export/v1' || !Array.isArray(capability.sections) || !capability.sections.length || new Set(capability.sections).size !== capability.sections.length || !capability.sections.every(section => ownerExportSections.some(known => known === section)) || !record(capability.limits) || Object.keys(capability.limits).length !== Object.keys(ownerExportLimits).length || !Object.entries(ownerExportLimits).every(([key, value]) => (capability.limits as Record<string, unknown>)[key] === value)) return invalid();
@@ -194,8 +194,8 @@ export class JitClient {
 
   async models(signal?: AbortSignal): Promise<ClientModelsView> {
     const data = await this.call("/models", "GET", undefined, signal);
-    if (!record(data) || data.contract !== "s16-client-models/v1" || !Array.isArray(data.routes) || data.routes.length > 64 || !record(data.budget) || !Array.isArray(data.budget.ceilings)) return invalid();
-    for (const route of data.routes) if (!record(route) || !modelChoice(route.selection) || !["codex", "grok"].includes(String(route.provider)) || typeof route.modelId !== "string" || typeof route.approved !== "boolean" || !modelRef(route.account) || !modelRef(route.billing) || !modelRef(route.recipient) || !["subscription", "metered"].includes(String(route.charge)) || !["available", "unavailable", "quota"].includes(String(route.availability)) || route.holdCode !== null && typeof route.holdCode !== "string") return invalid();
+    if (!record(data) || data.contract !== "s16-client-models/v1" || !Array.isArray(data.routes) || data.routes.length > 128 || !record(data.budget) || !Array.isArray(data.budget.ceilings)) return invalid();
+    for (const route of data.routes) if (!record(route) || !modelChoice(route.selection) || !["codex", "grok", "claude"].includes(String(route.provider)) || typeof route.modelId !== "string" || typeof route.approved !== "boolean" || !modelRef(route.account) || !modelRef(route.billing) || !modelRef(route.recipient) || !["subscription", "metered"].includes(String(route.charge)) || !["available", "unavailable", "quota"].includes(String(route.availability)) || route.holdCode !== null && typeof route.holdCode !== "string") return invalid();
     for (const ceiling of data.budget.ceilings) if (!record(ceiling) || typeof ceiling.dimension !== "string" || !quantity(ceiling.charged) || !quantity(ceiling.measured) || !quantity(ceiling.ceiling) || typeof ceiling.unknown !== "boolean") return invalid();
     const limits = data.budget.subscriptionLimits;
     if (limits !== null && (!record(limits) || !count(limits.concurrency) || !record(limits.perWork) || ![limits.perWork.calls, limits.perWork.steps, limits.perWork.activeMs].every(count))) return invalid();

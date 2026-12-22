@@ -20,13 +20,14 @@ export function command(value: unknown): asserts value is ConversationCommand {
   canonical(value);
   exact(value, Object.keys(value && typeof value === "object" ? value : {}));
   const files = value.contract === "s16-conversation/v2", selected = value.contract === "s16-selected-chat/v1";
-  exact(value, ["contract", "requestId", "conversationId", "text", "continuation", ...(files ? ["files", ...("choice" in value ? ["choice"] : [])] : selected ? ["choice", ...("web" in value ? ["web"] : [])] : [])]);
+  exact(value, ["contract", "requestId", "conversationId", "text", "continuation", ...("reviewed" in value ? ["reviewed"] : []), ...(files ? ["files", ...("choice" in value ? ["choice"] : [])] : selected ? ["choice", ...("web" in value ? ["web"] : [])] : [])]);
   if (selected && "web" in value && value.web !== "public-query/v1") throw new AppError("invalid_body");
   if (selected || files && "choice" in value) {
     exact(value.choice, ["model", "effort"]);
     if (value.continuation !== null || !chatModels([{ model: value.choice.model, efforts: [value.choice.effort] }])) throw new AppError("invalid_body");
   }
   if (!selected && !files && value.contract !== "s15-conversation/v1") throw new AppError("invalid_contract");
+  if ("reviewed" in value && value.reviewed !== "codex" && value.reviewed !== "claude") throw new AppError("invalid_body");
   identity(value.requestId); identity(value.conversationId);
   if (!files || value.text !== "") content(value.text);
   if (files) {

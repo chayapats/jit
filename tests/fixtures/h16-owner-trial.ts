@@ -169,7 +169,7 @@ export async function trialFixture(origin = "http://localhost:3099", reader?: im
         verifyOwner: p => p === proof ? { id: "owner", generation: state.generation, expiresAt: Date.now() + 3600000 } : null,
         generation: () => state.generation, verifyCsrf(expected, actual) { if (expected !== actual) throw new AppError("csrf_rejected", 403); } },
       catalogs, conversation: config.conversation, model: { limits: config.modelLimits, registry: { list: () => [], current: () => null, pins: trial.chat.registry.pins } },
-      disclosure: trialDisclosure(config.disclosure!, route, catalogs, undefined, trial.approvals),
+      disclosure: trialDisclosure(config.disclosure!, route, [], catalogs, undefined, trial.approvals),
       codexAccount: trial.account, codexChat: trial.chat, proposedPolicy: null, ...(reader ? { defaultPolicy: { concurrency: 2 } } : {}),
       subscriptionModels: s15SubscriptionModels(trial.chat.registry.list, state.assistant ? 2 : 1), team: { maxConcurrentOperations: 1, retention: work => state.retain ? { kind: "bot", botId: work.request.bot.id, origin: "s15" } : null },
       files: { memory: true, ...(parserRuntime ? { parserRuntime, imageProbes: [] } : {}) }, bots: {}, skills: {},

@@ -4,7 +4,7 @@ import { chromium, webkit, type Page } from "playwright-core";
 import { AppError } from "../src/errors";
 import { dictionaries, type Locale, type MessageKey } from "../src/i18n";
 import { claudeStates, type ClaudeAccountView } from "../src/s16/client/claude-account";
-import type { ClaudeAccount } from "../src/s16/harness/claude-account";
+import type { ClaudeSettings } from "../src/s16/harness/claude-account";
 import { createS16ClientHandler } from "../src/s16/http";
 import { createS16WebHandler } from "../src/s16/web/handler";
 import { chatFixture } from "./fixtures/h16-chat";
@@ -22,7 +22,7 @@ for (const [name, engine, executablePath] of [["Chromium", chromium, process.env
     const server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: request => serve(request) }), origin = server.url.origin;
     let serve: (request: Request) => Promise<Response> = async () => new Response(null, { status: 503 });
     try {
-      const claudeAccount: ClaudeAccount = { view: () => account, close: async () => {}, connection() { throw new Error("no provider"); },
+      const claudeAccount: ClaudeSettings = { view: () => account,
         async command(input, guard) {
           guard();
           const { action, revision, code } = input as { action: string; revision: string; code?: string };

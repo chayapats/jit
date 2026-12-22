@@ -50,6 +50,8 @@ export const s15DefaultRuleClasses: readonly ActionClass[] = Object.freeze(['ord
  * publication and merge after required checks no longer do (a production consequence still does).
  */
 export const s15HeldClasses: readonly ActionClass[] = Object.freeze(['communication', 'production', 'financial', 'disclosure', 'new_egress', 'major_change']);
+/** Rule id of the ordinary default rule. */
+export const s15DefaultRuleId = 'owner_requested_work';
 /** Rule ids of the AUTH16-01 product defaults (contract revision 3). */
 export const s16DefaultRuleIds = Object.freeze({ namedSends: 'owner_named_sends', github: 'github_after_checks', sources: 'connected_sources' });
 /** GitHub operations the product default publishes or merges without approval once its evidence holds. */
@@ -82,7 +84,7 @@ export function s15DefaultPolicy(input: {
   const purposes = [structuredClone(s15DefaultRefs.work), structuredClone(s15DefaultRefs.interpretation)];
   const bots = unique([input.bot, ...(input.extraBots ?? [])]).map(b => structuredClone(b));
   const workResources = unique(work.map(r => structuredClone(r.ref))), workRecipients = recipients.filter(r => !sourceRecipients.some(s => s.id === r.id));
-  const ordinary: Rule = { id: 'owner_requested_work', mode: 'ordinary', purposes: [structuredClone(s15DefaultRefs.work)], bots: bots.map(b => structuredClone(b)), resources: workResources, recipients: workRecipients, selections,
+  const ordinary: Rule = { id: s15DefaultRuleId, mode: 'ordinary', purposes: [structuredClone(s15DefaultRefs.work)], bots: bots.map(b => structuredClone(b)), resources: workResources, recipients: workRecipients, selections,
     adapters: adapters.length ? adapters : ['working_vm'], operations: operations.length ? operations : ['vm_write'], classes: [...s15DefaultRuleClasses], expiresAt, recurrence: null };
   // AUTH16-01 (S16-D07 b, d): owner-named sends and GitHub work after required checks run without approval.
   const named: Rule = { ...structuredClone(ordinary), id: s16DefaultRuleIds.namedSends, mode: 'owner_named_send', recipients: workRecipients.map(r => structuredClone(r)), classes: ['ordinary_edit', 'communication'] };
@@ -102,6 +104,24 @@ export function s15DefaultPolicy(input: {
     if (kept) policy.rules.push(structuredClone(rule));
   }
   return policy;
+}
+
+/**
+ * CLAUDE16-03 (ADR 0150): the same standing rules with (or without) one further model provider that the owner enabled.
+ * The result is exactly what `s15DefaultPolicy` builds when that provider's routes follow the installed ones. Nothing
+ * else changes: not the expiry, the budget, another recipient or a rule that the owner installed separately.
+ */
+export function s15PolicyProvider(policy: PolicyInput, provider: { recipient: Ref; selections: readonly Selection[] }, included: boolean): PolicyInput {
+  const next = structuredClone(policy), base = policy.recipients[0], ids = new Set<string>([s15DefaultRuleId, ...Object.values(s16DefaultRuleIds)]);
+  const selections = (list: Selection[]) => [...list.filter(s => !provider.selections.some(own => equal(own.route, s.route))), ...(included ? structuredClone(provider.selections) : [])];
+  const recipients = (list: Ref[]) => {
+    const rest = list.filter(r => r.id !== provider.recipient.id);
+    return included && base && rest.some(r => equal(r, base)) ? [rest[0]!, structuredClone(provider.recipient), ...rest.slice(1)] : rest;
+  };
+  next.selections = selections(next.selections);
+  next.recipients = recipients(next.recipients);
+  for (const rule of next.rules) if (ids.has(rule.id)) { rule.selections = selections(rule.selections); rule.recipients = recipients(rule.recipients); }
+  return next;
 }
 
 /** True when the proposal needs the owner's finite budget: any selected route is metered. */

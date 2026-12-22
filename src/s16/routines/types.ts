@@ -1,4 +1,5 @@
 import type { ConversationOwnerRow, ConversationReceipt, ConversationRoutinePin } from "../../s15/conversation";
+import type { ChatChoice, ChatModel } from "../client/chat-models";
 import type { FileArtifact, FileArtifactInputCommand, FileReference, FileUpload } from "../files/types";
 import type { RoutineInstant, RoutineRecurrence, RoutineResolution } from "./schedule";
 
@@ -16,7 +17,11 @@ export interface RoutineDraft {
   misfire: "coalesce" | "skip"; quiet: boolean;
   limits: { maxRuns: number; endsAt: number };
   scope: RoutineScope;
+  /** The model that the owner chose for this routine. Absent, it runs on the default model of Jit's main provider. */
+  choice?: ChatChoice;
 }
+/** Holds that only the owner can end. A used-up limit ends by itself, and an outage is checked again in the background. */
+export const ownerHolds: readonly string[] = ["route_needs_login", "harness_billing_unproven", "recipient_approval_required"];
 /** Server-computed review sheet. Saving requires this exact hash; it never stores or grants anything. */
 export interface RoutineProposal {
   /** Present when confirming also authorizes the clock to claim future instants. */
@@ -33,6 +38,8 @@ export interface RoutineOptions {
   policyRevision: number | null; policyExpiresAt: number | null;
   purposes: RoutineCatalogEntry[]; resources: RoutineCatalogEntry[];
   defaults: RoutineScope | null;
+  /** Models that the standing rules allow. */
+  models?: ChatModel[];
   limits: { maxRuns: number; maxDays: number; intervalMinutes: { min: number; max: number }; nameBytes: number; instructionBytes: number };
 }
 /** Durable routine lifecycle. `ended` is terminal like `stopped`, and records why it ended. */
@@ -63,6 +70,8 @@ export interface RoutineOccurrence {
   /** Automated starts record their own authority, never a synthetic owner command. */
   start?: { commandId: string; revision: number } | { schedule: string; dueAt: number; revision: number } | { reaction: string; revision: number };
   acknowledged: boolean; notified: boolean;
+  /** When a pending occurrence waits for a used-up limit: the reported reset time. */
+  heldUntil?: number;
 }
 /** Diagnostic counters for one source. Refusals before a valid signature write nothing and are not counted. */
 export interface RoutineSourceStats { accepted: number; coalesced: number; duplicates: number; ignored: number; refused: number; lastAt: number | null; lastOutcome: string | null }
@@ -80,7 +89,7 @@ export interface RoutineSourceView extends RoutineSource { path: string | null; 
 export interface RoutineFeedView { contract: "s16-routine-feed/v1"; enabled: boolean; names: boolean; revision: number; updatedAt: number | null }
 /** List row with derived display state; reading it starts nothing. */
 export interface RoutineSummary {
-  routine: Routine; display: "active" | "running" | "waiting_for_you" | "blocked" | "paused" | "stopped" | "ended";
+  routine: Routine; display: "active" | "running" | "waiting_for_you" | "held" | "blocked" | "paused" | "stopped" | "ended";
   next: RoutineInstant | null; remainingRuns: number; last: RoutineOccurrence | null; sources: number;
 }
 export interface RoutineList { contract: "s16-client-routines/v1"; routines: RoutineSummary[]; attention: number; feed: RoutineFeedView }
@@ -102,7 +111,10 @@ export interface RoutineServiceOptions<Actor> {
   /** Background owner authority for exactly this snapshot, or null when the owner generation changed. */
   owner(snapshot: { ownerId: string; generation: number }): Actor | null;
   /** Live standing policy choices; null when no usable policy is installed. */
-  catalog(actor: Actor): { policyRevision: number; policyExpiresAt: number; purposes: RoutineCatalogEntry[]; resources: RoutineCatalogEntry[]; defaults: RoutineScope | null } | null;
+  catalog(actor: Actor): { policyRevision: number; policyExpiresAt: number; purposes: RoutineCatalogEntry[]; resources: RoutineCatalogEntry[]; defaults: RoutineScope | null; models?: ChatModel[];
+    /** True when the rules have changed since that revision only in which model providers they name. */ sameScope?(revision: number): boolean } | null;
+  /** Checks the account of a chosen model before a run is spent. Null when it can start now. */
+  hold?(choice: ChatChoice): { code: string; resetsAt?: number } | null;
   conversation: {
     submitRoutine(actor: Actor, command: unknown, pin: ConversationRoutinePin): ConversationReceipt;
     row(actor: Actor, requestId: string): ConversationOwnerRow;

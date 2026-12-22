@@ -40,8 +40,9 @@ export function claudeLaunchAllowed(spec: ClaudeLaunch): boolean {
   if (["auth status --json", "auth login --claudeai", "auth logout"].some(args => isDeepStrictEqual(spec, { ...auth, args: args.split(" ") }))) return true;
   const value = (name: string) => spec.args.find(arg => arg.startsWith(`--${name}=`))?.slice(name.length + 3) ?? "";
   try {
-    return [[], ["any"]].some(tools => isDeepStrictEqual(spec, claudeTurnLaunch({ home, tools, model: value("model"),
-      effort: value("effort") as ClaudeEffort, maxTurns: Number(value("max-turns")) })));
+    const schema = value("json-schema") || undefined;
+    return [[], ["any"]].some(tools => !(schema && tools.length) && isDeepStrictEqual(spec, claudeTurnLaunch({ home, tools, model: value("model"),
+      effort: value("effort") as ClaudeEffort, maxTurns: Number(value("max-turns")), schema })));
   } catch { return false; }
 }
 

@@ -11,6 +11,8 @@ export interface ConversationTextCommand {
   conversationId: string;
   text: string;
   continuation: { requestId: string; revision: number } | null;
+  /** The model provider that the owner confirmed for this conversation's earlier messages, in the press that sent this one. */
+  reviewed?: "codex" | "claude";
 }
 /** Explicit file-bearing ingress. Only immutable ready receipts are accepted; bytes confer no authority. */
 export interface ConversationFileCommand extends Omit<ConversationTextCommand, "contract" | "continuation"> {
@@ -99,12 +101,12 @@ export interface ConversationAuthority {
 export interface ConversationPolicy<OwnerActor, WorkContext> {
   requireOwner(actor: OwnerActor): ConversationOwner;
   /** Preapproved inference-only scope, before any retrieval or tools. Missing finite authority holds. */
-  prepareInterpretation(actor: OwnerActor, request: ConversationCommand):
+  prepareInterpretation(actor: OwnerActor, request: ConversationCommand, /** A routine keeps the model of its own review. */ routine?: boolean):
     | { state: "admitted"; authority: ConversationAuthority; purposes: readonly string[]; resources: readonly string[] }
     | { state: "held"; code: string };
   /** Synchronous idempotent admission under current policy. Reads is a trusted accepted-image count
    * for capacity calculation, not model input, new permission or an override of the owner ceiling. */
-  admit(actor: OwnerActor, request: ConversationCommand, intent: ConversationIntent, reads?: { imageInputs: number; workingScreen?: boolean; /** AUTH16-01: true only for a live owner message (not a routine occurrence). */ ownerMessage?: boolean;
+  admit(actor: OwnerActor, request: ConversationCommand, intent: ConversationIntent, reads?: { imageInputs: number; workingScreen?: boolean; /** AUTH16-01: true only for a live owner message (not a routine occurrence). */ ownerMessage?: boolean; /** A routine keeps the model of its own review. */ routine?: boolean;
     /** DELEG16-01: the finite slice a delegated child was charged to its parent; it caps the child's own limits. */ delegation?: { modelCalls: number; toolCalls: number; /** A temporary worker's parent route. */ selection?: import("../policy").Selection } }):
     | { state: "admitted"; authority: ConversationAuthority }
     | { state: "held" | "proposed"; code: string };

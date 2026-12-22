@@ -2,11 +2,13 @@
 export interface ChatChoice { model: string; effort: string }
 export interface ChatModel { model: string; efforts: string[] }
 export const chatEfforts = ["low", "medium", "high", "xhigh", "max", "ultra"] as const;
-const name = /^gpt-\d+(?:\.\d+)?-(?:sol|astra|luna|terra)$/;
+const name = /^(?:gpt-\d+(?:\.\d+)?-(?:sol|astra|luna|terra)|claude-(?:opus|sonnet|haiku|fable)-\d+(?:-\d+)?)$/;
+/** The company that receives a message sent with this model. */
+export const claudeModel = (id: string) => id.startsWith("claude-");
 
 /** Accept only a closed, finite list projected from the protected catalog. */
 export function chatModels(value: unknown): value is ChatModel[] {
-  if (!Array.isArray(value) || !value.length || value.length > 16) return false;
+  if (!Array.isArray(value) || !value.length || value.length > 24) return false;
   let count = 0;
   const seen = new Set<string>();
   for (const item of value) {
@@ -17,11 +19,13 @@ export function chatModels(value: unknown): value is ChatModel[] {
     seen.add(item.model);
     count += item.efforts.length;
   }
-  return count <= 64;
+  return count <= 128;
 }
 
 /** A display label is never accepted as a route identifier. */
 export function modelName(id: string) {
+  const claude = /^claude-([a-z])([a-z]+)-(\d+)(?:-(\d+))?$/.exec(id);
+  if (claude) return `Claude ${claude[1]!.toUpperCase()}${claude[2]} ${claude[3]}${claude[4] ? "." + claude[4] : ""}`;
   return id.replace(/^gpt-/, "GPT-").replace(/-([a-z])([a-z]+)$/, (_, first, rest) => " " + first.toUpperCase() + rest);
 }
 

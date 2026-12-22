@@ -6,7 +6,7 @@ import type { ApprovedModelRoute } from "../../s15/model/types";
 import type { OwnerActor, OwnerPort, PolicyInput, Ref } from "../../s15/policy";
 import type { TeamService, TeamResource } from "../../s15/team";
 import type { PublicReader } from "./web";
-import { s15DefaultRefs, s15DefaultPolicy } from "../../s15/policy/defaults";
+import { s15DefaultRefs, s15DefaultPolicy, s15PolicyProvider } from "../../s15/policy/defaults";
 import { digest, equal, PolicyError } from "../../s15/policy/validation";
 import { chatEfforts, chatModels, type ChatModel } from "../client/chat-models";
 import { accountView, type CodexAccountView } from "../client/codex-account";
@@ -44,10 +44,14 @@ export function assistantRoutes(base: ApprovedModelRoute): ApprovedModelRoute[] 
   });
 }
 
-/** One disclosure destination per model. Recheck every field including the effort before resolving that destination. */
-export function assistantDisclosure(config: RuntimeDisclosureConfig, base: ApprovedModelRoute,
+/** The bounds of one owner request. Every provider gets the same ones. */
+export const workspaceBudget = { work: workspaceLimits, parent };
+
+/** One disclosure destination per model. Recheck every field including the effort before resolving that destination.
+ * `others` are the fixed rows of further providers. They follow the Codex rows, so earlier destination ids stay the same. */
+export function assistantDisclosure(config: RuntimeDisclosureConfig, base: ApprovedModelRoute, others: readonly ApprovedModelRoute[],
   catalogs: Parameters<typeof runtimeDisclosure>[2], githubRecipient?: Ref, approvals?: Parameters<typeof runtimeDisclosure>[5]) {
-  const registered = assistantRoutes(base);
+  const registered = [...assistantRoutes(base), ...others];
   const destinations = registered.filter(r => r.selection.effort === "low");
   const disclosure = runtimeDisclosure(config, destinations, catalogs, [], githubRecipient, approvals);
   return { ...disclosure, modelRoute(candidate: ApprovedModelRoute) {
@@ -110,6 +114,8 @@ export async function openAssistant(options: {
     reader: PublicReader; computer: Ref; team(): TeamService;
     skills?(): readonly import("../skills/types").SkillRecord[];
     identity?: { matches(binding: string): boolean; remember(binding: string): void };
+    /** The other provider that the owner may have added to the same rules. Codex renewal neither adds nor removes it. */
+    partner?: Parameters<typeof s15PolicyProvider>[1];
   };
 }) {
   const { host, account, db, installationId, now, generation } = options;
@@ -302,7 +308,10 @@ export async function openAssistant(options: {
       const reviewed = offer;
       requireCurrent(reviewed && input.revision === reviewed.revision && eligible(reviewed) && view(true).revision === input.revision);
       const owner = options.owner(), principal = actor as OwnerActor;
-      const previous = owner.current(principal);
+      const previous = owner.current(principal), partner = assistant?.partner;
+      const alone = (policy: PolicyInput) => partner ? s15PolicyProvider(policy, partner, false) : policy;
+      const joined = !!previous && !!partner && previous.recipients.some(r => equal(r, partner.recipient));
+      const carried = (policy: PolicyInput) => joined ? s15PolicyProvider(policy, partner!, true) : policy;
       // A Bot explicitly added under these rules stays registered across a provider renewal.
       // A restricted Bot, non-default rule or extra destination still requires separate policy review.
       const extraBots = assistant && previous ? previous.bots.filter(bot => !equal(bot, options.bot)) : [];
@@ -325,7 +334,7 @@ export async function openAssistant(options: {
         return { ...proposed, resources: [...proposed.resources, ...skills] };
       };
       if (previous) {
-        const { contract, ownerGeneration, revision, ...prior } = previous;
+        const { contract, ownerGeneration, revision, ...standing } = previous, prior = alone(standing);
         requireCurrent(ownerGeneration === generation() && (equal({ ...prior, selections: [] }, { ...workspacePolicy(previous.expiresAt), selections: [] }) ||
           !!assistant && equal({ ...prior, selections: [] }, { ...policyFor(previous.expiresAt, reviewed.choices, false), selections: [] })) &&
           prior.selections.every(selection => registered.some(r => equal(r.selection, selection))));
@@ -345,7 +354,7 @@ export async function openAssistant(options: {
           try { owner.current(principal, { requireUsable: true }); }
           catch (error) { requireCurrent(error instanceof PolicyError && error.code === "expired"); }
         }
-        const proposed = workspacePolicy(expiresAt);
+        const proposed = carried(workspacePolicy(expiresAt));
         if (workspace && assistant) {
           // Never revive a disabled resource or overwrite a narrower Bot restriction. A registration
           // has no execution power on its own. Only a current policy and a matching grant can run work.
@@ -359,7 +368,7 @@ export async function openAssistant(options: {
         // identity and full live scope can it retain the revision that protects file history.
         const identity = binding(reviewed, !!assistant);
         const unchanged = previous && previous.expiresAt > now() && assistant?.identity?.matches(identity) &&
-          equal(previous, { ...workspacePolicy(previous.expiresAt), contract: previous.contract,
+          equal(previous, { ...carried(workspacePolicy(previous.expiresAt)), contract: previous.contract,
             revision: previous.revision, ownerGeneration: generation() });
         const standing = unchanged ? previous : owner.install(principal, receiptId, previous?.revision ?? 0, proposed);
         guard();

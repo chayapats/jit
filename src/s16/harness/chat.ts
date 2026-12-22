@@ -16,7 +16,7 @@ import type { ConversationPolicyWork } from "../../s15/conversation/policy-port"
 import type { ConversationHarness, ConversationTool, HarnessCheck } from "../../s15/conversation/types";
 import { content } from "../../s15/conversation/validation";
 import type { ApprovedModelRegistry, ApprovedModelRoute } from "../../s15/model/types";
-import type { WorkAuthority, WorkPort } from "../../s15/policy";
+import type { Selection, WorkAuthority, WorkPort } from "../../s15/policy";
 import { digest, equal, PolicyError } from "../../s15/policy/validation";
 import type { CodexAccount } from "./account";
 import type { CodexLoginHost } from "./account-protocol";
@@ -29,6 +29,9 @@ import { researchInstruction } from "./research";
 
 type Input = Parameters<ConversationHarness<ConversationPolicyWork>["run"]>[0];
 
+/** Why a model cannot start work now, and when a used-up limit resets. */
+export interface ModelHold { code: string; resetsAt?: number }
+
 /** Protected service configuration. No installed launcher or automatic budget adoption is supplied here. */
 export interface CodexChatHost {
   /** Approved identity and disclosure metadata, independent of the MODEL execution registry. */
@@ -39,6 +42,10 @@ export interface CodexChatHost {
   assistant?: { reader: PublicReader; fileResource: string; workspaceReady(): boolean };
   /** Match an existing owner receipt to the exact eligible account, selection and work. */
   current(work: WorkAuthority, binding: { instanceId: string; revision: string; route: ApprovedModelRoute }): HarnessAdoption | null;
+  /** What stops this choice now, for a provider that names it. Null leaves the ordinary checks to decide. */
+  hold?(selection: Selection): ModelHold | null;
+  /** The same answer before automatic work spends a run, from a recent account report. */
+  preflight?(selection: Selection): ModelHold | null;
   /** An explicitly adopted per-attempt ceiling for repository work, including repairs. */
   coding?: { limit: HarnessLimits };
   /** Separate ceilings for the parent, an isolated analyst and a helper borrowing approved reads. */
