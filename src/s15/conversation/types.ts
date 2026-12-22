@@ -306,7 +306,7 @@ export interface ConversationHarness<WorkContext> {
     guard(payload: string): void;
     /** Waits while the owner holds this work. Await it before a provider turn starts. */
     resume?(): Promise<void>;
-    transportEvent?(event: import("../../s16/harness/codex").TransportEvent): void;
+    transportEvent?(event: import("../../s16/harness/session").TransportEvent): void;
     stage?(value: HarnessStage, retry?: boolean): void;
     computerSelection?: true;
     previousPin?: string | undefined;
