@@ -333,6 +333,7 @@ export function openCodexChat(options: {
     }
     routineGuard();
     const catalog = tools?.definitions.map(({ name, description, inputSchema }) => ({ name, description, inputSchema }));
+    const provider = providerFor(host.registry.current(work.authority.request.selection));
     // No provider, account, chat history or memory field enters the public reader.
     const readPublic = async () => {
       input.guard(request.command.text);
@@ -343,7 +344,11 @@ export function openCodexChat(options: {
       if (result && !result.length && (!web || lookupPlan(request.command.text)?.kind === "gold")) throw new AppError("public_search_unavailable");
       return result;
     };
-    if (direct) input.stage?.("sources");
+    if (direct) {
+      // The public read below already needs the bound account, which may still be confirmed after a restart.
+      await provider?.refresh(() => input.guard(request.command.text));
+      input.stage?.("sources");
+    }
     const sources = direct ? (await readPublic() ?? (web ? [] : null)) : null;
     const quote = help !== "requested" && help !== "ongoing" && sources?.[0] ? quoteAnswer(request.command.text, sources[0]) : null;
     const local = request.research?.desktop && tools?.research?.localDesktop;
@@ -387,7 +392,6 @@ export function openCodexChat(options: {
     // plus bounded context. Earlier text grants, assignments and probes keep their own limits.
     const promptBytes = (input.computerSelection || direct || request.research?.desktop || request.research?.workspace) && host.assistant?.workspaceReady() ? 24576 : 8192;
     const readLimit = borrowing ? Math.min(host.delegation!.reader!.tools, authority.limits.toolCalls) : undefined;
-    const provider = providerFor(host.registry.current(work.authority.request.selection));
     const text = prompt(input, request.phase === "interpretation" && !request.githubTarget ?
       options.capabilities?.(request.interpretation!.resources) : undefined,
       request.phase === "work" ? options.profile?.(work.authority.request.bot.id) : undefined, sources, direct ? options.now() : undefined, promptBytes, readLimit, provider?.codeMode);

@@ -53,6 +53,8 @@ export function openClaudeChat(options: {
   function hold({ modelId, selection }: ApprovedModelRoute, offered: Offered = account.offered()): ModelHold | null {
     const { state, enabled, checking } = offered;
     if (state === "billing") return { code: "harness_billing_unproven" };
+    // Jit confirms a kept sign-in right after it starts. An owner's message waits for that check inside its own turn.
+    if (!signedIn(offered) && checking && enabled) return null;
     if (!signedIn(offered)) return { code: checking ? "route_checking" : state === "unavailable" ? "route_unavailable" : "route_needs_login" };
     if (!enabled) return { code: "recipient_approval_required" };
     const usage = offered.usage(modelId);
@@ -106,10 +108,12 @@ export function openClaudeChat(options: {
       const own = find(selection);
       if (!own) return null;
       const held = hold(own), offered = account.offered();
-      if (held || offered.checkedAt > now() - freshMs) return held;
+      // A limit without a reset time ends only when a new report says so.
+      const unknownEnd = held?.code === "quota_exceeded" && !held.resetsAt;
+      if (held && !unknownEnd || offered.checkedAt > now() - (held ? 15 * freshMs : freshMs)) return held;
       // Reading the account runs no model. The next check sees the answer.
       if (!offered.checking) void account.command({ action: "refresh", revision: account.view().revision }, () => {}).catch(() => {});
-      return { code: "route_checking" };
+      return held ?? { code: "route_checking" };
     },
   };
 

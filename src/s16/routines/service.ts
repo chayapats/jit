@@ -522,20 +522,24 @@ export class RoutineService<Actor> {
   #release(row: RoutineOccurrence): void { row.code = null; delete row.heldUntil; this.#saveOccurrence(row); }
   /**
    * CLAUDE16-03 (ADR 0150): check the account of the chosen model before a run is spent. While it holds, the occurrence
-   * stays pending with the reason, and later instants or events join it. `skip` drops a clock occurrence that is late.
+   * stays pending with the reason, and later instants or events join it. `skip` drops a clock occurrence that became
+   * late while it was held, so the reset does not start it.
    * Nothing moves to another model or provider.
    */
   #held(routine: Routine, pending: RoutineOccurrence): boolean {
     if (this.now() >= routine.draft.limits.endsAt) return false;
     const hold = routine.draft.choice && this.options.hold?.(routine.draft.choice);
-    if (!hold || hold.code === "route_checking") return !!hold;
+    const late = !!(hold || pending.code) && routine.draft.misfire === "skip" && this.#clock(routine, pending) &&
+      this.now() - pending.dueAt > routineLimits.skipGraceMs;
+    if (!late && (!hold || hold.code === "route_checking")) return !!hold;
     safe(() => this.journal.tx(() => {
       const owner = this.routine(routine.id)!, row = this.occurrences(owner.id).find(item => item.id === pending.id)!;
       if (row.state !== "pending") return;
-      if (owner.draft.misfire === "skip" && this.#clock(owner, row) && this.now() - row.dueAt > routineLimits.skipGraceMs) {
-        row.state = "dropped"; row.settledAt = this.now(); owner.skipped += 1 + row.coalesced; row.code = hold.code;
+      if (late) {
+        row.state = "dropped"; row.settledAt = this.now(); owner.skipped += 1 + row.coalesced; row.code ??= hold!.code;
         this.#saveOccurrence(row); this.#saveRoutine(owner); this.#end(owner); return;
       }
+      if (!hold) return;
       if (row.code === hold.code && row.heldUntil === hold.resetsAt) return;
       if (ownerHolds.includes(hold.code) && !ownerHolds.includes(row.code ?? "")) { owner.attention++; this.#saveRoutine(owner); }
       row.code = hold.code; delete row.heldUntil;
