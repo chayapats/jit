@@ -114,9 +114,11 @@ export function openPolicyService(options: T.PolicyOptions): T.S15PolicyService 
   }
   /**
    * Every step from one revision to the current one must be exempt: one non-exempt revision in between (a reinstall or
-   * any other change) ends the earlier scope for good, whatever later revisions look like.
+   * any other change) ends the earlier scope for good, whatever later revisions look like. So does a revocation, which
+   * adds no revision itself: `endedRevision` is the last revision that the owner had revoked.
    */
   function exempt(from: T.StandingPolicy, to: T.StandingPolicy, view: (policy: T.StandingPolicy) => string): boolean {
+    if (from.revision <= (ledger.meta<number>('endedRevision') ?? 0)) return false;
     let previous = from;
     for (let revision = from.revision + 1; revision <= to.revision; revision++) {
       const next = revision === to.revision ? to : parse<T.StandingPolicy>(ledger.get('SELECT json FROM policies WHERE revision=?', revision));
@@ -337,7 +339,9 @@ export function openPolicyService(options: T.PolicyOptions): T.S15PolicyService 
     const p: T.StandingPolicy = { ...clone(input), contract: 's15-standing-policy/v1', revision: expectedRevision + 1, ownerGeneration: options.ownerGeneration() };
     v.nat(p.revision, true); if (p.expiresAt <= time()) v.fail('expired');
     for (const r of p.rules) { if (!r.purposes.every(x => v.contains(p.purposes, x)) || !r.bots.every(x => v.contains(p.bots, x)) || !r.resources.every(x => v.contains(p.resources, x)) || !r.recipients.every(x => v.contains(p.recipients, x)) || !r.selections.every(x => v.contains(p.selections, x))) v.fail('outside_scope'); }
-    ledger.run('INSERT INTO policies VALUES (?,?)', p.revision, v.canonical(p)); ledger.put('policy', p); ledger.put('policyRevoked', false); return p;
+    ledger.run('INSERT INTO policies VALUES (?,?)', p.revision, v.canonical(p)); ledger.put('policy', p);
+    if (old && ledger.meta('policyRevoked')) ledger.put('endedRevision', old.revision);
+    ledger.put('policyRevoked', false); return p;
   }
   function readableAction(a: T.PreparedAction): void {
     const w = parse<T.WorkAuthority>(ledger.get('SELECT json FROM works WHERE id=?', a.workId));

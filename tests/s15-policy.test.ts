@@ -314,4 +314,13 @@ describe('standing rules that change beside a schedule (#545)', () => {
     const { f, same } = installed(base, rules({ resources: [computer, tracker] })); expect(same(used, own)).toBe(true);
     f.ownerGeneration = 2; throws(() => same(used, own), 'authority_revoked');
   });
+
+  test('a revocation ends the reviewed scope and running work, also when the next rules only add a Bot', () => {
+    const base = rules(), { f, same } = installed(base), wider = rules({ bots: [other] }), actor = f.admit({ purpose: base.purposes[0]!, resources: [ref('computer')], recipients: [ref('payee')], expiresAt: 40_000 }).actor!; f.service.work.guard(actor);
+    f.add('bot', other); f.service.owner.revoke(f.owner, 'revoke', { kind: 'policy' }); throws(() => same(), 'authority_revoked');
+    f.install(wider); expect(same()).toBe(false); throws(() => f.service.work.guard(actor), 'stale_authority');
+    // A later change does not revive it, and rules that the owner reviews after the revocation follow the ordinary comparison.
+    const { revision } = f.install(base); expect(same()).toBe(false);
+    expect(f.service.control.sameForUse(revision - 1, { bot: 'bot', resources: ['computer'], providers: [], unused })).toBe(true);
+  });
 });

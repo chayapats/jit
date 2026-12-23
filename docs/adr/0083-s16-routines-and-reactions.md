@@ -44,7 +44,7 @@ POLICY now compares the two revisions from the routine's point of view (`sameFor
 - a connected source or a GitHub repository that the routine does not use is added or removed, with its own rule, adapter, operations and recipient
 - a model provider that the routine does not use is added or removed (ADR 0150)
 
-Every other change ends it: a purpose, the routine's own Bot, one of its resources, a rule that acts on them, a recipient that such a rule names, the budget, an expiry, an owner generation or a reinstall of the same rules. Every step between the two revisions must be exempt, so a change that the owner takes back still ends the scope. This is the principle that running work already follows (ADR 0088 and ADR 0089).
+Every other change ends it: a purpose, the routine's own Bot, one of its resources, a rule that acts on them, a recipient that such a rule names, the budget, an expiry, an owner generation, a reinstall of the same rules or a revocation. A revocation adds no revision, so POLICY keeps the last revision that the owner had revoked. Running work follows the same rule. Every step between the two revisions must be exempt, so a change that the owner takes back still ends the scope. This is the principle that running work already follows (ADR 0088 and ADR 0089).
 
 The routine keeps its reviewed revision, its proposal hash and its limits. It gains nothing: each run is still admitted under the current rules with the routine's own pin. A source has its own recipient, and a GitHub action always names a repository, so neither can act for a routine that has none of them in its scope. A saved routine cannot be reviewed again in place. After a real change the message tells the owner to create it again.
 
