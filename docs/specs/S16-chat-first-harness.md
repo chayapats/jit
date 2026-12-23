@@ -18,7 +18,7 @@ operations and the unchanged H16-R06 authority boundary.
 
 As implemented, one consent in settings lets the owner choose Claude for a chat, a Bot, a schedule, a webhook or a file reaction. An existing chat asks again before it moves to the other company. [Choosing Claude](../adr/0150-claude-harness-on-an-owner-plan.md#choosing-claude) records these engineering choices, the holds and the known limitations.
 
-**Tool calling, 2026-12-23.** The owner asked for an audit of the harness and for better tool calls. [ADR 0151](../adr/0151-tool-calling-contract.md) lets the model decide when to search and which public words to use, under a host check of private words. A wrong argument, a call over the limit, a broken read or a long result no longer ends a request. Requirement H16-R06 and the human-required list are unchanged. The owner accepted the wider search disclosure on 2026-12-23. Deployment is a separate decision.
+**Tool calling, 2026-12-23.** The owner asked for an audit of the harness and for better tool calls. [ADR 0151](../adr/0151-tool-calling-contract.md) lets the model decide when to search and which words to use. A city, a product or an interest may leave Jit. The host refuses credentials, contact details, home addresses, private names and what the owner calls secret (#549). A wrong argument, a call over the limit, a broken read or a long result no longer ends a request. Requirement H16-R06 and the human-required list are unchanged. The owner accepted the wider search disclosure on 2026-12-23. Deployment is a separate decision.
 
 ## What the owner chose
 

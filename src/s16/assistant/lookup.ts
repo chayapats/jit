@@ -69,6 +69,8 @@ const cities: [RegExp, string, number, number][] = [
   [/london|ลอนดอน/iu, "London", 51.51, -0.13],
   [/new york|นิวยอร์ก/iu, "New York", 40.71, -74.01],
 ];
+/** A city that Jit knows by name. A city says too little about the owner to keep it out of a search. */
+export const cityName = (word: string): boolean => cities.some(([match, name]) => name.toLowerCase().split(" ").includes(word) || match.exec(word)?.[0] === word);
 const currencies: [RegExp, string][] = [
   [/\b(?:usd|dollars?)\b|ดอลลาร์|ดอลล่าร์/iu, "USD"], [/\b(?:jpy|yen)\b|เยน/iu, "JPY"],
   [/\b(?:eur|euro)\b|ยูโร/iu, "EUR"], [/\bgbp\b|ปอนด์/iu, "GBP"],

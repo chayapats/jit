@@ -1,7 +1,7 @@
 ---
 status: accepted by the owner on 2026-12-23, implemented and tested with scripted models, not deployed
 date: 2026-12-23
-scope: H16-R02/R03/R06/R08, H16-AC02/04/08/10, #543, #544
+scope: H16-R02/R03/R06/R08, H16-AC02/04/08/10, S16-D01, #543, #544, #549
 ---
 
 # Let the model choose its tools, and answer every call
@@ -25,14 +25,21 @@ T3 Code does the opposite. It offers a tool whenever it can work, says in the de
 
 Offer `jit_search`, `jit_open` and `jit_find_in_page` for an ordinary question that has a public subject. The model may write the search terms. The host still decides what may leave:
 
-1. The host refuses terms that hold a link, a credential, an address or a long number. It also refuses each word that occurs only in memory, in an earlier private exchange or in a private sentence of the message. Case does not matter. Words of one or two characters, years and a fixed list of general words such as "price" or "latest" do not count. The model gets the reason and may try other words.
-2. An earlier exchange is private when any part of the owner's message is private or personal, or when it could not start a search. It then lends only the subject that Jit itself would have sent.
-3. When the message has no safe public subject, the model must write the terms itself, under the same check.
-4. An explicitly offline request, a greeting, a writing task and private work get no search.
-5. One turn has at most three searches. The record names the exact terms, also when nothing came back.
-6. A helper still cannot write search terms or open a link. ADR 0138 is unchanged here.
+1. The host refuses a query that holds a credential, a link, an email address or a long number. A year, a date and a round amount may pass.
+2. The host refuses every telling word of a sentence that states a credential, a contact detail or a home address. When the owner calls the matter secret, this applies to the whole message. It also applies to text that the owner pasted or asked Jit to rewrite, to an exchange that the owner kept offline, and to the answers to all of these.
+3. From any other text the host refuses only names of private people and customers. It finds a name beside a word such as "my client", after "named", and beside a title in memory or in an earlier message. A name that the owner types in the question itself is public, unless such a word stands beside it.
+4. Everything else may help the search: a city, a vehicle or another product, an interest, a health question, an amount, and what the conversation is already about.
+5. The model gets the refused words and may write another query in the same turn.
+6. A message with a part that must stay in Jit is never sent whole. The model writes the terms itself, under the same check.
+7. An explicitly offline request, a greeting, a writing task and a message with nothing but private sentences get no search.
+8. One turn has at most three searches. The record names the exact terms, also when nothing came back.
+9. A helper still cannot write search terms or open a link. ADR 0138 is unchanged here.
 
-**Residual.** The check compares words. It cannot recognize a paraphrase, another form or a translation of a private word, also when a web page tricks the model into writing one. Before this change only the screened subject of the owner's own message left Jit. The search provider already sees such terms from the hosted search, under ADR 0136a. The owner read this residual and accepted model-written search terms on 2026-12-23. The review of the change added one more limit: marker words, such as "my address", tell which sentence of the latest message is private. A private sentence without such a word counts as public.
+The page reader and the owner's own exact-terms search use the check of point 1 too.
+
+**Why the check is this narrow (#549).** The first version refused each word that occurred only in memory, in a personal exchange or in a private sentence. A trial with twelve everyday questions in Thai and English blocked nine of them. For example, Jit could not use the owner's city to find a coffee shop, or a product that it had just named. S16-D01 puts ease of use first. The owner narrowed the check on 2026-12-23.
+
+**Residual.** The search provider can see general facts about the owner, such as a city or a food allergy. The owner accepted this on 2026-12-23. It is the owner's decision for row g of [ADR 0084](0084-s16-grok-style-default-autonomy.md) for the public search providers only. The check looks for the shape of private text. It cannot recognize a name without such a word beside it, an address or a secret in an unusual form, a paraphrase or a translation. This also holds when a web page tricks the model into writing one. The instructions tell the model to leave these kinds out.
 
 ### Page reads
 

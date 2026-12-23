@@ -32,7 +32,8 @@ test("public reader bounds time, untrusted targets, query disclosure and partial
     expect(request.credentials).toBe("omit");
     expect(request.redirect).toBe("error");
   }
-  await expect(reader.lookup("user@example.org", signal, true)).rejects.toThrow("public_query_private");
+  // The reader refuses the same text as the check on a query that the model wrote.
+  for (const text of ["user@example.org", "password: hunter2", "call 0812345678", "https://example.org/a"]) await expect(reader.lookup(text, signal, true)).rejects.toThrow("public_query_private");
   await reader.lookup("Bun releases", signal, true);
   expect(requests.at(-1)?.url).toContain("Bun%20releases");
 });

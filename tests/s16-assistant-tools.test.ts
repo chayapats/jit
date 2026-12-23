@@ -12,10 +12,10 @@ test("the normal assistant chooses multiple live searches, isolates history and 
   try {
     const { revision } = await (await f.request("codex-account")).json();
     await f.request("codex-account", { action: "enableWorkspace", revision });
-    await f.message("Remember the private-marker in this conversation", "note", choice);
+    await f.message("Remember that our door code is marker-4481", "note", choice);
     f.state.batch = true;
     f.state.calls = [
-      { tool: "jit_search", arguments: { focus: "local", query: "private-marker" } },
+      { tool: "jit_search", arguments: { focus: "local", query: "marker-4481" } },
       { tool: "jit_search", arguments: { focus: "local" } },
       { tool: "jit_search", arguments: { focus: "primary" } },
     ];
@@ -23,7 +23,7 @@ test("the normal assistant chooses multiple live searches, isolates history and 
     expect(answer.state).toBe("done");
     expect(answer.result?.text).toContain("https://example.org/verified");
     expect(f.state.publicQueries.length).toBe(2);
-    expect(f.state.publicQueries.join(" ")).not.toContain("private-marker");
+    expect(f.state.publicQueries.join(" ")).not.toContain("marker-4481");
     expect(f.state.publicQueries.map(q => JSON.parse(q).subject)).toEqual(["ราคาน้ำมันวันนี้", "ราคาน้ำมันวันนี้"]);
     expect(f.state.successes).toEqual([false, true, true]);
     expect(f.state.rpcResults).toEqual([81, 82, 83]);
