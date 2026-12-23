@@ -33,7 +33,7 @@ const failures = {
   search_limit: "All searches of this turn are used. Open the sources that you have, or answer and state the gap.",
   search_repeated: "This search already ran. Use other words or another focus.",
   query_required: "The owner's message cannot be sent to a search as it is. Write a query of public words for the fact that you need.",
-  query_private: "Nothing was searched. Use only public words for the fact that you need, without details about the owner or other people.",
+  query_private: "Nothing was searched, and the search is still available. Write the query again without them.",
   time_short: "Not enough time for this call. Answer now from the evidence already available and state any gaps.",
   result_unusable: "The result could not be used. Open another source.",
 } as const;
@@ -131,7 +131,7 @@ export async function readPublicPage(url: string, signal: AbortSignal, guard: ()
 
 /**
  * Model-selected public research. The owner's latest message decides whether these tools exist. The model writes the
- * query, and the host refuses words that come only from private context. A page is opened by a source number, or by a
+ * query, and the host refuses secrets, contact details and names of private people. A page is opened by a source number, or by a
  * link that the owner typed. `queries: false` keeps an assignment on the topic that the host chose.
  */
 export function publicTools(message: string, read: Read = readPublicPage, options: { queries?: boolean } = {}): PublicTools | undefined {
@@ -234,10 +234,10 @@ export function publicTools(message: string, read: Read = readPublicPage, option
         "Search the public web. Use it for facts that are recent, local, changing or that you are not sure about. Do not use it for conversation, writing or a calculation.",
         queries ? "Write the query yourself: a few specific public words, in the language of the best sources. " +
           (subject ? "Without a query, Jit searches the owner's question as it is. " : "") +
-          "Never put details about the owner or other people in it." : "Jit searches the public topic of the owner's question.",
+          "What you know from the conversation, such as a city, a product or an interest, may make it more precise. Leave out names of private people and customers, contact details, home addresses, credentials and anything that the owner calls secret." : "Jit searches the public topic of the owner's question.",
         `Returns numbered sources with short excerpts. Open a source with jit_open before you rely on its details. At most ${searchLimit} searches in a turn.`,
       ].join(" "), {
-        ...(queries ? { query: { type: "string", minLength: 2, maxLength: 120, description: "Public search words. No names of private people, no addresses, numbers of accounts or links." } } : {}),
+        ...(queries ? { query: { type: "string", minLength: 2, maxLength: 120, description: "Search words. No private names, home addresses, account numbers or links." } } : {}),
         focus: { type: "string", enum: focuses, description: "primary: official or first-hand sources. recent: news. local: the owner's market, for example Thai prices. international: other markets. alternative: a different source than before." },
       }, queries && !subject ? ["query", "focus"] : ["focus"], async ({ query, focus }) => {
         if (!focuses.includes(focus as Focus) || query !== undefined && typeof query !== "string") throw new ReadFailure("search_failed");

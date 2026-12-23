@@ -1,5 +1,6 @@
 import { loadSeries, type PublicTable, type Series } from "./series";
 import { lookupPlan, newsCompany, publicNews } from "./lookup";
+import { forbiddenQuery } from "./query";
 import { exchange, thaiGold, weather } from "./live";
 import { AppError } from "../../errors";
 
@@ -111,7 +112,7 @@ export function publicReader(fetcher: (url: string, init: RequestInit) => Promis
   return {
     series: (kind, signal, guard, allowDirect) => loadSeries(kind, (url, accept) => load(url, accept, signal), now, guard, allowDirect),
     async lookup(message, signal, publicQuery = false) {
-      if (publicQuery && (!message.trim() || message.length > 280 || /[\u0000-\u001f@]|:\/\/|\b(?:bearer|password|token|secret|sk-[a-z\d-]+|gh[pousr]_\w+|github_pat_\w+)\b|\d{7,}/iu.test(message)))
+      if (publicQuery && (!message.trim() || message.length > 280 || forbiddenQuery(message)))
         throw new AppError("public_query_private");
       signal.throwIfAborted();
       const plan = publicQuery ? { kind: "search" as const, query: message.trim(), dated: publicNews.test(message) } : lookupPlan(message);
