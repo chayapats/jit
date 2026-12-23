@@ -302,7 +302,7 @@ test("an authenticated card can release an exact Calendar write once without ano
   f.recipientApprovals.splice(f.recipientApprovals.findIndex(a => a.recipient.id === "google_service"), 1);
   script.resources = ["repo"]; script.access = "effect";
   script.calls = [{ tool: "calendar_edit", arguments: calendar() },
-    { tool: "calendar_edit", arguments: { ...calendar(), summary: "Replacement" } }];
+    { tool: "calendar_edit", arguments: { ...calendar(), event: { ...calendar().event, summary: "Replacement" } } }];
   const row = await f.chat("Update my calendar with a focus block.");
   expect(replies.at(-1)?.contentItems[0]?.text).toContain("already_claimed");
   expect(row.slips.filter(s => s.state === "pending")).toHaveLength(1);

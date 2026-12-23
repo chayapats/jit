@@ -65,9 +65,15 @@ for await (const line of lines) {
       if (scenario !== "early") notify("turn/started", { threadId, turn });
       if (scenario === "interrupt" || scenario === "terminal-first" || scenario === "late-complete") continue;
       if (scenario.startsWith("retry-")) reconnect();
+      if (scenario === "screen-lookup") {
+        emit({ id: 88, method: "item/tool/call", params: { threadId, turnId, namespace:null, tool:"lookup", callId:"found", arguments:{q:"x"} } });
+        continue;
+      }
       if (scenario.startsWith("screen-")) {
         emit({ id: 88, method: "item/tool/call", params: { threadId, turnId, namespace:null, tool:"computer_use",
           callId:"frame", arguments: {action:scenario === "screen-input" ? "click" : "screenshot"} } });
+        if (scenario === "screen-batch") emit({ id: 89, method: "item/tool/call", params: { threadId, turnId, namespace:null,
+          tool:"computer_use", callId:"guess", arguments: {action:"click",x:1,y:2} } });
         if (scenario === "screen-pending") reconnect();
         continue;
       }
@@ -115,7 +121,8 @@ for await (const line of lines) {
       break;
     case undefined:
       if (scenario.startsWith("screen-")) {
-        check(id === 88 && result.success);
+        if (scenario === "screen-batch" && id === 88) { check(result.success); break; }
+        check(scenario === "screen-batch" ? id === 89 && !result.success : id === 88 && (result.success || scenario === "screen-lookup"));
         reconnect();
         notify("item/agentMessage/delta", { ...scope, delta: "observed" });
         completed();

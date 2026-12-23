@@ -344,7 +344,7 @@ test("quota, paid credits, an API key and an unreported balance hold the account
     const view = await run.connect();
     expect(view.state).toBe(state);
     expect(claudeAccountView(view, false)).not.toBeNull();
-    if (state === "quota") expect(view.resetsAt).toBe(Date.parse("2026-12-22T18:00:00Z"));
+    if (state === "quota") expect(view.resetsAt).toBe(Date.parse("2099-12-22T18:00:00Z"));
     expect(() => run.account.connection(turn.model)).toThrow(code);
   }
 }, 30_000);

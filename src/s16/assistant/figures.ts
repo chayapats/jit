@@ -60,8 +60,9 @@ export function hasNewsEvidence(answer: string, sources: PublicSource[], pages: 
   });
 }
 
-/** Check indexed claims before adding links. A hosted search summary is not a page observation. */
-export function verifyCitations(answer: string, sources: PublicSource[], pages: ReadonlyMap<number, string[]>) {
+/** Check indexed claims before adding links. A hosted search summary is not a page observation.
+ * `citedOnly` leaves a figure alone when its sentence names no source, for an answer that is not a live lookup. */
+export function verifyCitations(answer: string, sources: PublicSource[], pages: ReadonlyMap<number, string[]>, citedOnly = false) {
   let checked = false;
   // A list number is layout, not a claim. Remove it first: its dot also looks like the end of a sentence.
   const claims = answer.replace(/^\s*(?:[#>*_]+\s*)?\d{1,3}[.)]\s+/gmu, "");
@@ -69,7 +70,7 @@ export function verifyCitations(answer: string, sources: PublicSource[], pages: 
     const ids = [...line.matchAll(/\[(\d+)\]/g)].map(m => Number(m[1]));
     if (ids.some(id => !sources[id - 1])) throw new AppError("public_search_unavailable");
     const claim = line.replace(/\[\d+\]|https?:\/\/\S+/gu, "");
-    if (!figures(claim).length) continue;
+    if (!figures(claim).length || citedOnly && !ids.length) continue;
     const evidence = ids.flatMap(id => {
       const row = sources[id - 1]!;
       return [...(row.summary ? [] : [row.title, row.excerpt]), ...(pages.get(id) ?? [])];

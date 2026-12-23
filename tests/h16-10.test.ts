@@ -64,8 +64,10 @@ test("one available child turn cannot be spent twice and a denied sibling preser
 });
 
 test("provider options cannot enter a typed assignment", async () => {
-  const { f, config } = await setup([{ to: { ...target, args: ["--model", "other"] }, task: "Bad pin" }]);
-  expect(await f.chat("Read the plan")).toMatchObject({ state: "held", result: null });
+  const { f, config, replies } = await setup([{ to: { ...target, args: ["--model", "other"] }, task: "Bad pin" }]);
+  await f.chat("Read the plan");
+  // The model learns why, and no helper, charge or provider process exists.
+  expect(replies.at(-1)).toMatchObject({ success: false, contentItems: [{ text: expect.stringContaining("Nothing ran") }] });
   expect(config.launches).toBe(2);
   expect(charges(f.directory)).toEqual([]);
 });

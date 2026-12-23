@@ -89,6 +89,8 @@ export interface CodexAttempt extends HarnessScope {
   readonly routineInterpretation?: true;
   /** Protected host registrations only. Native execution environments remain empty. */
   readonly tools?: readonly { name: string; description: string; inputSchema: object }[];
+  /** Names of the tools above that only read. A transient reconnect stays possible after them. */
+  readonly reads?: readonly string[];
   /** One host-guarded, charged observation for an explicitly requested screen read. */
   readonly initialScreen?: () => Promise<string>;
   /** Only a separate, public-only research turn can use the provider's hosted search. */
@@ -264,13 +266,14 @@ export async function openCodexSession(input: CodexAttempt): Promise<HarnessSess
       if (frame.method === "item/tool/call") {
         const name = id(params.tool), callId = id(params.callId);
         if (params.namespace !== null || !tools.has(name) || calls.has(callId)) return fail();
-        // A move must follow its observation. Do not queue guessed future frame numbers.
-        if (tools.has("computer_use") && awaiting.length) return fail();
         seen.add(requestId);
         calls.add(callId);
-        const call = Object.freeze({ name, arguments: object(params.arguments) });
-        if (name !== "computer_use" || call.arguments.action !== "screenshot" ||
-            Object.keys(call.arguments).length !== 1) observationsOnly = false;
+        // A move must follow its observation. Never run a guessed future frame number.
+        const queued = tools.has("computer_use") && awaiting.length > 0;
+        const call = Object.freeze({ name, arguments: object(params.arguments), ...(queued ? { queued: true as const } : {}) });
+        const read = input.reads?.includes(name) || name === "computer_use" && call.arguments.action === "screenshot" &&
+          Object.keys(call.arguments).length === 1;
+        if (!read && !queued) observationsOnly = false;
         awaiting.push({ call, id: requestId });
         emit({ type: "tool", call });
         return;
@@ -422,7 +425,8 @@ export async function openCodexSession(input: CodexAttempt): Promise<HarnessSess
           typeof text !== "string" || Buffer.byteLength(text) > 16384) throw new Error("tool_reply_refused");
       if (images.length > 8 || images.some(url => !/^data:image\/(png|jpeg);base64,[a-zA-Z0-9+/]+=*$/.test(url)) ||
           images.join("").length > 32768) throw new Error("tool_reply_refused");
-      if (!success) observationsOnly = false;
+      // A failed observation leaves the screen unknown. A failed read, or a call that never ran, leaves nothing behind.
+      if (!success && !call.queued && !input.reads?.includes(call.name)) observationsOnly = false;
       const response: DynamicToolCallResponse = { success, contentItems: [{ type: "inputText", text },
         ...images.map(imageUrl => ({ type: "inputImage" as const, imageUrl }))] };
       const request = awaiting.shift()!;

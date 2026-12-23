@@ -319,6 +319,11 @@ export function openHarnessBudget(options: Options) {
       });
     },
     reserve,
+    /** Attempts that could still start now. Another request can take the place before the reservation, which decides. */
+    free() {
+      const busy = journal.all<Root>().filter(r => r.attempts.some(held));
+      return busy.length ? Math.max(0, Math.min(...busy.map(r => r.concurrency)) - busy.reduce((n, r) => n + r.attempts.filter(held).length, 0)) : Infinity;
+    },
     /** Recheck the same adoption between the last VM event and a protected publication. */
     guard(actor: WorkActor) { guarded(actor); },
     /** Trusted control-plane stop. The durable root fence precedes every interruption, including children. */

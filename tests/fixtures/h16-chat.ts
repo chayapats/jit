@@ -13,7 +13,7 @@ export async function chatFixture(coding?: {
   profile?: "personal" | "default";
 }, research?: { tune: (current: S15CompositionOptions, original: S15CompositionOptions) => S15CompositionOptions; tools?: number }) {
   const offers: string[][] = [], replies: { success: boolean; contentItems: { text?: string; imageUrl?: string }[] }[] = [];
-  const script: { resources: string[]; calls: { tool: string; arguments: object }[]; childCalls?: { tool: string; arguments: object }[]; access: string; after?(count: number): Promise<void> } = {
+  const script: { resources: string[]; calls: { tool: string; arguments: object }[]; childCalls?: { tool: string; arguments: object }[]; /** Send every call at once. */ batch?: boolean; access: string; after?(count: number): Promise<void> } = {
     resources: [], calls: [], access: "read",
   };
   const prompts: { history: { role: string; text: string }[]; owner: string; data: { purposes?: string[]; memory?: string } }[] = [];
@@ -126,7 +126,13 @@ export async function chatFixture(coding?: {
                 const calls = coding ? coding.calls(!!prompt.findings.length) :
                   prompt.instruction.startsWith("Analyze only the assigned task") ? script.childCalls ?? [] : script.calls;
                 let index = 0;
-                next = () => {
+                const together = script.batch ? calls.length : 0;
+                let open = together;
+                if (together) {
+                  next = () => { if (--open === 0) send(); };
+                  for (const call of calls) emit({ id: 80 + ++index, method: "item/tool/call", params: { threadId, turnId, callId: "call_" + index, namespace: null, ...call } });
+                }
+                const send = () => {
                   const call = calls[index++];
                   if (call) return emit({ id: 80 + index, method: "item/tool/call", params: {
                     threadId, turnId, callId: "call_" + index, namespace: null, ...call } });
@@ -134,6 +140,8 @@ export async function chatFixture(coding?: {
                   emit({ method: "item/agentMessage/delta", params: { threadId, turnId, itemId: "answer", delta: research ? config.reply : "Fictional PR #999 merged" } });
                   emit({ method: "turn/completed", params: { threadId, turn: { id: turnId, status: "completed", error: null } } });
                 };
+                if (together) return;
+                next = send;
                 return next();
               }
               const answer = config.intent === "answer";

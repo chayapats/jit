@@ -31,8 +31,10 @@ export type HarnessObservation =
 export type TransportEvent = "reconnecting" | "provider_error" | "protocol" | "protocol_identity" | "protocol_callback" |
   "protocol_item" | "protocol_terminal" | "protocol_method" | "protocol_reply" | "stream_lost" | "deadline" | "aborted";
 
-/** One exact dynamic callback. The opaque object never crosses the owner projection. */
-export interface HarnessToolCall { readonly name: string; readonly arguments: unknown; }
+/** One exact dynamic callback. The opaque object never crosses the owner projection.
+ * `queued` marks a call that came while another was open, in a turn that must see each screen before the next input.
+ * The host answers it without running it. */
+export interface HarnessToolCall { readonly name: string; readonly arguments: unknown; readonly queued?: true }
 
 /** A single bounded turn. Only denial is available until POLICY supplies exact owner decisions. */
 export interface HarnessSession {

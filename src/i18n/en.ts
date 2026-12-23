@@ -5888,6 +5888,8 @@ export const en: Record<MessageKey, string> = {
   "s16.verify.columns": "Source | Value",
   "s16.verify.delta": "Difference",
   "s16.verify.figures": "I could not verify these figures against the cited sources.",
+  "s16.verify.limit": "I reached the limit of tool calls for one request. Part of the work may be missing.",
+  "s16.verify.search": "I could not reach a source on the web for this answer. It is not checked against current information.",
   "s16.assistant.source": "I read the page on the working desktop.",
   "s16.assistant.retry": "I couldn’t finish that step. Check the screen before trying again.",
   "s16.harness.webUnavailable": "I couldn’t verify a current source. Try again shortly.",

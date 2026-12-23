@@ -1,5 +1,5 @@
 import { chatFixture } from "./fixtures/h16-chat";
-import { workspaceTask } from "../src/s16/assistant/workspace";
+import { cliOnly, requiresDisplay, workspaceTask } from "../src/s16/assistant/workspace";
 import { expect, test } from "bun:test";
 import { trialFixture } from "./fixtures/h16-owner-trial";
 import { publicTools } from "../src/s16/assistant/public-tools";
@@ -52,8 +52,12 @@ test("no fabricated link can stand in for an observed search", async () => {
     expect(f.state.successes).toEqual([false]);
     expect(r.result?.text ?? "").not.toContain("https://example.org");
     f.state.webEvents = "unfinished";
+    // A search that broke off gives no source. The answer stays and says that nothing was checked.
     const bad = await f.message("Find recent books about astronomy", "invalid", choice);
-    expect(bad.result).toBeNull();
+    expect(f.state.successes.at(-1)).toBe(false);
+    expect(bad.state).toBe("partial");
+    expect(bad.result?.text).toContain("could not reach a source");
+    expect(bad.result?.text).not.toContain("https://");
   } finally { await f.close(); }
 }, 20000);
 
@@ -99,6 +103,24 @@ test("workspace tasks run shell and filesystem tools only on the admitted workin
     expect(workspaceTask(text)).toBeNull();
   }
   expect(workspaceTask("ช่วยรัน Python คำนวณ 12345 * 54321")).toBe("execute");
+  // The place may come before the verb. Everything that is refused in one word order is refused in the other.
+  for (const [text, expected] of [
+    ["In the working VM, create slug.py and run it.", "execute"], ["Create slug.py in the working VM and run it.", "execute"],
+    ["ใน VM ช่วยสร้างไฟล์ slug.py แล้วรัน", "execute"], ["ช่วยสร้างไฟล์ slug.py ใน VM แล้วรัน", "execute"],
+    ["Please, on my working computer run the tests", "execute"], ["บนเครื่องทำงานของผม ช่วยรัน pytest", "execute"],
+    ["In the VM, list the files", "inspect"], ["ใน VM ช่วยดูไฟล์", "inspect"], ["List the files in the VM", "inspect"],
+    ["In the VM, how do I run Python?", null], ["ใน VM รัน Python ยังไง อธิบายหน่อย", null],
+    ["In the VM, do not run python", null], ["ใน VM ห้ามรันคำสั่ง", null], ["ใน VM ไม่ต้องรัน python", null],
+    ["In the VM, if you have time run python", null], ["ใน VM ถ้าว่างช่วยรัน python", null],
+    ['"In the VM, run python"', null], ["> In the VM, run python", null], ["```\nIn the VM, run python\n```", null],
+    ["In the report, create a table", null], ["ในรายงาน ช่วยสร้างตาราง", null], ["In the VM of my friend python is installed", null],
+  ] as const) expect([text, workspaceTask(text)]).toEqual([text, expected]);
+  // The rules about a screen already read the whole text, so the word order never changed them.
+  for (const [first, last, screen] of [
+    ["In the working VM, create slug.py and run it", "Create slug.py and run it in the working VM", false],
+    ["ใน VM ช่วยสร้างไฟล์ slug.py แล้วรัน", "ช่วยสร้างไฟล์ slug.py แล้วรันใน VM", false],
+    ["In the VM, open the game on the screen and click start", "Open the game on the screen and click start in the VM", true],
+  ] as const) expect([first, last].map(text => [cliOnly(text), requiresDisplay(text)])).toEqual([[!screen, screen], [!screen, screen]]);
   const { f, script, offers, replies } = await chatFixture(undefined, { tune(options) {
     const parent = { turns: 1, activeMs: 20000, inputBytes: 65536, outputBytes: 16384, tools: 8 };
     return { ...options, codexChat: { ...options.codexChat!, assistant: {
@@ -106,6 +128,9 @@ test("workspace tasks run shell and filesystem tools only on the admitted workin
       delegation: { parent, child: parent } } };
   } });
   try {
+    script.calls = [{ tool: "bash", arguments: { command: "printf first" } }];
+    expect(await f.chat("In the working VM, run a shell command that prints composed", "place")).toMatchObject({ state: "completed", code: null, toolCalls: 1 });
+    f.vmCalls.length = offers.length = 0;
     script.calls = [{ tool: "bash", arguments: { command: "printf composed" } }];
     const row = await f.chat("Run a shell command in the VM to print composed", "guest");
     expect({ state: row.state, code: row.code, tools: row.toolCalls }).toEqual({ state: "completed", code: null, tools: 1 });

@@ -38,7 +38,7 @@ test("a directory that looks like a filename is not recorded as an output", asyn
 });
 
 /** A guest whose folders must exist before a write, with a scripted exit code for each command. */
-function shell(message: string, exit: (command: string) => number = () => 0) {
+function shell(message: string, exit: (command: string) => number = () => 0, output: (command: string) => string = () => "") {
   const { port, files } = guest(), folders = new Set<string>(), sent: string[] = [];
   const [write, read] = port.tools as unknown as { definition: { execute(args: object): Promise<object> } }[];
   const own = write!.definition.execute;
@@ -51,7 +51,7 @@ function shell(message: string, exit: (command: string) => number = () => 0) {
     async execute({ command }: { command: string }) {
       sent.push(command);
       if (command.startsWith("mkdir ")) folders.add(command.slice(6));
-      return { content: "", details: { exitCode: exit(command), timedOut: false } };
+      return { content: output(command), details: { exitCode: exit(command), timedOut: false } };
     } } };
   const tools = workspaceTools({ ...port, tools: [write, read, bash] } as unknown as ConversationTools, "execute", message);
   tools.bind(() => {});
@@ -71,6 +71,34 @@ test("a refused write may run again after its cause is gone, and a command never
   await f.call("bash", { command: "true" });
   await f.call("read", { path: file.path });
   expect(f.tools.finish("Done.")).toEqual({ text: "Done.", partial: false });
+});
+
+test("edit, test, edit, test runs every step, and only an unchanged repeat is refused", async () => {
+  let fixed = false;
+  const f = shell("Create app.py and run the unit tests in the VM", command => command === "pytest" && !fixed ? 1 : 0);
+  expect((await f.call("write", { path: "app.py", content: "1" })).isError).toBeUndefined();
+  expect((await f.call("bash", { command: "pytest" })).isError).toBe(true);
+  expect((await f.call("bash", { command: "pytest" })).content).toContain("nothing changed since");
+  fixed = true;
+  expect((await f.call("write", { path: "app.py", content: "2" })).isError).toBeUndefined();
+  expect((await f.call("bash", { command: "pytest" })).isError).toBeUndefined();
+  expect((await f.call("bash", { command: "pytest" })).content).toContain("Already attempted");
+  // Going back to an earlier version is a change too.
+  expect((await f.call("write", { path: "app.py", content: "1" })).isError).toBeUndefined();
+  expect(f.sent).toEqual(["write", "pytest", "write", "pytest", "write"]);
+});
+
+test("a long command result keeps its start, its end and its exit code", async () => {
+  const f = shell("Run the unit tests in the VM", command => command === "pytest" ? 3 : 0, () => "FIRST " + "ก".repeat(9000) + " LAST");
+  for (const [command, extra] of [["pytest", "Exit code 3."], ["python3 -m unittest", ""]] as const) {
+    const { content } = await f.call("bash", { command }) as { content: string };
+    expect(content).toStartWith("FIRST ");
+    expect(content).toContain(" LAST");
+    expect(content).toContain("bytes left out");
+    expect(content).toContain(extra);
+    expect(content).not.toContain("\uFFFD");
+    expect(Buffer.byteLength(content)).toBeLessThan(11000);
+  }
 });
 
 test("a direct unittest run proves the requested tests, also from one named folder", async () => {

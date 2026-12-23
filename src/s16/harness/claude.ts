@@ -210,9 +210,9 @@ export async function openClaudeSession(input: ClaudeAttempt): Promise<HarnessSe
     if (!block || !request) return;
     called.delete(toolUseId);
     if (block.name !== `mcp__jit__${request.name}` || !isDeepStrictEqual(block.input, request.arguments)) return fail("protocol_callback");
-    // A move must follow its observation. Do not queue guessed future frame numbers.
-    if (awaiting.length && offered.includes("mcp__jit__computer_use")) return fail("protocol_callback");
-    const call = Object.freeze({ name: request.name, arguments: request.arguments });
+    // A move must follow its observation. Never run a guessed future frame number.
+    const queued = awaiting.length > 0 && offered.includes("mcp__jit__computer_use");
+    const call = Object.freeze({ name: request.name, arguments: request.arguments, ...(queued ? { queued: true as const } : {}) });
     awaiting.push({ call, request });
     try { emit({ type: "tool", call }); } catch { fail("protocol"); }
   }

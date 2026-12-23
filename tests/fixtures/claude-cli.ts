@@ -36,6 +36,7 @@ export interface ChatScript {
   used?: Record<string, number>; resetsAt?: string;
   /** Usage credits are on. */ credits?: boolean;
   /** The turn ends with this error of the CLI. */ error?: string;
+  /** Only a helper ends with this error. */ helperError?: string;
   /** The answer starts and never ends. */ hang?: boolean;
 }
 /** One line of `turns.jsonl`. */
@@ -58,7 +59,8 @@ const limits = { status: "allowed", rateLimitType: "five_hour", overageStatus: "
 
 /** Answer from the script, one tool call after the other. */
 function chat(content: string, images: number) {
-  const { intent, answer = "Claude answer", calls = [], error, hang } = script();
+  const { intent, answer = "Claude answer", calls = [], helperError, hang, ...rest } = script();
+  const error = rest.error ?? (/^Analyze (?:only the assigned task|this untrusted assignment)/.test(JSON.parse(content).instruction) ? helperError : undefined);
   const record: ChatTurnRecord = { model, effort: args.find(arg => arg.startsWith("--effort="))!.slice(9), shaped, tools: tools.map(name => name.slice(10)), prompt: JSON.parse(content), images };
   appendFileSync(join(state, "turns.jsonl"), JSON.stringify(record) + "\n");
   if (error) { assistant("msg_x", [{ type: "text", text: "Private provider text" }], { error }); return result({ is_error: true, terminal_reason: "api_error" }); }
@@ -108,12 +110,18 @@ function turn(message: string | { type: string; text?: string }[]) {
   if (scenario === "forged") { call("toolu_1", "lookup", { q: "x" }); return setTimeout(result, 50); }
   if (scenario === "mismatch") { call("toolu_1", "lookup", { q: "other" }); return assistant("msg_1", [{ type: "tool_use", id: "toolu_1", name: "mcp__jit__lookup", input: { q: "x" } }]); }
   if (scenario === "early-call") { call("toolu_1", "lookup", { q: "x" }); return setTimeout(() => assistant("msg_1", [{ type: "tool_use", id: "toolu_1", name: "mcp__jit__lookup", input: { q: "x" } }]), 30); }
+  if (scenario === "batch") {
+    const moves = [{ action: "screenshot" }, { action: "click", x: 1, y: 2 }];
+    assistant("msg_1", moves.map((input, i) => ({ type: "tool_use", id: `toolu_${i + 1}`, name: "mcp__jit__computer_use", input })));
+    return moves.forEach((input, i) => call(`toolu_${i + 1}`, "computer_use", input));
+  }
   if (scenario === "unknown-tool") { assistant("msg_1", [{ type: "tool_use", id: "toolu_1", name: "Bash", input: { command: "id" } }]); start("msg_2"); text("Done"); return result(); }
   assistant("msg_1", [{ type: "tool_use", id: "toolu_1", name: "mcp__jit__lookup", input: { q: "x" } }]);
   call("toolu_1", "lookup", { q: "x" });
 }
 
-const { used = {}, resetsAt = "2026-12-22T18:00:00Z", credits = scenario === "credits" } = args.length ? script() : {};
+// Far ahead, because the account under test reads the real clock and drops a limit whose reset has passed.
+const { used = {}, resetsAt = "2099-12-22T18:00:00Z", credits = scenario === "credits" } = args.length ? script() : {};
 const window = (utilization: number) => ({ utilization, resets_at: resetsAt });
 const levels = ["low", "medium", "high", "xhigh", "max"];
 const models = Object.entries({ opus: "claude-opus-5-5", sonnet: "claude-sonnet-5-5", haiku: "claude-haiku-5-5" }).map(([value, resolvedModel]) =>
@@ -124,7 +132,7 @@ for await (const line of console) {
   if (frame.type === "control_response") {
     const reply = frame.response.response.mcp_response;
     if (next) { next(reply.result.content[0].text); continue; }
-    if (step++) continue;
+    if (step++ !== (scenario === "batch" ? 1 : 0)) continue;
     start("msg_2"); text(`Tool said ${reply.result.content[0].text}${reply.result.isError ? " (error)" : ""}`); result();
     continue;
   }

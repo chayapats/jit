@@ -262,16 +262,87 @@ test.each([opus, sol])("a file and a coding request take the same path on either
   expect([...guest.files.values()].map(String)).toEqual(["print(2 + 3)\n"]);
   expect(guest.commands).toEqual(["python3 total.py"]);
 
-  // The allowance ends the work before the 17th command starts, and the computer is free again.
+  // The 17th command never starts. The answer stays, marked as partial, and the computer is free again.
   script(f, Array.from({ length: 20 }, (_, i) => ({ name: "bash", arguments: { command: "python3 total.py " + i } })), "Done");
   const many = await chat(f, "Run total.py twenty times in the terminal", "many", choice);
-  expect(many).toMatchObject({ state: "needs_you", choice, result: null, needsYou: { code: "harness_budget_exhausted", kind: "action" } });
+  expect(many).toMatchObject({ state: "partial", choice, result: { text: expect.stringContaining("I reached the limit of tool calls") } });
   expect(guest.commands.slice(1)).toEqual(Array.from({ length: 16 }, (_, i) => "python3 total.py " + i));
   expect(guest.open()).toBe(0);
   expect(f.service.vmStore.db.query("SELECT work_id, state FROM vm_sessions").all()).toEqual([code, many].map(row => ({ work_id: row.scopeLine.authorityId, state: "closed" })));
   // One provider did all of it.
   const models = Array(3).fill(choice === opus ? opus.model : `${sol.model}/${sol.effort}`);
   expect(ran(f)).toEqual(choice === opus ? { claude: models, codex: [] } : { claude: [], codex: models });
+}, 60000);
+
+test.each([opus, sol])("reads that are longer together than the owner's record shorten the record and keep the answer: $model", async choice => {
+  const guest = scriptedGuest(""), f = await start({ guest }), path = "notes.txt";
+  await f.enable();
+  const content = Array.from({ length: 420 }, (_, i) => `line ${i} ${"n".repeat(28)}`).join("\n");
+  script(f, [{ name: "write", arguments: { path, content } }, ...[1, 2, 3, 4, 5].map(offset => ({ name: "read", arguments: { path, offset } }))], "I read the notes.");
+  const row = await chat(f, "Create notes.txt in the VM and read it back", "long", choice);
+  expect(row).toMatchObject({ state: "done", needsYou: null, result: { text: "I read the notes." } });
+  const sizes = row.evidence.map((item: { content: string }) => Buffer.byteLength(item.content));
+  expect(sizes).toHaveLength(6);
+  expect(sizes.reduce((sum: number, size: number) => sum + size, 0)).toBeLessThanOrEqual(32768);
+  expect(row.evidence.at(-1).content).toMatch(/Record shortened: \d+ bytes were returned\.\]$/);
+  expect(row.evidence.every((item: { isError: boolean }) => !item.isError)).toBe(true);
+}, 60000);
+
+test.each([opus, sol])("a helper without a free slot leaves an optional answer in place and never fakes a check: $model", async choice => {
+  const f = await start();
+  await f.enable();
+  const children = () => f.service.conversation.store.db.query<{ state: string }, []>("SELECT state FROM requests WHERE json_type(record_json, '$.delegation')='object'").all();
+  const notice = "I could not confirm all the requested independent checks.";
+  const optional = "Compare two offline estimates and verify 137 times 13", requested = "Use a subagent to check 137 times 13 offline";
+  const helper = [{ name: "delegate", arguments: { assignments: [{ to: "temporary", task: "Check 137 times 13." }] } }];
+  /** The other chat keeps the second slot until the owner stops it. */
+  const occupy = async (id: string) => {
+    f.script({ hang: true });
+    f.state.hang = true;
+    const before = f.turns().length + f.state.turns;
+    expect((await f.send("Write a long story", id, choice, {}, "another")).ok).toBe(true);
+    void f.service.conversation.drain();
+    await reached(() => f.turns().length + f.state.turns === before + 1);
+    f.state.hang = false;
+    script(f, helper, "It is 1781.");
+  };
+  const row = async (text: string, id: string) => {
+    expect((await f.send(text, id, choice)).ok).toBe(true);
+    for (let i = 0; i < 400; i++) {
+      void f.service.conversation.drain();
+      const found = (await f.read("requests/" + id)).row;
+      if (found && !found.progress.active) return found;
+      await Bun.sleep(10);
+    }
+    throw Error("message_stalled");
+  };
+
+  await occupy("story");
+  // The model calls the offered helper. The call finds no slot, and no helper exists.
+  const alone = await row(optional, "optional");
+  expect(alone).toMatchObject({ state: "done", result: { text: "It is 1781." } });
+  expect(children()).toEqual([]);
+  const missing = await row(requested, "requested");
+  expect(missing.state).toBe("partial");
+  expect(missing.result.text).toContain(notice);
+  expect(missing.result.text).not.toContain("1781");
+  expect(children()).toEqual([]);
+  expect((await f.request("requests/story/stop", {})).ok).toBe(true);
+  await settle(f, "story");
+
+  // With the slot free again the same request gets its helper.
+  script(f, helper, "It is 1781.");
+  expect(await chat(f, optional, "free", choice)).toMatchObject({ state: "done", children: [{ state: "done" }] });
+  expect(children()).toEqual([{ state: "completed" }]);
+
+  // A helper that started and then failed is a missing check, although the owner never asked for it.
+  f.script({ calls: helper, answer: "It is 1781.", helperError: "server_error" });
+  f.state.childCalls = [{ tool: "bash", arguments: { command: "id" } }];
+  const failed = await chat(f, optional, "broken", choice);
+  expect(failed.state).toBe("partial");
+  expect(failed.result.text).toContain(notice);
+  expect(failed.result.text).not.toContain("1781");
+  expect(children()).toHaveLength(2);
 }, 60000);
 
 test("every hold names the next step and never moves the work to Codex", async () => {

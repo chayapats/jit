@@ -5,18 +5,22 @@ import { AppError } from "../../errors";
 import { ownerInstructionText } from "../../s15/conversation/intent";
 import type { ConversationTools, ResearchTools } from "../../s15/conversation/types";
 
+const polite = /^(?:(?:please|can you|could you|help me),?\s+|(?:ช่วย|กรุณา)\s*)+/iu;
+const place = /^(?:(?:in|on|inside)\s+(?:(?:the|my|our|this)\s+)?(?:working\s+)?(?:vm|cli|command line|terminal|workspace|shell|sandbox|computer)\b|(?:ใน|บน)\s*(?:vm|cli|terminal|workspace|shell|sandbox|เครื่องทำงาน|เทอร์มินัล))(?:\s*(?:ของ(?:ผม|ฉัน|เรา|จิต)|นี้))?[\s,:]*/iu;
 /** Only the current owner's affirmative workspace instruction can admit a guest.
  *  The model chooses operations after admission. An inspection never gets a shell.
  */
 export function workspaceTask(message: string): "inspect" | "execute" | null {
-  const text = ownerInstructionText(message).replace(/^(?:(?:please|can you|could you|help me)\s+|(?:ช่วย|กรุณา)\s*)+/iu, "");
+  const text = ownerInstructionText(message).replace(polite, "");
+  // The place may come first. Only the verb test skips it. Every exclusion below still reads the whole text.
+  const order = text.replace(place, "").replace(polite, "");
   if (!text || /\b(?:unless|if|when|don't|do not|don’t|never|without|explain|suggest|recommend|draft|translate|example|how to)\b|อย่า|ห้าม|ไม่ต้อง|ยังไม่|ไม่ให้|ถ้า|หาก|อธิบาย|ตัวอย่าง|แนะนำ|แปล(?!ง)|วิธี/iu.test(text)) return null;
   const guest = /\b(?:vm|cli|command line|terminal|workspace|shell|sandbox|working computer)\b|เครื่องทำงาน|เทอร์มินัล/iu.test(text);
   if (guest && namedVmCsv(message)) return "execute";
-  if (guest && /^(?:inspect|check|read|list|search|find|show|review)\b|^(?:ตรวจ|ดู|อ่าน|แสดง|หา|ค้น)/iu.test(text)) return "inspect";
+  if (guest && /^(?:inspect|check|read|list|search|find|show|review)\b|^(?:ตรวจ|ดู|อ่าน|แสดง|หา|ค้น)/iu.test(order)) return "inspect";
   if (!guest && /\b(?:script for|screenplay|sales script|video script|dress code|coupon code|access code|promo code)\b|บทพูด|วิดีโอ|บทละคร/iu.test(text)) return null;
   const computing = /\b(?:python3?|javascript|typescript|node(?:\.js)?|bash|bun|code|script|program|tests?|command|pytest|npm|rust|golang)\b|โค้ด|โปรแกรม|สคริปต์|คำสั่ง|ทดสอบ/iu.test(text);
-  if ((guest || computing) && /^(?:run|execute|build|implement|create|edit|write|fix|debug|test|compile|install|use|calculate|compute|process|benchmark)\b|^(?:รัน|เรียกใช้|เขียน|สร้าง|แก้|ทดสอบ|คอมไพล์|ติดตั้ง|ใช้|คำนวณ|ประมวลผล)/iu.test(text)) return "execute";
+  if ((guest || computing) && /^(?:run|execute|build|implement|create|edit|write|fix|debug|test|compile|install|use|calculate|compute|process|benchmark)\b|^(?:รัน|เรียกใช้|เขียน|สร้าง|แก้|ทดสอบ|คอมไพล์|ติดตั้ง|ใช้|คำนวณ|ประมวลผล)/iu.test(order)) return "execute";
   return null;
 }
 
@@ -44,6 +48,14 @@ export function directPython(command: string): boolean {
   return !!script && !script[3]!.split("\n").includes(script[2]!);
 }
 
+/** Keep the start and the end. A compiler, a test runner and a stack trace put the reason last. */
+function excerpt(text: string, head: number, tail: number): string {
+  const bytes = Buffer.from(text);
+  if (bytes.length <= head + tail) return text;
+  return bytes.subarray(0, head).toString("utf8").replace(/\uFFFD+$/, "") + `\n[${bytes.length - head - tail} bytes left out. Narrow the command to see them.]\n` +
+    bytes.subarray(bytes.length - tail).toString("utf8").replace(/^\uFFFD+/, "");
+}
+
 /** Expose only core tools from the currently leased guest. No host shell, browser or controller filesystem. */
 export function workspaceTools(port: ConversationTools, mode: "inspect" | "execute", message: string): ResearchTools {
   const task = ownerInstructionText(message);
@@ -57,7 +69,8 @@ export function workspaceTools(port: ConversationTools, mode: "inspect" | "execu
   const named = namedVmCsv(message);
   if (named) outputs.add(named);
   const changes = new Map<string, { text?: string; hunks?: string[] }>();
-  const effects = new Set<string>();
+  // Each payload that already ran, with its tool. A later change makes an earlier command or whole-file write worth sending again.
+  const effects = new Map<string, string>();
   let python = false;
   let acted = false, ran = false, passed = false, failed = false, verifiedFile = false;
   const reads = new Set(["ls", "find", "grep", "read"]);
@@ -95,8 +108,8 @@ export function workspaceTools(port: ConversationTools, mode: "inspect" | "execu
         // Duplicate calls may carry different Codex RPC IDs. Never redispatch the same payload.
         const key = mutating ? digest(canonical([name, value])) : "";
         if (mutating) {
-          if (effects.has(key)) return { isError: true, content: "Already attempted. Inspect the result. Do not repeat the operation." };
-          effects.add(key);
+          if (effects.has(key)) return { isError: true, content: "Already attempted, and nothing changed since. The earlier result still applies. Change a file or the command before you run it again." };
+          effects.set(key, name);
         }
         active = true;
         try {
@@ -114,7 +127,8 @@ export function workspaceTools(port: ConversationTools, mode: "inspect" | "execu
           }
           if (name === "bash" && (info?.exitCode !== 0 || info.timedOut)) {
             failed = true;
-            return { isError: true, content: result.content.slice(0, 3000) + "\nCommand did not succeed. Inspect the cause before changing the approach." };
+            const outcome = info?.timedOut ? "It timed out." : typeof info?.exitCode === "number" ? `Exit code ${info.exitCode}.` : "";
+            return { isError: true, content: excerpt(result.content, 1500, 4500) + "\nCommand did not succeed. " + outcome + " Inspect the cause before changing the approach." };
           }
           if (result.isError && mutating) {
             failed = true;
@@ -123,7 +137,11 @@ export function workspaceTools(port: ConversationTools, mode: "inspect" | "execu
           }
           if (!result.isError) {
             observed = true;
-            if (mutating) { acted = true; failed = false; }
+            if (mutating) {
+              acted = true; failed = false;
+              // Edit, test, edit, test is ordinary work. An edit keeps its key: the same hunk never fits twice.
+              for (const [done, tool] of effects) if (done !== key && tool !== "edit") effects.delete(done);
+            }
             if (name === "bash") {
               ran = true;
               // Recognize a direct runner only, also from one named folder. Echoing a command or appending '|| true' is not proof.
@@ -152,8 +170,8 @@ export function workspaceTools(port: ConversationTools, mode: "inspect" | "execu
             }
           }
           const text = result.content;
-          const clipped = Buffer.byteLength(text) > 10000;
-          return { ...result, content: clipped ? Buffer.from(text).subarray(0, 10000).toString("utf8") + "\n[Truncated. Narrow the request.]" : text || "(empty)" };
+          return { ...result, content: name === "bash" ? excerpt(text, 4000, 6000) || "(no output)" : Buffer.byteLength(text) > 10000 ?
+            Buffer.from(text).subarray(0, 10000).toString("utf8").replace(/\uFFFD+$/, "") + "\n[Truncated. Narrow the request.]" : text || "(empty)" };
         } catch (error) {
           if (access !== "read") uncertain = true;
           throw error;
