@@ -213,11 +213,9 @@ for (const fence of ["pause", "stop", "expired", "owner", "policy", "quota"] as 
     if (fence === "owner") f.state.generation++;
     if (fence === "quota") f.state.quota = true;
     if (fence === "policy") {
-      const options = service().options, original = options.catalog;
-      options.catalog = actor => {
-        const current = original(actor);
-        return current && { ...current, policyRevision: current.policyRevision + 1 };
-      };
+      // The owner installs the rules again, which ends the scope that was reviewed with the schedule.
+      const rules = f.service.policy.owner, { contract: _, revision, ownerGeneration: __, ...input } = rules.current(f.owner())!;
+      rules.install(f.owner(), "again", revision, input);
     }
     await f.service.drain();
     expect(f.state.turns).toBe(0);

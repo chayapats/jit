@@ -114,9 +114,11 @@ export function openPolicyService(options: T.PolicyOptions): T.S15PolicyService 
   }
   /**
    * Every step from one revision to the current one must be exempt: one non-exempt revision in between (a reinstall or
-   * any other change) ends the earlier scope for good, whatever later revisions look like.
+   * any other change) ends the earlier scope for good, whatever later revisions look like. So does a revocation, which
+   * adds no revision itself: `endedRevision` is the last revision that the owner had revoked.
    */
   function exempt(from: T.StandingPolicy, to: T.StandingPolicy, view: (policy: T.StandingPolicy) => string): boolean {
+    if (from.revision <= (ledger.meta<number>('endedRevision') ?? 0)) return false;
     let previous = from;
     for (let revision = from.revision + 1; revision <= to.revision; revision++) {
       const next = revision === to.revision ? to : parse<T.StandingPolicy>(ledger.get('SELECT json FROM policies WHERE revision=?', revision));
@@ -337,7 +339,9 @@ export function openPolicyService(options: T.PolicyOptions): T.S15PolicyService 
     const p: T.StandingPolicy = { ...clone(input), contract: 's15-standing-policy/v1', revision: expectedRevision + 1, ownerGeneration: options.ownerGeneration() };
     v.nat(p.revision, true); if (p.expiresAt <= time()) v.fail('expired');
     for (const r of p.rules) { if (!r.purposes.every(x => v.contains(p.purposes, x)) || !r.bots.every(x => v.contains(p.bots, x)) || !r.resources.every(x => v.contains(p.resources, x)) || !r.recipients.every(x => v.contains(p.recipients, x)) || !r.selections.every(x => v.contains(p.selections, x))) v.fail('outside_scope'); }
-    ledger.run('INSERT INTO policies VALUES (?,?)', p.revision, v.canonical(p)); ledger.put('policy', p); ledger.put('policyRevoked', false); return p;
+    ledger.run('INSERT INTO policies VALUES (?,?)', p.revision, v.canonical(p)); ledger.put('policy', p);
+    if (old && ledger.meta('policyRevoked')) ledger.put('endedRevision', old.revision);
+    ledger.put('policyRevoked', false); return p;
   }
   function readableAction(a: T.PreparedAction): void {
     const w = parse<T.WorkAuthority>(ledger.get('SELECT json FROM works WHERE id=?', a.workId));
@@ -709,11 +713,18 @@ export function openPolicyService(options: T.PolicyOptions): T.S15PolicyService 
     usage() { return tx(() => ({ charged: clone(ledger.meta<T.BudgetVector>('charged')!), unsettled: unsettled() })); },
     reservations(workId) { return tx(() => { if (workId !== undefined) v.id(workId); return ledger.all<{ json: string }>('SELECT json FROM reservations').map(row => JSON.parse(row.json) as T.Reservation).filter(row => workId === undefined || row.workId === workId).map(clone); }); },
     maintenanceSource: () => ledger.db,
-    modelProvidersOnly(revision, providers) { return tx(() => {
+    sameForUse(revision, use) { return tx(() => {
       v.nat(revision, true); const p = policyCurrent(), from = parse<T.StandingPolicy>(ledger.get('SELECT json FROM policies WHERE revision=?', revision));
       if (!from || p.revision - revision > 256 || from.ownerGeneration !== p.ownerGeneration) return false;
-      const recipients = (list: T.Ref[]) => list.filter(r => !providers.some(x => v.equal(x.recipient, r))), selections = (list: T.Selection[]) => list.filter(s => !providers.some(x => v.equal(x.route, s.route)));
-      return exempt(from, p, x => v.canonical({ ...x, revision: 0, recipients: recipients(x.recipients), selections: selections(x.selections), rules: x.rules.map(r => ({ ...r, recipients: recipients(r.recipients), selections: selections(r.selections) })) }));
+      const scope = new Set(use.resources), { unused } = use;
+      const own = (list: T.Ref[]) => list.filter(r => r.id === use.bot), resources = (list: T.Ref[]) => list.filter(r => scope.has(r.id));
+      const recipients = (list: T.Ref[]) => list.filter(r => !unused.recipients.includes(r.id) && !use.providers.some(x => v.equal(x.recipient, r)));
+      const selections = (list: T.Selection[]) => list.filter(s => !use.providers.some(x => v.equal(x.route, s.route)));
+      // A rule that can only act on resources outside the scope says nothing about this use.
+      const idle = (r: T.Rule) => r.resources.length && !resources(r.resources).length && r.adapters.length && r.adapters.every(a => resourceBoundAdapters.has(a) || unused.adapters.includes(a));
+      return exempt(from, p, x => v.canonical({ ...x, revision: 0, bots: own(x.bots), resources: resources(x.resources), recipients: recipients(x.recipients), selections: selections(x.selections),
+        rules: x.rules.filter(r => !idle(r)).map(r => ({ ...r, bots: own(r.bots), resources: resources(r.resources), recipients: recipients(r.recipients), selections: selections(r.selections),
+          adapters: r.adapters.filter(a => !unused.adapters.includes(a)), operations: r.operations.filter(o => !unused.operations.includes(o)) })) }));
     }); },
     namesRecipient(recipient) { return tx(() => !!getPolicy()?.recipients.some(r => v.equal(r, recipient))); },
     subscriptionLimits() { return tx(() => clone(subscriptionBounds)); },
