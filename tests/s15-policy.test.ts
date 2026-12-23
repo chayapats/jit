@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import { readFileSync, writeFileSync } from 'node:fs';
-import type { ActionClass, OwnerActor, PolicyInput, WorkActor } from '../src/s15/policy';
+import type { ActionClass, OwnerActor, PolicyInput, PolicyUse, Ref, WorkActor } from '../src/s15/policy';
 import { PolicyError, openPolicyService } from '../src/s15/policy';
-import { s15PolicyProvider } from '../src/s15/policy/defaults';
+import { s15DefaultPolicy, s15PolicyProvider, s16GithubDefaultOperations, type DefaultResource } from '../src/s15/policy/defaults';
 import { canonical, unknownUsage, zero } from '../src/s15/policy/validation';
 import { claudePolicy } from '../src/s16/assistant/claude';
 import { actionRef, bound, draft, fence, fixture, held, ref, rule, selection, type Fixture } from './fixtures/s15-policy';
@@ -207,12 +207,14 @@ test('owner denial vetoes a pending revision that cannot be approved, and never 
 
 describe('standing rules that gain one more model provider (CLAUDE16-03)', () => {
   const claude = claudePolicy(), claudeRoute = claude.selections[0]!.route, partners = [{ recipient: claude.recipient, route: claudeRoute }];
+  /** A schedule that uses every resource of the fixture. */
+  const use = { bot: 'bot', resources: ['account', 'repo'], unused: { adapters: [], operations: [], recipients: [] } };
   const joined = (policy: PolicyInput) => s15PolicyProvider(policy, claude, true);
   /** The first rules name only the work's own provider. The catalog already knows both, as it does on a host. */
   function provider() {
     const f = fixture(); fixtures.push(f); f.input.rules = [rule('owner_requested_work')];
     f.add('recipient', claude.recipient); f.add('route', claudeRoute); f.add('purpose', ref('other_purpose')); for (const s of claude.selections) f.add('model', s.model);
-    return { f, first: f.install().revision, only: () => f.service.control.modelProvidersOnly(1, partners) };
+    return { f, first: f.install().revision, only: () => f.service.control.sameForUse(1, { ...use, providers: partners }) };
   }
   /** Every other change of the rules. Each names something that the work below uses, or the rules as a whole. */
   const changes: Record<string, (p: PolicyInput) => void> = {
@@ -251,7 +253,7 @@ describe('standing rules that gain one more model provider (CLAUDE16-03)', () =>
   });
 
   test('only the named provider may differ, and a reinstall or an unknown revision is not such a difference', () => {
-    const { f } = provider(), only = (revision: number, list: typeof partners) => f.service.control.modelProvidersOnly(revision, list);
+    const { f } = provider(), only = (revision: number, list: typeof partners) => f.service.control.sameForUse(revision, { ...use, providers: list });
     f.install(joined(f.input)); expect(only(1, partners)).toBe(true);
     for (const list of [[], [{ recipient: ref('other'), route: claudeRoute }], [{ recipient: claude.recipient, route: ref('route') }]]) expect(only(1, list)).toBe(false);
     expect(only(99, partners)).toBe(false);
@@ -259,5 +261,57 @@ describe('standing rules that gain one more model provider (CLAUDE16-03)', () =>
     // One work may ignore a recipient that it does not name (ADR 0089). The rules still differ in more than the provider.
     const { f: g, only: whole } = provider(), narrow = g.admit({ selectionPin: selection, recipients: [ref('payee')] }).actor!, fewer = structuredClone(g.input);
     changes.recipient!(fewer); g.install(joined(fewer)); g.service.work.guard(narrow); expect(whole()).toBe(false);
+  });
+});
+
+describe('standing rules that change beside a schedule (#545)', () => {
+  const claude = claudePolicy(), other = ref('other_bot'), resource = (id: string, kind: DefaultResource['kind'], adapter: string, operations: string[], recipient?: Ref): DefaultResource =>
+    ({ ref: ref(id), kind, label: id, adapters: [{ id: adapter, operations }], ...(recipient ? { recipient } : {}) });
+  const computer = resource('computer', 'computer', 'working_vm', ['vm_write', 'vm_shell']), tracker = resource('tracker', 'source', 's16_source', ['source_call'], ref('tracker_owner')), wiki = resource('wiki', 'source', 's16_source', ['source_call'], ref('wiki_owner'));
+  const repo = (id: string) => resource(id, 'repository', 's15_github', [...s16GithubDefaultOperations]), github = ref('github');
+  const unused = { adapters: ['s15_github'], operations: s16GithubDefaultOperations, recipients: ['github', 'tracker_owner', 'wiki_owner'] };
+  /** The rules that Jit proposes for these Bots, resources and connections. */
+  const rules = ({ bots = [], resources = [computer], github: recipients = [], provider = false, lifetimeMs = 50_000 }: { bots?: Ref[]; resources?: DefaultResource[]; github?: Ref[]; provider?: boolean; lifetimeMs?: number } = {}) => {
+    const policy = s15DefaultPolicy({ now: 0, bot: ref('bot'), extraBots: bots, resources, selections: [{ selection, recipient: ref('payee'), charge: 'subscription', label: 'fixture' }], extraRecipients: recipients, budget: null, lifetimeMs })!;
+    return provider ? s15PolicyProvider(policy, claude, true) : policy;
+  };
+  function installed(...steps: PolicyInput[]) {
+    const f = fixture(); fixtures.push(f);
+    for (const step of steps) {
+      for (const [kind, list] of [['purpose', step.purposes], ['bot', step.bots], ['resource', step.resources], ['recipient', step.recipients], ['route', step.selections.map(s => s.route)], ['model', step.selections.map(s => s.model)]] as const) for (const r of list) f.add(kind, r);
+      f.install(step);
+    }
+    return { f, same: (resources = ['computer'], extra: Partial<PolicyUse> = {}) => f.service.control.sameForUse(1, { bot: 'bot', resources, providers: [{ recipient: claude.recipient, route: claude.selections[0]!.route }], unused, ...extra }) };
+  }
+
+  test('a Bot, a source, a repository or a provider that it does not use keeps the reviewed scope', () => {
+    const base = rules();
+    for (const [name, steps] of Object.entries({
+      'a Bot joins': [rules({ bots: [other] })], 'a Bot joins and leaves': [rules({ bots: [other] }), base],
+      'a source is connected': [rules({ resources: [computer, tracker] })], 'a source is connected and removed': [rules({ resources: [computer, tracker] }), base],
+      'the first repository': [rules({ resources: [computer, repo('repo')], github: [github] })], 'a repository is removed': [rules({ resources: [computer, repo('repo')], github: [github] }), base],
+      'a provider': [rules({ provider: true })],
+      'all of them, one after the other': [rules({ bots: [other] }), rules({ bots: [other], resources: [computer, tracker] }), rules({ bots: [other], resources: [computer, tracker, repo('repo')], github: [github] }), rules({ bots: [other], resources: [computer, tracker, repo('repo')], github: [github], provider: true })],
+    })) expect({ name, same: installed(base, ...steps).same() }).toEqual({ name, same: true });
+    // The same for a schedule that uses one source or one repository, when another one joins.
+    expect(installed(rules({ resources: [computer, tracker] }), rules({ resources: [computer, tracker, wiki] })).same(['computer', 'tracker'], { unused: { ...unused, recipients: ['github', 'wiki_owner'] } })).toBe(true);
+    const repos = [repo('repo')]; expect(installed(rules({ resources: [computer, ...repos], github: [github] }), rules({ resources: [computer, ...repos, repo('second')], github: [github] })).same(['computer', 'repo'], { unused: { adapters: [], operations: [], recipients: [] } })).toBe(true);
+  });
+
+  test('a change that touches what it uses ends the reviewed scope, also after it is reverted', () => {
+    const base = rules({ resources: [computer, tracker], bots: [other] }), used = ['computer', 'tracker'], own = { unused: { ...unused, recipients: ['github', 'wiki_owner'] } };
+    const changed = (edit: (policy: PolicyInput) => void) => { const next = structuredClone(base); edit(next); return next; };
+    for (const [name, next] of Object.entries({
+      'its own Bot leaves': changed(p => { for (const x of [p, ...p.rules]) x.bots = [other]; }), 'its source is removed': rules({ bots: [other] }),
+      'its source has a new generation': changed(p => { for (const x of [p, ...p.rules]) x.resources = x.resources.map(r => r.id === 'tracker' ? { ...r, generation: 2 } : r); }),
+      'a purpose': changed(p => { p.purposes.push(ref('other_purpose')); }), 'a narrower rule': changed(p => { p.rules[0]!.operations.pop(); }), 'a wider rule': changed(p => { p.rules[0]!.operations.push('vm_admin'); }),
+      'a new rule on its resource': changed(p => { p.rules.push({ ...structuredClone(p.rules[0]!), id: 'extra' }); }), 'a recipient that its rules name': changed(p => { p.recipients.push(ref('new')); p.rules[0]!.recipients.push(ref('new')); }),
+      'another expiry': rules({ resources: [computer, tracker], bots: [other], lifetimeMs: 60_000 }),
+    })) for (const steps of [[next], [next, base], [rules({ resources: [computer, tracker] }), next]]) expect({ name, steps: steps.length, same: installed(base, ...steps).same(used, own) }).toEqual({ name, steps: steps.length, same: false });
+    expect(installed(base, base).same(used, own)).toBe(false);
+    // A schedule that uses a repository does not ignore the GitHub rules.
+    expect(installed(rules({ resources: [computer, repo('repo')] }), rules({ resources: [computer, repo('repo')], github: [github] })).same(['computer', 'repo'], { unused: { adapters: [], operations: [], recipients: [] } })).toBe(false);
+    const { f, same } = installed(base, rules({ resources: [computer, tracker] })); expect(same(used, own)).toBe(true);
+    f.ownerGeneration = 2; throws(() => same(used, own), 'authority_revoked');
   });
 });

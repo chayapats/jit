@@ -3,6 +3,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { HostClock } from "schway/host";
 import type { PublicReader } from "../../src/s16/assistant/web";
+import type { SourceNetworkPorts } from "../../src/s16/connections/net";
 import { effortName, modelName } from "../../src/s16/client/chat-models";
 import type { scriptedClaude } from "./claude-account";
 import type { ChatScript, ChatTurnRecord } from "./claude-cli";
@@ -13,12 +14,12 @@ export const opus = { model: "claude-opus-5-5", effort: "high" }, sonnet = { mod
 export const sol = { model: "gpt-6.2-sol", effort: "medium" };
 
 /** The assistant with a connected Codex workspace and a scripted Claude Code beside it. Both use the test clock. */
-export async function claudeChat(cli: ReturnType<typeof scriptedClaude>, options: { origin?: string; clock?: HostClock; reader?: PublicReader; webhookOrigin?: string; workspace?: boolean; storage?: { root: string; create: boolean }; guest?: ReturnType<typeof scriptedGuest> } = {}) {
+export async function claudeChat(cli: ReturnType<typeof scriptedClaude>, options: { origin?: string; clock?: HostClock; reader?: PublicReader; webhookOrigin?: string; workspace?: boolean; network?: SourceNetworkPorts; storage?: { root: string; create: boolean }; guest?: ReturnType<typeof scriptedGuest> } = {}) {
   const db = new Database(":memory:");
   let run = cli.service("chat", { db });
   const { state } = run, installed = { claude: true };
   const f = await trialFixture(options.origin, options.reader ?? { lookup: async () => null }, undefined, undefined, options.clock, options.webhookOrigin, {
-    ...(options.guest ? { guest: options.guest } : {}), ...(options.storage ? { storage: options.storage } : {}),
+    ...(options.guest ? { guest: options.guest } : {}), ...(options.storage ? { storage: options.storage } : {}), ...(options.network ? { network: options.network } : {}),
     claude(now) {
       if (!installed.claude) return null;
       run = cli.service("chat", { db, state, now });

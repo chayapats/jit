@@ -114,7 +114,7 @@ export interface RoutineServiceOptions<Actor> {
   owner(snapshot: { ownerId: string; generation: number }): Actor | null;
   /** Live standing policy choices; null when no usable policy is installed. */
   catalog(actor: Actor): { policyRevision: number; policyExpiresAt: number; purposes: RoutineCatalogEntry[]; resources: RoutineCatalogEntry[]; defaults: RoutineScope | null; models?: ChatModel[];
-    /** True when the rules have changed since that revision only in which model providers they name. */ sameScope?(revision: number): boolean } | null;
+    /** True when no change of the rules since the routine's revision touched its Bot, its resources or the rules on them. */ sameScope?(routine: Pick<Routine, "policyRevision" | "draft">): boolean } | null;
   /** Checks the account of a chosen model before a run is spent. Null when it can start now. */
   hold?(choice: ChatChoice): { code: string; resetsAt?: number } | null;
   conversation: {

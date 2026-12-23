@@ -145,14 +145,23 @@ export interface WorkPort { reserveRead(actor: WorkActor, input: ReadInput): Rea
 /** Protected owner API, suitable for authenticated HTTP/channel wrappers; no natural-language approval parsing is supplied.
  * current with requireUsable checks revocation, owner generation and expiry without admission, dispatch or activity. */
 export interface OwnerPort { authenticate(proof: unknown): OwnerActor; current(actor: OwnerActor, options?: { requireUsable: true }): StandingPolicy | null; prepareInterpretation(actor: OwnerActor, input: InterpretationInput): { authority: WorkAuthority; purposes: Ref[] }; proposePolicy(actor: OwnerActor, input: PolicyInput | null): PolicyProposal; installProposal(actor: OwnerActor, requestId: string, proposalHash: string): StandingPolicy; actionSlip(actor: OwnerActor, action: ActionRef): ActionSlip; decidePending(actor: OwnerActor, input: PendingDecisionInput): void; install(actor: OwnerActor, requestId: string, expectedRevision: number, input: PolicyInput): StandingPolicy; admit(actor: OwnerActor, request: WorkRequest): WorkReceipt; decide(actor: OwnerActor, input: ApprovalInput): void; approveRecurringRule(actor: OwnerActor, requestId: string, expectedRevision: number, rule: Rule): StandingPolicy; revoke(actor: OwnerActor, requestId: string, scope: { kind: 'policy' } | { kind: 'work'; id: string }): void; inspect(actor: OwnerActor, action: ActionRef): { action: PreparedAction; observation: Observation | null }; /** Read-only historical purpose/Bot/model of the work that prepared this owner-readable action, even after that work expired or was revoked. It grants nothing. */ actionScope?(actor: OwnerActor, action: ActionRef): { purpose: Ref; bot: Ref; selection: Selection }; reconcile(actor: OwnerActor, action: ActionRef, requestId: string): Promise<Observation>; recordStatement(actor: OwnerActor, action: ActionRef, requestId: string, outcome: 'occurred' | 'did_not_occur'): void }
+/** What a long-lived configuration uses of the rules. Other Bots, other resources and the parts named in `providers` and
+ * `unused` may change beside it. Every other change ends its reviewed scope. */
+export interface PolicyUse {
+  bot: string; resources: readonly string[];
+  /** Model providers that can never run this work, because it keeps its own model. */
+  providers: readonly { recipient: Ref; route: Ref }[];
+  /** Integrations that act only on their own resources, when none of these is in `resources`. Recipients are IDs. */
+  unused: { adapters: readonly string[]; operations: readonly string[]; recipients: readonly string[] };
+}
 /** Host-only control integration. Recording usage never grants publication or dispatch authority. */
 export interface ControlPort {
   /** Protected host maintenance only; never an owner/work command or ordinary export. */
   maintenanceSource?(): import('bun:sqlite').Database;
   /** Current policy for a live work ID; protected owning adapters only. */ policyForWork(workId: string): StandingPolicy; settleRead(claimId: string, observation: Observation, resultHash: string | null): void; publishRead(actor: WorkActor, claimId: string): { observation: Observation; resultHash: string | null }; bindWork(workId: string): WorkActor; settleReservation(id: string, usage: Usage, transportSettled: boolean): void; publishable(actor: WorkActor, action: ActionRef): Observation; usage(): { charged: BudgetVector; unsettled: number }; /** Read-only host projection; never dispatches or rebinds a claim. */ reservations(workId?: string): Reservation[]; /** Configured technical limits, with no inferred monetary allowance. */ subscriptionLimits(): { concurrency: number; perWork: SubscriptionModels['perWork']; tools?: SubscriptionModels['tools'] } | null;
-  /** CLAUDE16-03: true when every policy change since `revision` only added or removed these model providers. A routine or
-   * another long-lived configuration then keeps its reviewed scope. An unusable current policy throws. */
-  modelProvidersOnly(revision: number, providers: readonly { recipient: Ref; route: Ref }[]): boolean;
+  /** True when no policy change since `revision` touched this use of the rules. A routine or another long-lived
+   * configuration then keeps the scope that the owner reviewed (ADR 0083). An unusable current policy throws. */
+  sameForUse(revision: number, use: PolicyUse): boolean;
   /** Whether the installed rules name this recipient, usable or not. It grants nothing. */
   namesRecipient(recipient: Ref): boolean; close(): void }
 /** Explicit opt-in protected policy service. It does not select a runtime, migrate S14 or expose an unauthenticated network server. */

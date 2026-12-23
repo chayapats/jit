@@ -511,7 +511,7 @@ export class RoutineService<Actor> {
 
   #checkScope(actor: Actor, routine: Routine): void {
     const catalog = this.options.catalog(actor), scope = routine.draft.scope;
-    if (routine.state !== "active" || !catalog || catalog.policyRevision !== routine.policyRevision && !catalog.sameScope?.(routine.policyRevision) ||
+    if (routine.state !== "active" || !catalog || catalog.policyRevision !== routine.policyRevision && !catalog.sameScope?.(routine) ||
         this.now() >= Math.min(routine.draft.limits.endsAt, catalog.policyExpiresAt) ||
         !catalog.purposes.some(item => item.id === scope.purposeId) ||
         scope.resourceIds.some(id => !catalog.resources.some(item => item.id === id))) bad("outside_scope", 409);

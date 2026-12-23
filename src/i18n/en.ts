@@ -6455,7 +6455,7 @@ export const en: Record<MessageKey, string> = {
   "s16.routine.error.invalid_routine_limits": "Choose between 1 and 366 runs and an end date within a year.",
   "s16.routine.error.routine_outlives_policy": "The end date is after your standing rules expire. Choose an earlier date.",
   "s16.routine.error.routine_never_runs": "This schedule has no run before the end date.",
-  "s16.routine.error.outside_scope": "That purpose or resource is not in your current standing rules.",
+  "s16.routine.error.outside_scope": "Your current standing rules do not cover this purpose or resource, or they changed for something that this routine uses. Create the routine again to review it under the current rules.",
   "s16.routine.error.invalid_routine_scope": "Choose a purpose and at least one resource.",
   "s16.routine.error.invalid_routine_name": "Give the routine a short name.",
   "s16.routine.error.invalid_routine_instruction": "Write what the routine should do.",

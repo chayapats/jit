@@ -6459,7 +6459,7 @@ export const th = {
   "s16.routine.error.invalid_routine_limits": "เลือก 1 ถึง 366 รอบ และวันสิ้นสุดภายในหนึ่งปี",
   "s16.routine.error.routine_outlives_policy": "วันสิ้นสุดอยู่หลังวันที่กฎถาวรของคุณหมดอายุ เลือกวันที่ก่อนหน้านั้น",
   "s16.routine.error.routine_never_runs": "ตารางนี้ไม่มีรอบก่อนวันสิ้นสุด",
-  "s16.routine.error.outside_scope": "วัตถุประสงค์หรือทรัพยากรนั้นไม่อยู่ในกฎถาวรปัจจุบันของคุณ",
+  "s16.routine.error.outside_scope": "กฎถาวรปัจจุบันของคุณไม่ครอบคลุมวัตถุประสงค์หรือทรัพยากรนี้ หรือกฎของสิ่งที่งานประจำนี้ใช้เปลี่ยนไปแล้ว สร้างงานประจำนี้ใหม่เพื่อตรวจทานตามกฎปัจจุบัน",
   "s16.routine.error.invalid_routine_scope": "เลือกวัตถุประสงค์และทรัพยากรอย่างน้อยหนึ่งรายการ",
   "s16.routine.error.invalid_routine_name": "ตั้งชื่อสั้น ๆ ให้งานประจำ",
   "s16.routine.error.invalid_routine_instruction": "เขียนว่างานประจำต้องทำอะไร",

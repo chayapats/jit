@@ -709,11 +709,18 @@ export function openPolicyService(options: T.PolicyOptions): T.S15PolicyService 
     usage() { return tx(() => ({ charged: clone(ledger.meta<T.BudgetVector>('charged')!), unsettled: unsettled() })); },
     reservations(workId) { return tx(() => { if (workId !== undefined) v.id(workId); return ledger.all<{ json: string }>('SELECT json FROM reservations').map(row => JSON.parse(row.json) as T.Reservation).filter(row => workId === undefined || row.workId === workId).map(clone); }); },
     maintenanceSource: () => ledger.db,
-    modelProvidersOnly(revision, providers) { return tx(() => {
+    sameForUse(revision, use) { return tx(() => {
       v.nat(revision, true); const p = policyCurrent(), from = parse<T.StandingPolicy>(ledger.get('SELECT json FROM policies WHERE revision=?', revision));
       if (!from || p.revision - revision > 256 || from.ownerGeneration !== p.ownerGeneration) return false;
-      const recipients = (list: T.Ref[]) => list.filter(r => !providers.some(x => v.equal(x.recipient, r))), selections = (list: T.Selection[]) => list.filter(s => !providers.some(x => v.equal(x.route, s.route)));
-      return exempt(from, p, x => v.canonical({ ...x, revision: 0, recipients: recipients(x.recipients), selections: selections(x.selections), rules: x.rules.map(r => ({ ...r, recipients: recipients(r.recipients), selections: selections(r.selections) })) }));
+      const scope = new Set(use.resources), { unused } = use;
+      const own = (list: T.Ref[]) => list.filter(r => r.id === use.bot), resources = (list: T.Ref[]) => list.filter(r => scope.has(r.id));
+      const recipients = (list: T.Ref[]) => list.filter(r => !unused.recipients.includes(r.id) && !use.providers.some(x => v.equal(x.recipient, r)));
+      const selections = (list: T.Selection[]) => list.filter(s => !use.providers.some(x => v.equal(x.route, s.route)));
+      // A rule that can only act on resources outside the scope says nothing about this use.
+      const idle = (r: T.Rule) => r.resources.length && !resources(r.resources).length && r.adapters.length && r.adapters.every(a => resourceBoundAdapters.has(a) || unused.adapters.includes(a));
+      return exempt(from, p, x => v.canonical({ ...x, revision: 0, bots: own(x.bots), resources: resources(x.resources), recipients: recipients(x.recipients), selections: selections(x.selections),
+        rules: x.rules.filter(r => !idle(r)).map(r => ({ ...r, bots: own(r.bots), resources: resources(r.resources), recipients: recipients(r.recipients), selections: selections(r.selections),
+          adapters: r.adapters.filter(a => !unused.adapters.includes(a)), operations: r.operations.filter(o => !unused.operations.includes(o)) })) }));
     }); },
     namesRecipient(recipient) { return tx(() => !!getPolicy()?.recipients.some(r => v.equal(r, recipient))); },
     subscriptionLimits() { return tx(() => clone(subscriptionBounds)); },

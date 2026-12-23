@@ -74,7 +74,7 @@ import { openWorkService, openResumeBindings, createResponsibilityProjectionHand
 import { GithubService, GithubStore, createGithubActionAdapter, createGithubConversationTools, createGithubHandler, githubReadHandler, type GithubLimits, type GithubRepository, type GithubWorkspace, type ProtectedGithubGateway } from './github';
 import { GithubConnections, s15GithubRecipient } from './github/connection';
 import { webGithubDisclosure } from './github/disclosure';
-import { s15DefaultPolicy, s15DefaultRefs, s15NeedsBudget, s15SamePolicyScope, s15MeteredBudget, S15_DEFAULT_POLICY_LIFETIME_MS, S15_POLICY_RENEW_WINDOW_MS, s15BudgetPeriods, s15HeldClasses, type DefaultResource, type DefaultSelection } from './policy/defaults';
+import { s15DefaultPolicy, s15DefaultRefs, s16GithubDefaultOperations, s15NeedsBudget, s15SamePolicyScope, s15MeteredBudget, S15_DEFAULT_POLICY_LIFETIME_MS, S15_POLICY_RENEW_WINDOW_MS, s15BudgetPeriods, s15HeldClasses, type DefaultResource, type DefaultSelection } from './policy/defaults';
 import { openDisclosureService } from './disclosure';
 import { createRecurringRules, type RecurringRuleOptions } from './policy/recurring';
 import type { ComposedDisclosure } from './disclosure/composition';
@@ -836,6 +836,19 @@ export async function composeS15(options: S15CompositionOptions) {
     };
     // Fixed, not read from the registry: a sign-in that is off at this start must not end a routine that never used it.
     const partners = options.codexChat?.partners ?? [];
+    /**
+     * #545 (ADR 0083): a Bot or a connection that a routine does not use leaves its reviewed scope as it was. A source has
+     * its own recipient, and a GitHub action always names a repository, so neither can act for a routine without them.
+     */
+    const sameScope = ({ policyRevision, draft }: Pick<import('../s16/routines/types').Routine, 'policyRevision' | 'draft'>) => {
+      const resources = draft.scope.resourceIds, github = !githubIds().some(id => resources.includes(id));
+      const sources = (connections?.records() ?? []).filter(r => !resources.includes(r.resource.id)).map(r => r.recipient.id);
+      const repositories = githubConnections ? [s15GithubRecipient] : options.disclosure?.githubRecipients ?? [];
+      try {
+        return policy.control.sameForUse(policyRevision, { bot: bots?.conversationBot(draft.conversationId) ?? options.conversation.bot.id, resources, providers: partners,
+          unused: { adapters: github ? ['s15_github'] : [], operations: github ? s16GithubDefaultOperations : [], recipients: github ? [...sources, ...repositories.map(r => r.id)] : sources } });
+      } catch (error) { if (error instanceof PolicyError) return false; throw error; } // Revoked or expired rules cover nothing.
+    };
     const routines: RoutineService<OwnerActor> | undefined = options.routines ? new RoutineService<OwnerActor>({ requireOwnerStart: !!harness, automaticSchedules: !!harness?.assistant, automaticReactions: !!harness?.assistant, path: join(root, 'routines.sqlite'), installationId: options.installationId, create: options.create || created.includes('routines.sqlite'), keyPath: join(root, 'routine-hooks.key'), origin: options.origin, now: clockNow,
       principal: principalOf, owner: snapshot => channelOwner(snapshot, () => true),
       catalog: owner => {
@@ -844,7 +857,7 @@ export async function composeS15(options: S15CompositionOptions) {
         const purposes = current.purposes.filter(purpose => purpose.id !== current.interpretationPurpose?.id).map(purpose => ({ id: purpose.id, label: purpose.id, kind: null }));
         const resources = current.resources.filter(resource => labels.has(resource.id)).map(resource => ({ id: resource.id, label: labels.get(resource.id)!.label, kind: labels.get(resource.id)!.kind }));
         const workspace = resources.find(resource => resource.id === options.vm.resource.id) ?? resources[0];
-        return { models: routineModels(current.selections), sameScope: (revision: number) => !!partners.length && policy.control.modelProvidersOnly(revision, partners), policyRevision: current.revision, policyExpiresAt: Math.min(current.expiresAt, current.budget?.expiresAt ?? current.expiresAt), purposes, resources, defaults: purposes[0] && workspace ? { purposeId: purposes[0].id, resourceIds: [workspace.id], access: 'read' as const } : null };
+        return { models: routineModels(current.selections), sameScope, policyRevision: current.revision, policyExpiresAt: Math.min(current.expiresAt, current.budget?.expiresAt ?? current.expiresAt), purposes, resources, defaults: purposes[0] && workspace ? { purposeId: purposes[0].id, resourceIds: [workspace.id], access: 'read' as const } : null };
       },
       ...(options.codexChat?.preflight ? { hold: (choice: import('../s16/client/chat-models').ChatChoice) => { const row = chosenRow(choice); return row ? options.codexChat!.preflight!(row.selection) : { code: 'route_unavailable' }; } } : {}),
       conversation: { submitRoutine: (actor, command, pin) => conversation.submitRoutine(actor, command, pin), row: (actor, id) => conversationRequestView(conversation, actor, id), stop: (actor, id) => conversation.stop(actor, id), saved: id => store.db.query('SELECT 1 FROM requests WHERE id=?').get(id) !== null },
