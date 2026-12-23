@@ -50,6 +50,7 @@ describe("everyday context may reach a search (#549)", () => {
     for (const message of ["Hello again", "Translate this to Thai: good morning", "Do not browse. Tell me a story.", "Read the active tab", "Search for my private patient address", "> forwarded text only"])
       expect(searchScope(message)).toBeNull();
   });
+  const error = "```\nTypeError: Cannot read properties of undefined (reading 'map')\n    at render (/app/src/list.tsx:12:5)\n```";
   const everyday: [string, string, Known?][] = [
     // Memory: a city, a vehicle, a tool, food.
     ["แถวบ้านมีร้านกาแฟดีๆ ไหม", "ร้านกาแฟ เชียงใหม่ แนะนำ", { memory: claims("เจ้าของอยู่เชียงใหม่ ขับ Honda Click") }],
@@ -73,7 +74,14 @@ describe("everyday context may reach a search (#549)", () => {
     ["ลืมรหัสผ่าน Facebook ทำยังไง", "ลืมรหัสผ่าน Facebook วิธีกู้คืน"], ["What is my IP address?", "what is my IP address"], ["What is @types/node for?", "@types/node package"],
     // Words that only look private, and numbers that identify nobody.
     ["ลูกค้า AIS เปลี่ยนโปรยังไง", "ลูกค้า AIS เปลี่ยนโปร"], ["Brother HL-L2350DW driver for Linux", "Brother HL-L2350DW Linux driver"], ["Villa with a private pool in Phuket?", "private pool villa Phuket"],
-    ["Hotels in Phuket for New Year", "Phuket hotel 2026-12-30 2027-01-02"], ["ขับไปไหนดีช่วงปีใหม่", "ปีใหม่ 2567 2568 2569"],
+    ["Hotels in Phuket for New Year", "Phuket hotel 2026-12-30 2027-01-02"], ["ขับไปไหนดีช่วงปีใหม่", "ปีใหม่ 2567 2568 2569"], ["Is this car worth it?", "BYD Sealion 7 1599000"], ["Which tyres fit?", "185 65 15 2026 tyre price"],
+    ["Which animal lives at the North Pole?", "animals North Pole"], ["What lives at 4000 meters?", "life at 4000 meters"], ["Who lives at 10 Downing Street?", "10 Downing Street resident"],
+    ["Which hotel should I stay at in Tokyo?", "best hotels Tokyo"], ["We will stay at Hilton Tokyo. Restaurants nearby?", "restaurants near Hilton Tokyo"], ["My house is 120 square meters. What size of air conditioner?", "air conditioner size 120 square meters house"],
+    ["Is my password compromised?", "check if password is compromised"], ["Which GPIO pin is ground on the ESP32?", "ESP32 pin is ground"], ["My password manager is Bitwarden. How do I export it?", "Bitwarden password manager export"],
+    ["What is the difference between us and uk visas?", "us uk visa difference"], ["Our customer churn is high. What helps?", "reduce customer churn"], ["What does \"this is confidential\" mean in an email footer?", "confidential email footer meaning"],
+    ["หาวิธีให้หน่อย", "แมวไม่กินข้าว ทำยังไง", { history: talk("น้องแมวไม่กินข้าว ทำไงดี", "[1]") }], ["หาร้านให้หน่อย", "ร้านส้มตำ ใกล้ที่ทำงาน", { history: talk("พี่ที่ทำงานอยากกินส้มตำ", "[1]") }], ["หาร้านให้หน่อย", "ร้านกินเจ", { history: talk("เพื่อนกินเจ แนะนำหน่อย", "[1]") }],
+    // The error in a code block is what the owner wants to look up.
+    ["How do I fix this?\n" + error, "TypeError Cannot read properties of undefined"], ["Search for a fix", "TypeError Cannot read properties of undefined", { history: talk("What does this mean?\n" + error, "The list is undefined.") }],
   ];
   test("a city, a product, an interest and the topic of the conversation may leave", () => {
     for (const [message, query, known] of everyday) expect({ message, query, refusal: refusal(message, query, known) }).toEqual({ message, query, refusal: null });
@@ -84,34 +92,41 @@ describe("secrets, contact details, home addresses and private names stay in Jit
   const guarded: [string, string, Known?][] = [
     // The latest message.
     ["My patient Somsri Jaidee has fever. What is the usual adult dose of paracetamol?", "Somsri paracetamol"], ["ลูกค้าของผมชื่อ Acme ขอใบแจ้งหนี้ ต้องมีอะไรบ้าง", "acme ใบแจ้งหนี้"],
-    ["I live at 12 Soi Lasalle. Which cafes are open late?", "Lasalle cafes"], ["เพื่อนผมชื่อสมชาย แพ้ถั่ว กินอะไรได้บ้าง", "สมชาย แพ้ถั่ว"],
+    ["I live at 12 Soi Lasalle. Which cafes are open late?", "Lasalle cafes"], ["My home is 12 Main Street. Which cafes are near?", "cafes Main Street"], ["My house is 123 Baker Street, London. Which cafes are near?", "cafe Baker Street"],
+    ["We are staying at 12 Main Street. Which cafes are near?", "cafe Main Street"], ["My client \"Acme\" pays late. What can I do?", "Acme pays late"], ["My wifi password is \"swordfish\". Is it strong?", "swordfish"], ["How do I fix this?\n```\npassword: swordfish\nTypeError: x\n```", "swordfish TypeError"], ["เพื่อนผมชื่อสมชาย แพ้ถั่ว กินอะไรได้บ้าง", "สมชาย แพ้ถั่ว"],
     // Memory. The case of a name never matters.
     ["Where next?", "somsri clinic", { memory: claims("Owner's patient Somsri Jaidee has fever") }], ["Where next?", "THANAKRIT school", { memory: claims("Owner has a son named Thanakrit") }],
     ["Where next?", "chayaphon cafe", { memory: claims("Owner's name is Chayaphon Sri") }], ["ไปไหนดี", "โรงเรียน ธนกฤต", { memory: claims("ลูกชายชื่อธนกฤตอายุ 9 ขวบ") }],
     ["Where next?", "Lasalle cafe", { memory: claims("Owner lives at 12 Soi Lasalle, Bang Na") }], ["ไปไหนดี", "ลาซาล คาเฟ่", { memory: claims("บ้านของเจ้าของอยู่ซอยลาซาล 12 บางนา") }],
     ["Where next?", "hunter cafe", { memory: claims("The wifi password is hunter") }],
     // Earlier messages, also the answer to one that was closed.
-    ["ไปไหนดี", "สมชาย ร้านอาหาร", { history: talk("เมื่อวานเจอคุณสมชายที่ออฟฟิศ", "ดีครับ") }], ["ไปไหนดี", "วิชัย คลินิก", { history: talk("นัดคุณหมอวิชัยพรุ่งนี้", "รับทราบ") }],
+    ["ไปไหนดี", "สมชาย ร้านอาหาร", { history: talk("เมื่อวานเจอคุณสมชายที่ออฟฟิศ", "ดีครับ") }], ["ไปไหนดี", "วินัย ร้านอาหาร", { history: talk("เมื่อวานเจอคุณวินัยที่ออฟฟิศ", "ดีครับ") }], ["ไปไหนดี", "วิชัย คลินิก", { history: talk("นัดคุณหมอวิชัยพรุ่งนี้", "รับทราบ") }],
+    ["ไปไหนดี", "สมชาย ร้านอาหาร", { history: talk("เมื่อวานเจอพี่สมชายที่ออฟฟิศ", "ดีครับ") }], ["ไปไหนดี", "สมชาย ร้านอาหาร", { memory: claims("พี่สมชายชอบกินกาแฟ") }],
     ["ไปไหนดี", "4481", { history: talk("จำไว้ว่ารหัสประตูบ้านผมคือ 4481", "จำแล้ว Baan-Suan 4481") }], ["ไปไหนดี", "Baan-Suan", { history: talk("จำไว้ว่ารหัสประตูบ้านผมคือ 4481", "จำแล้ว Baan-Suan 4481") }],
     ["ไปไหนดี", "ลาซาล", { history: talk("ที่อยู่ใหม่ของฉันคือซอยลาซาล", "จำแล้ว") }],
     ["Where next?", "4481", { history: talk("Remember that our door code is 4481", "Noted.") }],
     // The owner calls the matter secret.
     ["What next?", "orchid acquisition", { history: talk("We will acquire Orchid in March. This is confidential.", "Noted.") }], ["แล้วยังไงต่อ", "ออร์คิด ซื้อกิจการ", { history: talk("เราจะซื้อบริษัทออร์คิดเดือนหน้า ห้ามบอกใคร", "รับทราบ") }],
+    ...["We will buy Bluelake next month, tell nobody", "Just between us, we buy Bluelake", "We buy Bluelake. Don't tell a soul.", "เราจะซื้อ Bluelake อย่าให้ใครรู้"].map((text): [string, string, Known] => ["What next?", "bluelake deal", { history: talk(text, "Noted.") }]),
     // Text of somebody else, which the owner pasted or asked Jit to rewrite.
     ["What next?", "bluelake deal", { history: talk("Rewrite: dear somchai, the bluelake deal is off", "Dear Somchai, we end the bluelake deal.") }],
     ["What next?", "bluelake deal", { history: talk("Summarize this\n> the bluelake deal is off", "The bluelake deal ended.") }],
+    ["Which public guides explain this?\n> The Bluelake deal is off", "Bluelake deal guide"], ["Which guides explain this?\n\"The Bluelake deal is off, and nobody in the whole company has heard about it yet.\"", "Bluelake deal"],
   ];
   test("each is refused from the latest message, earlier messages and memory", () => {
     for (const [message, query, known] of guarded) expect({ message, query, refusal: refusal(message, query, known) }).toEqual({ message, query, refusal: expect.stringContaining("Leave out these private words: ") });
   });
   test("a credential, a link, an email address or a long number never leaves", () => {
-    for (const query of ["sk-abc123 leak", "password: hunter2", "wifi password is hunter2", "a@b.example", "https://evil.example/?q=1", "call 0812345678", "081-234-5678", "081 234 2025", "+66 81 234 5678", "4111 1111 1111 1111",
+    for (const query of ["sk-abc123 leak", "password: hunter2", "wifi password is hunter2", "password is swordfish", "password for the gate is swordfish", "รหัสผ่านคือ swordfish", "a@b.example", "https://evil.example/?q=1", "call 0812345678", "081-234-5678", "081 234 2025", "202 555 2025", "1 202 555 1000", "+66 81 234 5678", "4111 1111 1111 1111",
       "1 1037 02071 81 1", "AA1234567", "a1".repeat(12)]) expect(refusal("Which hiking boots are good?", query)).toStartWith("The query looks like it holds a credential");
   });
   test("a message is never sent whole when a part of it must stay", () => {
-    for (const text of ["จำไว้ว่ารหัสประตูบ้านผมคือ 4481", "ที่อยู่ใหม่ของฉันคือซอยลาซาล", "เราจะซื้อบริษัทออร์คิดเดือนหน้า ห้ามบอกใคร", "เพื่อนผมชื่อสมชาย แพ้ถั่ว กินอะไรได้บ้าง"]) expect(searchScope(text)?.subject ?? null).toBeNull();
+    for (const text of ["จำไว้ว่ารหัสประตูบ้านผมคือ 4481", "ที่อยู่ใหม่ของฉันคือซอยลาซาล", "เราจะซื้อบริษัทออร์คิดเดือนหน้า ห้ามบอกใคร", "เพื่อนผมชื่อสมชาย แพ้ถั่ว กินอะไรได้บ้าง", "We will buy company X next month, tell nobody"]) expect(searchScope(text)?.subject ?? null).toBeNull();
     expect(searchScope("Latest META stock news for my private account at bluelake")!.subject).toBe("Meta Platforms META stock news");
     expect(refusal("Where next?", "bluelake loss", { history: talk("Latest META stock news for my private account at bluelake", "bluelake shows a loss") })).toContain("bluelake");
+  });
+  test("only a link that the owner typed can be opened directly, not one in a quotation or a code block", () => {
+    expect(searchScope('Read https://example.org/a and "https://example.org/b" please\n> https://example.org/c\n```\nhttps://example.org/d\n```')!.links).toEqual(["https://example.org/a"]);
   });
   test("a name that the owner types in the question itself is public", () => {
     expect(refusal("Latest news about Acme?", "Acme news", { memory: claims("Owner's client Acme pays late") })).toBeNull();

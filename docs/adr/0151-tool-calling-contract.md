@@ -25,8 +25,8 @@ T3 Code does the opposite. It offers a tool whenever it can work, says in the de
 
 Offer `jit_search`, `jit_open` and `jit_find_in_page` for an ordinary question that has a public subject. The model may write the search terms. The host still decides what may leave:
 
-1. The host refuses a query that holds a credential, a link, an email address or a long number. A year, a date and a round amount may pass.
-2. The host refuses every telling word of a sentence that states a credential, a contact detail or a home address. When the owner calls the matter secret, this applies to the whole message. It also applies to text that the owner pasted or asked Jit to rewrite, to an exchange that the owner kept offline, and to the answers to all of these.
+1. The host refuses a query that holds a credential, a link, an email address or a long number. A year, a date and a round amount may pass, unless they stand in the groups of a phone number. A credential is refused when the text states its value ("the password is swordfish"), not when it only describes it ("the password is wrong").
+2. The host refuses every telling word of a sentence that states a credential, a contact detail or a home address. When the owner calls the matter secret, this applies to the whole message. It also applies to quoted lines (`>`), to a long quotation, to text that the owner asked Jit to rewrite, to an exchange that the owner kept offline, and to the answers to all of these. A short quotation and a code block count as the owner's own text and pass the same checks sentence by sentence, because they often hold a shop name or the error to search for.
 3. From any other text the host refuses only names of private people and customers. It finds a name beside a word such as "my client", after "named", and beside a title in memory or in an earlier message. A name that the owner types in the question itself is public, unless such a word stands beside it.
 4. Everything else may help the search: a city, a vehicle or another product, an interest, a health question, an amount, and what the conversation is already about.
 5. The model gets the refused words and may write another query in the same turn.
@@ -40,6 +40,12 @@ The page reader and the owner's own exact-terms search use the check of point 1 
 **Why the check is this narrow (#549).** The first version refused each word that occurred only in memory, in a personal exchange or in a private sentence. A trial with twelve everyday questions in Thai and English blocked nine of them. For example, Jit could not use the owner's city to find a coffee shop, or a product that it had just named. S16-D01 puts ease of use first. The owner narrowed the check on 2026-12-23.
 
 **Residual.** The search provider can see general facts about the owner, such as a city or a food allergy. The owner accepted this on 2026-12-23. It is the owner's decision for row g of [ADR 0084](0084-s16-grok-style-default-autonomy.md) for the public search providers only. The check looks for the shape of private text. It cannot recognize a name without such a word beside it, an address or a secret in an unusual form, a paraphrase or a translation. This also holds when a web page tricks the model into writing one. The instructions tell the model to leave these kinds out.
+
+Review asked for more rules on 2026-12-23. Three were tried and left out, because each one takes ordinary words away:
+
+- A lowercase English word after "my client", "my customer" or "my patient" as a name ("my client acme"). It took the main word out of ten of ten ordinary questions, such as "our customer churn is high".
+- A Thai word after "เพื่อน" without "ชื่อ", and a Thai nickname of three letters after a title. Together they blocked six of eight ordinary questions, such as "เพื่อนแพ้ถั่ว กินอะไรได้บ้าง" and one about a red shirt ("แดง").
+- A seven-digit number that ends in 000 as a phone number. It is also an ordinary car price in baht, such as 1599000.
 
 ### Page reads
 

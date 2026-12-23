@@ -4,31 +4,38 @@ import { cityName, greeting, offline, publicSubject, referencesWorkingView, writ
 // One host check for every word that leaves Jit for a public search (ADR 0151). It refuses secrets, contact details, home
 // addresses and names of private people. A city, a product or an interest may leave, because an everyday question needs it.
 
-const credentialName = String.raw`(?:\bpass(?:word|code|phrase)s?|\bpwd|\bpin(?: code)?|\botp|\b(?:door|gate|safe|alarm|lock|entry|access|security) codes?|\b(?:api|secret|private) key|\baccess token|รหัส(?:ผ่าน|ลับ|บัตร|ประตู|เข้า|ตู้เซฟ|ปลดล็อก|เอทีเอ็ม|ไวไฟ|\s*(?:atm|wi-?fi|otp|pin)))`;
+const credentialName = String.raw`(?:\bpass(?:word|code|phrase)s?(?! (?:manager|generator|policy|policies|rule|field|reset|recovery|strength|hint|prompt|screen)s?\b)|\bpwd|\bpin(?: code)?|\botp|\b(?:door|gate|safe|alarm|lock|entry|access|security) codes?|\b(?:api|secret|private) key|\baccess token|รหัส(?:ผ่าน|ลับ|บัตร|ประตู|เข้า|ตู้เซฟ|ปลดล็อก|เอทีเอ็ม|ไวไฟ|\s*(?:atm|wi-?fi|otp|pin)))`;
 // "password: x", "the password is hunter2" and "PIN 4481" state a value. "Reset a forgotten password" does not.
 const credentialValue = new RegExp(String.raw`${credentialName}(?:\s*[:=]\s*\S|[^\n.?!]{0,30}?(?:\bis\b|คือ|เป็น)\s*(?=\S*\d)\S{3,}|\s+(?=\S*\d)\S{4,})`, "iu");
-const ownedValue = new RegExp(String.raw`(?:${credentialName}|รหัส|\btoken\b)[^\n.?!]{0,30}?(?:\bis\b|คือ)\s*(?!(?:not|wrong|incorrect|invalid|too|lost|expired|always|never)\b|อะไร|ผิด|หาย)\S`, "iu");
+// "The password is swordfish" states a value too. "The password is wrong" and "is compromised" describe one.
+const described = String.raw`(?:not|no|wrong|incorrect|correct|right|invalid|valid|too|very|lost|gone|known|unknown|weak|strong|secure|insecure|safe|unsafe|(?:the )?same|hidden|empty|blank|missing|stolen|sent|set|reset|forgotten|broken|still|also|only|always|never|now|already|good|bad|best|better|enough|case|long|longer|short|shorter|old|different|important|necessary|pwned|[a-z]{2,}(?:ed|ing|able|ible))\b|อะไร|ผิด|หาย|ไหน|แบบ|ตัวเลข|สิ่ง|การ`;
+const statedValue = new RegExp(String.raw`(?:\b(?:pass(?:word|code|phrase)|pwd)|รหัส(?:ผ่าน|ลับ|ไวไฟ|\s*wi-?fi))(?:\s*(?:\b(?:for|to|of|on|at)\b|ของ|เข้า|wi-?fi|ไวไฟ)[^\n.?!]{0,30}?)?\s*(?:\bis\b|คือ)\s*(?!${described})\S{3,}`, "iu");
+const ownedValue = new RegExp(String.raw`(?:${credentialName}|รหัส|\btoken\b)[^\n.?!]{0,30}?(?:\bis\b|คือ)\s*(?!${described})\S`, "iu");
 const credential = /\bbearer\s+\S{8}|\bsk-[a-z\d-]{6}|\bgh[pousr]_\w|\bgithub_pat_\w|[a-z\d]{24}/iu;
 const email = /[^\s@]@[\p{L}\d-]+\.\p{L}{2,}/iu;
 
-/** A phone, card, account or identity number. Years, dates, round amounts and small numbers are not one. */
+/** A phone, card, account or identity number. Years, dates, round amounts and small numbers are not one, unless they stand in the groups of a phone number. */
 function longNumber(text: string): boolean {
   return (text.match(/\+?\d(?:[ .-]?\d)*/gu) ?? []).some(run => {
-    if (run.split(" ").every(part => /^(?:(?:19|20|25)\d\d(?:-\d\d?){0,2}|[1-9]\d{0,5}000|[1-9]\d{0,2})$/.test(part))) return false;
+    if (!/(?:^|\D)(?:\d{3}|[689]\d) \d{3} \d{4}$/.test(run) && run.split(" ").every(part => /^(?:(?:19|20|25)\d\d(?:-\d\d?){0,2}|[1-9]\d{0,5}000|[1-9]\d{0,2})$/.test(part))) return false;
     return /\d{7}/.test(run) || run.replace(/\D/g, "").length > 8;
   });
 }
 /** Never part of a search, wherever the words came from. Every public reader refuses the same text. */
 export const forbiddenQuery = (text: string): boolean => /[\u0000-\u001f]|:\/\//u.test(text) || credential.test(text) ||
-  credentialValue.test(text) || email.test(text) || longNumber(text);
+  credentialValue.test(text) || statedValue.test(text) || email.test(text) || longNumber(text);
 
 const owned = /\b(?:my|our|mine|ours|his|her|their|i|we|owner|user)\b|ผม|ฉัน|เรา|หนู|เจ้าของ|ผู้ใช้/iu;
-const home = /\b(?:lives?|living|stays?|staying|resides?) at\b|(?<!\b(?:ip|mac|web|e-?mail) )\baddress(?: is\b|\s*:)|บ้านเลขที่|ที่อยู่[^\n]{0,20}?(?:คือ|:)|(?:บ้าน|คอนโด)(?:ของ)?(?:ผม|ฉัน|เรา|หนู|เจ้าของ|ผู้ใช้)?\s*อยู่[^\n]*(?:ซอย|ซ\.|ถนน|ถ\.|หมู่|\d)/iu;
+const kin = "friend|wife|husband|partner|girlfriend|boyfriend|son|daughter|child|mother|father|mom|dad|brother|sister|cousin|boss|manager|colleague|coworker|doctor|lawyer|broker|neighbou?r|client|customer|patient|employee|tenant|landlord|teacher";
+const street = String.raw`\b\d[\d/]{0,6}[a-z]?,?\s+(?:[\p{L}.'’]+\s+){0,3}(?:street|st|road|rd|avenue|ave|lane|ln|drive|boulevard|blvd|soi|moo)\b`;
+// "I live at ...", "she lives at 12 Main Street" and "my house is 12 Main Street" give a home. "Which animal lives at the North Pole?", "which hotel should I
+// stay at?" and "who lives at 10 Downing Street?" do not.
+const home = new RegExp(String.raw`(?<!\b(?:can|could|should|would|do|did|may|might) )\b(?:i|we|owner|user|${kin})\b(?:['’]m| am| are| is)?(?: \w+)?\s+(?:live|living|reside)s? at\b|\b(?:(?<!\b(?:who|anyone|anybody) )(?:live|living|reside)s?|(?:i|we|he|she|they)(?:['’](?:m|re|s|ll)| am| are| is| will)? stay(?:s|ing)?|(?:my|our|his|her|their|owner['’]s|user['’]s)\s+(?:\w+\s+)?(?:home|house|apartment|condo|flat|place))\b[^\n.?!]{0,20}?${street}|(?<!\b(?:ip|mac|web|e-?mail) )\baddress(?: is\b|\s*:)|บ้านเลขที่|ที่อยู่[^\n]{0,20}?(?:คือ|:)|(?:บ้าน|คอนโด)(?:ของ)?(?:ผม|ฉัน|เรา|หนู|เจ้าของ|ผู้ใช้)?\s*อยู่[^\n]*(?:ซอย|ซ\.|ถนน|ถ\.|หมู่|\d)`, "iu");
 // Jit phrases a remembered fact itself, so memory also needs the shape of an address and of a secret.
 const rememberedPlace = /\b(?:home|house|lives?)\b[^\n]*\b(?:condo\w*|apartment|village|soi|street|road|moo)\b|\b(?:home )?address\b|\d\/\d+\s*(?:หมู่|ม\.|ซ|ถ|soi|moo)|\b\d{1,5}\s+(?:[\p{L}.]+\s+){0,3}(?:street|st|road|rd|avenue|ave|lane|soi|moo)\b|ที่อยู่|(?:บ้าน|คอนโด|พัก|อาศัย)[^\n]*(?:ซอย|ซ\.|ถนน|ถ\.|หมู่)/iu;
 const rememberedSecret = /\b(?:secret(?:ly)?|confidential|password|passcode|pin|otp)\b|ความลับ|รหัส/iu;
 /** The owner calls the matter itself secret, so the whole message stays in Jit. */
-const declared = /\b(?:this|it|that|these|which)(?: is|['’]s| are) (?:strictly |very |all )?(?:a secret|secret|confidential|private)\b|\bkeep (?:it|this|that|them) (?:a )?(?:secret|confidential|private|between us)\b|\b(?:do not|don['’]?t|never) (?:tell|share|disclose|reveal) (?:anyone|anybody|others|it|this|that|them)\b|\b(?:my|our|his|her|their) (?:private|confidential|secret|internal)\b(?! (?:key|pool|room|beach|villa|network|server|repo))|\bconfidential\s*:|เป็นความลับ|ความลับของ(?:ผม|ฉัน|เรา|หนู|บริษัท|ลูกค้า)|(?:อย่า|ห้าม)(?:เอาไป)?(?:บอก|เปิดเผย|แชร์|เล่า)(?:ให้)?(?:ใคร|คนอื่น)|(?:ข้อมูล|เรื่อง|เอกสาร)(?:ส่วนตัว|ลับ|ภายใน)(?:ของ|นะ|ห้าม|อย่า)/iu;
+const declared = /\b(?:this|it|that|these|which)(?: is|['’]s| are) (?:strictly |very |all )?(?:a secret|secret|confidential|private)\b|\bkeep (?:it|this|that|them) (?:a )?(?:secret|confidential|private|between us)\b|\b(?:do not|don['’]?t|never) (?:tell|share|disclose|reveal) (?:anyone|anybody|others|it|this|that|them|a soul)\b|\btell (?:nobody|no[ -]one)\b|\bno(?:body|[ -]one)(?: else)? (?:should|must|can|may) know\b|\bbetween you and me\b|\b(?:just|strictly|only) between us\b|\boff the record\b|\b(?:my|our|his|her|their) (?:private|confidential|secret|internal)\b(?! (?:key|pool|room|beach|villa|network|server|repo))|\bconfidential\s*:|เป็นความลับ|ความลับของ(?:ผม|ฉัน|เรา|หนู|บริษัท|ลูกค้า)|(?:อย่า|ห้าม)(?:เอาไป)?(?:บอก|เปิดเผย|แชร์|เล่า)(?:ให้)?(?:ใคร|คนอื่น)|(?:อย่า|ห้าม|ไม่อยาก)ให้(?:ใคร|คนอื่น)รู้|(?:ข้อมูล|เรื่อง|เอกสาร)(?:ส่วนตัว|ลับ|ภายใน)(?:ของ|นะ|ห้าม|อย่า)/iu;
 
 /** A sentence that states a credential, a contact detail or a home address. Every telling word in it is refused. */
 function closedSentence(sentence: string, remembered = false): boolean {
@@ -61,14 +68,15 @@ function tellingWords(text: string): string[] {
   return [...words(text), ...people(text, true)].filter(word => [...word].length > 2 && !common.has(word) && !cityName(word) && !/^(?:19|20|25)\d\d$/.test(word));
 }
 
-const kin = "friend|wife|husband|partner|girlfriend|boyfriend|son|daughter|child|mother|father|mom|dad|brother|sister|cousin|boss|manager|colleague|coworker|doctor|lawyer|broker|neighbou?r|client|customer|patient|employee|tenant|landlord|teacher";
 // Lowercase on purpose: "my brother Nok" is a person, "Brother HL-L2350" is a printer.
-const relative = new RegExp(String.raw`(?<!\b(?:e-?mail|mail|ftp|ssh|http|vpn|api|git|web|sql|desktop) )\b(?:${kin})\b,?((?:\s+(?:who|is|was|called|named))*)\s+(\p{L}[\p{L}\p{M}'’-]*)(?:\s+(\p{Lu}[\p{L}\p{M}'’-]*))?`, "gu");
+const relative = new RegExp(String.raw`(?<!\b(?:e-?mail|mail|ftp|ssh|http|vpn|api|git|web|sql|desktop|password|package|file|task|window|download) )\b(?:${kin})\b,?((?:\s+(?:who|is|was|called|named))*)\s+(\p{L}[\p{L}\p{M}'’-]*)(?:\s+(\p{Lu}[\p{L}\p{M}'’-]*))?`, "gu");
 const stated = new RegExp(String.raw`\b(?:[Mm]y|[Oo]ur|[Hh]is|[Hh]er|[Oo]wner['’]s|[Uu]ser['’]s|(?:${kin})['’]s)\s+(?:full |real |first |last |nick)?name\s+is\s+(\p{L}[\p{L}\p{M}'’-]*)(?:\s+(\p{Lu}[\p{L}\p{M}'’-]*))?`, "gu");
 const kinThai = "แฟน|ภรรยา|เมีย|สามี|ลูกชาย|ลูกสาว|ลูก|พ่อ|แม่|พี่ชาย|พี่สาว|น้องชาย|น้องสาว|พี่|น้อง|เพื่อนร่วมงาน|เพื่อน|หัวหน้า|เจ้านาย|ลูกน้อง|หมอ|ทนาย|โบรกเกอร์|ลูกค้า|คนไข้|ผู้ป่วย|พนักงาน|ผู้เช่า";
 const mineThai = "(?:ของ)?(?:ผม|ฉัน|เรา|หนู)";
 const statedThai = new RegExp(String.raw`(?:(?:${kinThai})(?:${mineThai}|เขา|เธอ|คนโต|คนเล็ก)?|ผม|ฉัน|หนู|เจ้าของ|ผู้ใช้)\s*ชื่อ(?:เล่น|จริง|ว่า|คือ)?\s*([^\n]{2,60})|(?:${kinThai})${mineThai}\s*(?:คือ|:)?\s*(?=\p{Lu})([^\n]{2,60})`, "gu");
-const titledThai = new Set(["คุณ", "นาย", "นาง", "นางสาว", "น้อง", "ดร"]);
+const titledThai = new Set(["คุณ", "นาย", "นาง", "นางสาว", "พี่", "น้อง", "ดร"]);
+// "พี่" and "น้อง" also stand before a pet, a colleague or a verb: "น้องแมวไม่กินข้าว", "พี่ที่ทำงาน", "พี่ปวดหลัง".
+const untitled = new Set("หมา แมว สุนัข กระต่าย นก ปลา ที่ เขา ปวด เจ็บ แพ้ กิน ชอบ อยาก ไม่ จะ ขอ เป็น ต้อง".split(" "));
 const titled = /\b(?:Mr|Mrs|Ms|Miss|Khun|Dr|Prof)\.?\s+(\p{Lu}[\p{L}\p{M}'’-]*)(?:\s+(\p{Lu}[\p{L}\p{M}'’-]*))?/gu;
 
 /** The start of a name in running text: two Latin words, or a Thai run with its first parts, because a dictionary splits a Thai name in odd places. */
@@ -90,22 +98,34 @@ function people(text: string, titles: boolean): string[] {
   for (const [, named, beside] of text.matchAll(statedThai)) found.push(...nameAt((named ?? beside)!));
   if (titles) {
     for (const [, first, second] of text.matchAll(titled)) found.push(first, second);
-    for (const part of segmenter.segment(text)) if (titledThai.has(part.segment)) found.push(...nameAt(text.slice(part.index + part.segment.length).replace(/^[.\s]+(?:หมอ)?|^หมอ/u, "")));
+    for (const part of segmenter.segment(text)) if (titledThai.has(part.segment)) {
+      const rest = text.slice(part.index + part.segment.length).replace(/^[.\s]+(?:หมอ)?|^หมอ/u, "");
+      if (!/^(?:พี่|น้อง)$/u.test(part.segment) || !untitled.has(segments(rest)[0] ?? "")) found.push(...nameAt(rest));
+    }
   }
   return found.flatMap(name => name ? [name.toLowerCase().replace(/['’]s$/u, "")] : []).filter(name => [...name].length > 1 && !common.has(name) && !cityName(name));
 }
 
-/** Text that the owner pasted or forwarded. It can hold the words of somebody else. */
-const pasted = /^\s*>|```|~~~|"[^"]{60,}"|“[^”]{60,}”/mu;
+/** Lines that the owner quotes or forwards, and long quotations. They can hold the words of somebody else. */
+const quotation = /^\s*>.*$|"[^"]{60,}"|“[^”]{60,}”/gmu;
+/** Split a message into the owner's own text and what it quotes. A short quotation and a code block are the owner's own: a shop name, or the error to search for. */
+function split(message: string): { own: string; quoted: string[] } {
+  const block = /```[\s\S]*?```|~~~[\s\S]*?~~~/gu, prose = message.replace(block, "\n");
+  return { own: [prose.replace(quotation, "\n"), ...message.match(block) ?? []].join("\n").replace(/["“”]/gu, ""), quoted: prose.match(quotation) ?? [] };
+}
 
+interface Readable { subject: string | null; links: string[]; open: string[]; closed: string[] }
 /** The sentences of an owner message that may lend words to a search, and those that may not. Null when it starts no search. */
-function readable(message: string): { subject: string | null; open: string[]; closed: string[] } | null {
-  const text = ownerInstructionText(message), topic = publicSubject(message), secret = declared.test(text);
-  const parts = sentences(text), open = secret ? [] : parts.filter(part => !closedSentence(part)), closed = parts.filter(part => !open.includes(part));
+function readable(message: string): Readable | null {
+  const text = ownerInstructionText(message), topic = publicSubject(message), secret = declared.test(text), { own, quoted } = split(message);
+  const mayLeave = (part: string) => !secret && !closedSentence(part);
+  const parts = sentences(own), open = parts.filter(mayLeave), closed = [...parts.filter(part => !open.includes(part)), ...quoted];
   // The whole message is a subject only when nothing in it must stay in Jit. A fixed topic holds none of its words.
-  const subject = topic === text && (closed.length || people(text, false).length) ? null : topic;
-  if (!text || !subject && (offline.test(message) || writing.test(text) || referencesWorkingView(text) || greeting.test(text) && text.length < 40)) return null;
-  return subject || open.length ? { subject, open, closed } : null;
+  const subject = topic === text && (closed.length || people(own, false).length) ? null : topic;
+  if (!subject && (offline.test(message) || writing.test(text) || referencesWorkingView(text) || greeting.test(text) && text.length < 40)) return null;
+  // Only a link outside quotations and code blocks was typed by the owner.
+  const links = sentences(text).filter(mayLeave).flatMap(part => part.match(/https:\/\/[^\s<>"'\x60\[\]()]+/giu) ?? []).map(link => link.replace(/[.,;:!?]+$/, ""));
+  return subject || open.length ? { subject, links: [...new Set(links)].slice(0, 4), open, closed } : null;
 }
 
 /** Text that the answering model can see. Only everyday words of it may reach a public search. */
@@ -117,10 +137,10 @@ export interface SearchScope { subject: string | null; links: string[]; check(qu
 export function searchScope(message: string): SearchScope | null {
   const latest = readable(message);
   if (!latest) return null;
-  const { subject, open, closed } = latest;
+  const { subject, links, open, closed } = latest;
   return {
     subject,
-    links: [...new Set(open.flatMap(part => part.match(/https:\/\/[^\s<>"'\x60\[\]()]+/giu) ?? []).map(link => link.replace(/[.,;:!?]+$/, "")))].slice(0, 4),
+    links,
     check(query, { memory, history }) {
       if (forbiddenQuery(query)) return "The query looks like it holds a credential, a link, an email address or a long number.";
       // What the owner typed in this message is the question, except the names and closed sentences in it.
@@ -129,13 +149,13 @@ export function searchScope(message: string): SearchScope | null {
       let turnClosed = false;
       for (const { role, text } of history) {
         if (role === "owner") {
-          const earlier = readable(text);
+          const earlier = readable(text), { quoted } = split(text);
           // A greeting starts no search, but it hides nothing either.
-          turnClosed = pasted.test(text) || (earlier ? !earlier.open.length : !greeting.test(text));
+          turnClosed = quoted.length > 0 || (earlier ? !earlier.open.length : !greeting.test(text));
           for (const word of words([...turnClosed ? [] : earlier?.open ?? [], earlier?.subject ?? ""].join("\n"))) asked.add(word);
           if (!turnClosed) for (const word of (earlier?.closed ?? []).flatMap(tellingWords)) hidden.add(word);
         }
-        for (const part of turnClosed ? [text] : sentences(text)) {
+        for (const part of turnClosed ? [text] : sentences(role === "owner" ? split(text).own : text)) {
           if (turnClosed || closedSentence(part)) for (const word of tellingWords(part)) hidden.add(word);
           else if (role === "owner") for (const name of people(part, true)) if (!typed.has(name)) named.add(name);
         }
