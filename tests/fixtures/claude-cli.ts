@@ -120,7 +120,8 @@ function turn(message: string | { type: string; text?: string }[]) {
   call("toolu_1", "lookup", { q: "x" });
 }
 
-const { used = {}, resetsAt = "2026-12-22T18:00:00Z", credits = scenario === "credits" } = args.length ? script() : {};
+// Far ahead, because the account under test reads the real clock and drops a limit whose reset has passed.
+const { used = {}, resetsAt = "2099-12-22T18:00:00Z", credits = scenario === "credits" } = args.length ? script() : {};
 const window = (utilization: number) => ({ utilization, resets_at: resetsAt });
 const levels = ["low", "medium", "high", "xhigh", "max"];
 const models = Object.entries({ opus: "claude-opus-5-5", sonnet: "claude-sonnet-5-5", haiku: "claude-haiku-5-5" }).map(([value, resolvedModel]) =>
