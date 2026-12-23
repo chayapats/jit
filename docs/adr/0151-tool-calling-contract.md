@@ -25,17 +25,18 @@ T3 Code does the opposite. It offers a tool whenever it can work, says in the de
 
 Offer `jit_search`, `jit_open` and `jit_find_in_page` for an ordinary question that has a public subject. The model may write the search terms. The host still decides what may leave:
 
-1. The host refuses terms that hold a link, a credential, an address, a long number, or a word that occurs only in memory, in private history or in a private sentence of the message. The model gets the reason and may try other words.
-2. When the message has no safe public subject, the model must write the terms itself, under the same check.
-3. An explicitly offline request, a greeting, a writing task and private work get no search.
-4. One turn has at most three searches. The record names the exact terms.
-5. A helper still cannot write search terms or open a link. ADR 0138 is unchanged here.
+1. The host refuses terms that hold a link, a credential, an address or a long number. It also refuses each word that occurs only in memory, in an earlier private exchange or in a private sentence of the message. Case does not matter. Words of one or two characters, years and a fixed list of general words such as "price" or "latest" do not count. The model gets the reason and may try other words.
+2. An earlier exchange is private when any part of the owner's message is private or personal, or when it could not start a search. It then lends only the subject that Jit itself would have sent.
+3. When the message has no safe public subject, the model must write the terms itself, under the same check.
+4. An explicitly offline request, a greeting, a writing task and private work get no search.
+5. One turn has at most three searches. The record names the exact terms, also when nothing came back.
+6. A helper still cannot write search terms or open a link. ADR 0138 is unchanged here.
 
-**Residual.** The check compares words. It cannot recognize a paraphrase or a translation of a private fact, also when a web page tricks the model into writing one. Before this change only the screened subject of the owner's own message left Jit. The search provider already sees such terms from the hosted search, under ADR 0136a. The owner read this residual and accepted model-written search terms on 2026-12-23.
+**Residual.** The check compares words. It cannot recognize a paraphrase, another form or a translation of a private word, also when a web page tricks the model into writing one. Before this change only the screened subject of the owner's own message left Jit. The search provider already sees such terms from the hosted search, under ADR 0136a. The owner read this residual and accepted model-written search terms on 2026-12-23. The review of the change added one more limit: marker words, such as "my address", tell which sentence of the latest message is private. A private sentence without such a word counts as public.
 
 ### Page reads
 
-This replaces "no redirects" in ADR 0136a. A page read follows at most four redirects. Each hop passes the same checks as a first address: HTTPS, public address, pinned socket, no cookies and the current guard. Jit keeps the first 3 MB and drops navigation text. A link that the owner typed in the message can be opened directly. A link that the model supplies cannot, unless a search result holds it.
+This replaces "no redirects" in ADR 0136a. A page read follows at most four redirects. Each hop passes the same checks as a first address: HTTPS, public address, pinned socket, no cookies and the current guard. Jit keeps the first 3 MB and drops navigation text. A link that the owner typed in the message can be opened directly, and becomes a source only after it was read. A link that the model supplies cannot, unless a search result holds it.
 
 Each failure has a fixed code and one sentence about the next step. A site that refuses Jit is named as such. Jit never imitates a browser to pass such a refusal.
 

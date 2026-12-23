@@ -75,9 +75,10 @@ function encodedFrame(text: string): boolean {
 }
 
 /** Shorten a reply that the turn has no room for. Losing the end of one result is better than losing the answer. */
-function fitReply(text: string, room: number): string {
+export function fitReply(text: string, room: number): string {
   const limit = Math.min(replyBytes, room);
-  if (Buffer.byteLength(text) <= limit || limit < 512) return text;
+  if (Buffer.byteLength(text) <= limit) return text;
+  if (limit < 512) return "[No room for this result. Answer now.]";
   return Buffer.from(text).subarray(0, limit - 160).toString("utf8").replace(/\uFFFD+$/, "") +
     "\n[Jit cut the rest of this result. " + (room < replyBytes ? "There is no room for more results. Answer now.]" : "Narrow the request to see more.]");
 }

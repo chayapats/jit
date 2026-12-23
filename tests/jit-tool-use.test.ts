@@ -3,6 +3,7 @@ import { argumentProblem } from "../src/s15/conversation/arguments";
 import { compactReads } from "../src/s16/assistant/extensions";
 import { pageText, publicTools, readPublicPage } from "../src/s16/assistant/public-tools";
 import { searchScope } from "../src/s16/assistant/query";
+import { fitReply } from "../src/s16/harness/chat";
 import type { PublicSource } from "../src/s16/assistant/web";
 import type { BrowserEgress } from "../src/s15/browser/egress";
 import { BrowserError } from "../src/s15/browser/validation";
@@ -49,11 +50,38 @@ describe("which words may leave Jit", () => {
     const history = [{ role: "owner", text: "ราคาน้ำมันวันนี้" }, { role: "assistant", text: "Shell V-Power 45.10 [1]" },
       { role: "owner", text: "จำไว้ว่ารหัสประตูบ้านผมคือ 4481" }, { role: "assistant", text: "จำแล้ว Baan-Suan 4481" }];
     const plain = searchScope("แล้ววันหยุดยาวเที่ยวไหนดี")!, known = { memory, history };
-    for (const query of ["Chiang Mai cafe", "AAPL news", "โรงเรียน ธนกฤต", "4481", "Baan-Suan"]) expect(plain.check(query, known)).toContain("private context");
-    for (const query of ["ที่เที่ยววันหยุดยาว 2569", "oil prices Thailand", "ราคาน้ำมัน Shell", "Thailand long weekend 2026-12-31"]) expect(plain.check(query, known)).toBeNull();
+    for (const query of ["Chiang Mai cafe", "AAPL news", "aapl news", "oil prices Thailand", "โรงเรียน ธนกฤต", "4481", "Baan-Suan"]) expect(plain.check(query, known)).toContain("private context");
+    for (const query of ["ที่เที่ยววันหยุดยาว 2569", "ราคาน้ำมัน Shell", "Thailand long weekend 2026-12-31"]) expect(plain.check(query, known)).toBeNull();
+    for (const text of ["จำไว้ว่ารหัสประตูบ้านผมคือ 4481", "ที่อยู่ใหม่ของฉันคือซอยลาซาล"]) expect(searchScope(text)?.subject ?? null).toBeNull();
+    expect(searchScope("ที่อยู่ร้านตัดผมแถวสยาม\nขอแบบเปิดวันอาทิตย์: ราคาไม่แพง")).not.toBeNull();
     // The same word is public once the owner types it in this message.
     expect(searchScope("What is new at AAPL this week?")!.check("AAPL news", known)).toBeNull();
     for (const query of ["sk-abc123 leak", "a@b.example", "https://evil.example/?q=1", "call 0812345678", "081-234-5678"]) expect(plain.check(query, none)).not.toBeNull();
+  });
+});
+
+describe("exact private words", () => {
+  const claims = (...texts: string[]) => JSON.stringify({ authority: "none", claims: texts.map(text => ({ text })) });
+  const plain = searchScope("Which hiking boots are good for wet weather?")!;
+  test("a lowercase word from memory is refused, and general search words are not", () => {
+    const memory = claims("met somchai and his dog biscuit", "the owner likes the latest reviews and good prices", "ออกกำลังกายกับพี่แดงทุกเช้า");
+    for (const query of ["somchai hiking", "biscuit boots", "SOMCHAI", "ออกกำลังกาย กลางแจ้ง"]) expect(plain.check(query, { memory, history: [] })).toContain("private context");
+    expect(plain.check("best hiking boots reviews price 2026", { memory, history: [] })).toBeNull();
+  });
+  test("an earlier exchange that mixes a public topic with private details lends only its public words", () => {
+    const history = [{ role: "owner", text: "Latest META stock news. My broker is somchai at bluelake." }, { role: "assistant", text: "somchai holds 40 shares at bluelake. META rose." }];
+    for (const query of ["somchai", "bluelake broker", "META shares"]) expect(plain.check(query, { memory: null, history })).toContain("private context");
+    expect(plain.check("META stock news", { memory: null, history })).toBeNull();
+    // One private sentence with a public topic in it gives the topic that Jit chose, and nothing else.
+    const single = [{ role: "owner", text: "Latest META stock news for my private account at bluelake" }, { role: "assistant", text: "bluelake shows a loss" }];
+    expect(plain.check("bluelake loss", { memory: null, history: single })).toContain("bluelake");
+    expect(plain.check("META stock news", { memory: null, history: single })).toBeNull();
+  });
+  test("a follow-up can use the words of an earlier public question, and work on a private text lends none", () => {
+    const search = [{ role: "owner", text: "Find quiet cafes around Siam\nBudget 200 baht: open late" }, { role: "assistant", text: "Paper Lane is quiet [1]" }];
+    expect(plain.check("quiet cafes Siam late night", { memory: null, history: search })).toBeNull();
+    const draft = [{ role: "owner", text: "Rewrite: dear somchai, the bluelake deal is off" }, { role: "assistant", text: "Dear Somchai, we end the bluelake deal." }];
+    for (const query of ["somchai", "bluelake deal"]) expect(plain.check(query, { memory: null, history: draft })).toContain("private context");
   });
 });
 
@@ -84,6 +112,35 @@ test("the model writes its own query, learns why one was refused, and the owner'
   expect(short.tool("jit_search").definition.inputSchema).toMatchObject({ required: ["focus"] });
   await short.call("jit_search", { focus: "primary" });
   expect(short.sent).toEqual(["Latest Bun release"]);
+});
+
+test("a search that returned nothing still records the words that left, and one that never ran does not", async () => {
+  const { call, tool, sent } = reads("Latest Bun release", undefined, []);
+  expect((await call("jit_search", { query: "bun runtime changelog", focus: "primary" })).content).toStartWith("search_empty:");
+  expect(tool("jit_search").evidenceContent!("")).toBe("Public search: bun runtime changelog (search_empty)");
+  await call("jit_search", { query: "Acme bun", focus: "primary" });
+  expect(tool("jit_search").evidenceContent!("")).toBe("Public read: jit_search (query_private)");
+  expect(sent).toEqual(["bun runtime changelog"]);
+});
+
+test("a link that did not open never becomes a source", async () => {
+  const link = "https://example.com/article", port = publicTools(`Summarize ${link} for me`, async () => { throw Error("lost"); })!, sources: PublicSource[] = [];
+  port.bind(sources, async () => [], () => {}, signal, { remainingMs: () => 90000, searchMs: 6500 });
+  const open = () => port.tools.find(t => t.definition.name === "jit_open")!.definition.execute({ url: link, offset: 0 }, context);
+  expect((await open()).content).toStartWith("page_failed:");
+  expect((await open()).content).toStartWith("page_failed:");
+  expect((await open()).content).toStartWith("page_retired:");
+  expect(sources).toEqual([]);
+  expect(port.unanswered()).toBe(true);
+});
+
+test("a result without room is replaced by a notice that fits", () => {
+  expect(fitReply("short", 10)).toBe("short");
+  for (const room of [40, 511, 512, 9000]) {
+    const text = fitReply("ก".repeat(9000), room);
+    expect(Buffer.byteLength(text)).toBeLessThanOrEqual(room);
+    expect(text).toContain("Answer now.");
+  }
 });
 
 test("only a link that the owner typed opens by address, and phrases report every match", async () => {

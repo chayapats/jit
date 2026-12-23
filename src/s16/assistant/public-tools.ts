@@ -142,9 +142,10 @@ export function publicTools(message: string, read: Read = readPublicPage, option
   let search: Search | undefined, context: PrivateContext = { memory: null, history: [] };
   let active: { guard(): void; signal: AbortSignal; time: TimeBudget } | undefined;
   let record = "", failed = false, answered = false, searches = 0;
-  const pages = new Map<number, string>();
+  let sent = "";
+  const pages = new Map<string, string>();
   const observations = new Map<number, string[]>();
-  const misses = new Map<number, number>();
+  const misses = new Map<string, number>();
   const tried = new Set<string>();
   function tool(name: string, description: string, properties: Record<string, object>, required: string[],
     run: (args: Record<string, unknown>, signal: AbortSignal) => Promise<object>): ConversationTool {
@@ -154,8 +155,10 @@ export function publicTools(message: string, read: Read = readPublicPage, option
         effect: "read-only", execution: "exclusive",
         async execute(value, call) {
           record = "Public read: " + name;
+          sent = "";
           const refuse = (reason: Failure, detail = "") => {
-            record = `Public read: ${name} (${reason})`;
+            // Words that already left stay in the record, also when nothing came back.
+            record = sent ? `Public search: ${sent} (${reason})` : `Public read: ${name} (${reason})`;
             failed = true;
             return { content: [reason + ":", detail, failures[reason]].filter(Boolean).join(" "), isError: true };
           };
@@ -193,20 +196,23 @@ export function publicTools(message: string, read: Read = readPublicPage, option
   }
   async function page(id: unknown, signal: AbortSignal) {
     if (typeof id !== "number" || !Number.isSafeInteger(id) || id < 1 || id > sources.length) return stop("source_unknown");
-    const known = pages.get(id);
+    return load(sources[id - 1]!.url, signal);
+  }
+  async function load(url: string, signal: AbortSignal) {
+    const known = pages.get(url);
     if (known) return known;
-    if ((misses.get(id) ?? 0) >= 2) stop("page_retired");
+    if ((misses.get(url) ?? 0) >= 2) stop("page_retired");
     try {
-      const text = await read(sources[id - 1]!.url, signal, active!.guard);
+      const text = await read(url, signal, active!.guard);
       if (!text) stop("page_empty");
-      pages.set(id, text);
+      pages.set(url, text);
       return text;
     } catch (error) {
       signal.throwIfAborted();
       active?.guard();
       const reason = error instanceof ReadFailure ? error.reason : "page_failed";
       // One further read is possible only through a new charged, guarded callback, and only when it can help.
-      misses.set(id, reason === "page_failed" || reason === "page_timeout" ? (misses.get(id) ?? 0) + 1 : 2);
+      misses.set(url, reason === "page_failed" || reason === "page_timeout" ? (misses.get(url) ?? 0) + 1 : 2);
       return stop(reason);
     }
   }
@@ -244,6 +250,7 @@ export function publicTools(message: string, read: Read = readPublicPage, option
         tried.add(key);
         searches++;
         // Every word here passed the screen above, so the owner can see exactly what left Jit.
+        sent = words;
         record = "Public search: " + words;
         const results = await search!(words, focus as Focus);
         if (!results.length) stop("search_empty");
@@ -260,6 +267,8 @@ export function publicTools(message: string, read: Read = readPublicPage, option
         if (url !== undefined) {
           const link = links.includes(url as string) && source === undefined ? publicLink(url as string) : null;
           if (!link) return stop("link_unknown");
+          // Only a page that was read becomes a source. An answer can never cite a link that did not open.
+          await load(link, signal);
           source = index({ title: new URL(link).hostname, url: link, excerpt: "A link from the owner's message.", published: null });
         }
         const body = await page(source, signal), start = offset as number;

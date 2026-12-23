@@ -22,8 +22,11 @@ export interface InstructionFacts {
   codeMode: boolean;
 }
 
-// An ordering optimization after admission. Only an explicit immediate screen
-// read can run before the first model token. Leave ordered work to the caller.
+/**
+ * The computer tool, when the owner asked for nothing but a look at the current screen. The host may then take that one
+ * charged observation before the first model token. Undefined leaves every other order of work to the model. It orders
+ * work after admission and never adds an authority.
+ */
 export function initialObservation(input: Input) {
   const { request, tools } = input;
   const plan = request.research?.computer;
