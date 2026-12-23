@@ -15,7 +15,7 @@ const claude = scriptedClaude(root, sdk), codex = new Set<ChildProcessWithoutNul
 afterEach(() => { for (const child of [...claude.active, ...codex]) child.kill("SIGKILL"); });
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 
-type Case = "text" | "tool" | "hang" | "lost" | "failed" | "silent";
+type Case = "text" | "tool" | "batch" | "hang" | "lost" | "failed" | "silent";
 interface Options { signal?: AbortSignal; startupMs?: number }
 const scope = { instanceId: "service", attemptId: "work", timeoutMs: 5000 };
 /** The same behavior from the scripted peer of each provider. */
@@ -23,20 +23,20 @@ const providers = {
   codex: {
     prompt: "hello", running: codex,
     open(name: Case, { signal = new AbortController().signal, startupMs }: Options = {}) {
-      const scenario = { text: "normal", tool: "screen-read", hang: "interrupt", lost: "eof", failed: "failed", silent: "hang" }[name];
+      const scenario = { text: "normal", tool: "screen-read", batch: "screen-batch", hang: "interrupt", lost: "eof", failed: "failed", silent: "hang" }[name];
       const child = spawn(process.execPath, [join(import.meta.dir, "fixtures/h16-stdio.ts"), scenario], { stdio: "pipe", env: {}, cwd: import.meta.dir });
       codex.add(child);
       child.on("exit", () => codex.delete(child));
       return openCodexSession({ ...scope, child, signal, cwd: "/sandbox", userId: "user", model: "fixture-model", transportEvent() {}, ...(startupMs ? { startupMs } : {}),
-        ...(name === "tool" ? { connection: { accountId: "test", home: "/test", plan: "plus", effort: "high" }, tools: [{ name: "computer_use", description: "Look", inputSchema: {} }] } : {}) });
+        ...(name === "tool" || name === "batch" ? { connection: { accountId: "test", home: "/test", plan: "plus", effort: "high" }, tools: [{ name: "computer_use", description: "Look", inputSchema: {} }] } : {}) });
     },
   },
   claude: {
     prompt: '{"instruction":"Answer."}', running: claude.active,
     open(name: Case, { signal = new AbortController().signal, startupMs }: Options = {}) {
-      const scenario = { text: "normal", tool: "normal", hang: "hang", lost: "exit", failed: "error", silent: "hang-init" }[name];
+      const scenario = { text: "normal", tool: "normal", batch: "batch", hang: "hang", lost: "exit", failed: "error", silent: "hang-init" }[name];
       const turn = { sdk, home: "/providers/claude", model: "claude-opus-5-5", effort: "medium" as const, maxTurns: 4,
-        ...(name === "tool" ? { tools: [{ name: "lookup", description: "Look", inputSchema: { type: "object" } }] } : {}) };
+        ...(name === "tool" || name === "batch" ? { tools: [{ name: name === "tool" ? "lookup" : "computer_use", description: "Look", inputSchema: { type: "object" } }] } : {}) };
       return openClaudeSession({ ...scope, ...turn, child: claude.cli(scenario, claudeLaunch(turn).args), signal, ...(startupMs ? { startupMs } : {}), verify() {}, verifyLimit() {} });
     },
   },
@@ -81,6 +81,20 @@ for (const [provider, { open, prompt, running }] of Object.entries(providers)) d
     expect(seen.filter(event => event.type === "tool")).toHaveLength(1);
     expect(refused).toEqual(["tool_reply_refused", "tool_reply_refused", "tool_reply_refused"]);
     expect(seen.slice(-2).map(event => event.type)).toEqual(["text", "terminal"]);
+    expect(seen.at(-1)).toMatchObject({ status: "completed" });
+    await session.close();
+    await ended();
+  });
+
+  test("a second call beside an open screen action is marked for refusal and does not end the turn", async () => {
+    const session = await open("batch"), calls: { queued?: true }[] = [];
+    const events = collect(session, event => {
+      if (event.type !== "tool" || calls.push(event.call) < 2) return;
+      for (const call of calls) session.toolResult!(call as typeof event.call, call.queued ? "Not run" : "A frame", !call.queued);
+    });
+    await session.startTurn(prompt);
+    const seen = await events;
+    expect(calls.map(call => call.queued)).toEqual([undefined, true]);
     expect(seen.at(-1)).toMatchObject({ status: "completed" });
     await session.close();
     await ended();

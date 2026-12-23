@@ -8,7 +8,9 @@ export function referencesWorkingView(instruction: string): boolean {
   return /\b(?:(?:latest|current|last|visible|active|this|my|working|vm) (?:screenshot|screen|tab|window|desktop)|working computer(?: screen)?|on (?:the|my) (?:screen|desktop))\b|\u0e2b\u0e19\u0e49\u0e32\u0e08\u0e2d\s*VM\b|หน้าจอ(?:ปัจจุบัน|ล่าสุด|นี้|เครื่องทำงาน)|(?:ภาพหน้าจอ|แท็บ|หน้าต่าง)(?:ที่เปิดอยู่|ปัจจุบัน|ล่าสุด|นี้)|บนหน้าจอ/iu.test(instruction.replace(/\s+/gu, " "));
 }
 
-const writing = /^(?:(?:please|can you|could you)\s+|ช่วย|กรุณา)*(?:translate|rewrite|proofread|paraphrase|draft|write a (?:poem|story)|แปล|เขียนใหม่|ตรวจคำ|ร่าง|แต่ง)/iu;
+/** Work on the owner's own text. It must not start a public read. */
+export const writing = /^(?:(?:please|can you|could you)\s+|ช่วย|กรุณา)*(?:translate|rewrite|proofread|paraphrase|draft|write a (?:poem|story)|แปล|เขียนใหม่|ตรวจคำ|ร่าง|แต่ง)/iu;
+export const greeting = /^(?:hello|hi|thanks|สวัสดี|ขอบคุณ)(?:[!. ]|$)/iu;
 const fresh = /\b(?:current(?:ly)?|latest|today|recent|updates?|this week|right now|live|search|research|look up|browse|sources?|price|forecast|exchange rate|score|now)\b|ล่าสุด|วันนี้|ตอนนี้|ค้นหา|ค้นคว้า|หาข้อมูล|อัปเดต|ขอแหล่ง|ราคา|พยากรณ์|ค่าเงิน|อัตราแลกเปลี่ยน|ผลบอลสด/iu;
 export const publicNews = /\b(?:news|headlines?|current events|what(?:'s| is) happening|latest developments)\b|ข่าว|สถานการณ์ล่าสุด/iu;
 const sensitive = /[\u0000-\u001f@]|:\/\/|\b(?:bearer|password|token|secret|sk-[a-z\d-]+|gh[pousr]_\w+|github_pat_\w+|otp|pin|passcode|2fa|private|personal|confidential|internal|my|our|me|address|phone|email|patient|customer|employee|salary|invoice|contact|passwords?)\b|(?:\d[ .-]?){6,}|รหัส|ส่วนตัว|ความลับ|ภายใน|ของฉัน|ของผม|ของเรา|พนักงาน|ผู้ป่วย|เงินเดือน|ข้อมูลลูกค้า/iu;
@@ -117,7 +119,7 @@ export function lookupPlan(message: string): Lookup | null {
   return news || topic !== "world" ? { kind: "feed", topic, feeds } : null;
 }
 
-/** The search worker receives a public subject only. Never let a callback choose bytes from memory or a document. */
+/** The part of the owner's message that may reach a search as it is. Words that a model writes instead go through `searchScope`. */
 export function publicSubject(message: string): string | null {
   const text = ownerInstructionText(message);
   if (!text || offline.test(message) || writing.test(text) || referencesWorkingView(text)) return null;
@@ -125,7 +127,7 @@ export function publicSubject(message: string): string | null {
   const clean = text === message.trim() && text.length <= 180 && !sensitive.test(text) &&
     !/\b(?:account|client|project|draft|customer|file|attachment|notes|contract|contact|home|manager|colleague|user)\b|ลูกค้า|บัญชี|บริษัทของ|ที่อยู่|เบอร์|ชื่อจริง|ฉัน|ของคุณ|โครงการ|ไฟล์|เอกสาร|ข้อความก่อน|[a-z0-9]{24}/iu.test(text) &&
     /^[\p{L}\p{M}\p{N} .,+%?!-]+$/u.test(text);
-  if (clean && !/^(?:hello|hi|thanks|สวัสดี|ขอบคุณ)(?:[!. ]|$)/iu.test(text)) return text;
+  if (clean && !greeting.test(text)) return text;
   if (plan?.kind === "search") return plan.query;
   if (plan?.kind === "feed") return plan.topic + " news today";
   return null;

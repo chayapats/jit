@@ -9,13 +9,14 @@ import type { HarnessEvent, HarnessSession } from "../src/s16/harness/session";
 
 const active = new Set<ChildProcessWithoutNullStreams>();
 afterEach(() => { for (const child of active) child.kill("SIGKILL"); });
-function open(scenario: string, timeoutMs = 5000, signal = new AbortController().signal, startupMs?: number, events?: string[]) {
+function open(scenario: string, timeoutMs = 5000, signal = new AbortController().signal, startupMs?: number, events?: string[], reads?: string[]) {
   const child = spawn(process.execPath, [join(import.meta.dir, "fixtures/h16-stdio.ts"), scenario],
     { stdio: "pipe", env: {}, cwd: import.meta.dir });
   active.add(child);
   child.on("close", () => active.delete(child));
   return openCodexSession({ child, instanceId: "service", attemptId: "work", cwd: "/sandbox", userId: "user",
-    ...(scenario.startsWith("screen-") ? {connection:{accountId:"test",home:"/test",plan:"plus",effort:"high"},tools:[{name:"computer_use",description:"Observe a fixture",inputSchema:{}}]} : {}),
+    ...(scenario.startsWith("screen-") ? {connection:{accountId:"test",home:"/test",plan:"plus",effort:"high"},tools:[{name:scenario === "screen-lookup" ? "lookup" : "computer_use",description:"Observe a fixture",inputSchema:{}}]} : {}),
+    ...(reads ? {reads} : {}),
     ...(events ? {transportEvent:(event:string)=>events.push(event)} : {}),
     model: "fixture-model", timeoutMs, signal, ...(startupMs ? { startupMs } : {}) });
 }
@@ -217,4 +218,20 @@ test("only the enrolled matching turn can accept an explicit transient retry bef
     await session.close();
     expect(reasons).toEqual(["provider_error"]);
   }
+});
+
+test("a transient reconnect is possible after a pure read, also a failed one, and never after another call", async () => {
+  const run = async (reads: string[], success: boolean) => {
+    const session = await open("screen-lookup", 5000, undefined, undefined, [], reads), seen: string[] = [];
+    try {
+      await session.startTurn("hello");
+      for await (const event of session.events) {
+        seen.push(event.type);
+        if (event.type === "tool") session.toolResult!(event.call, "found", success);
+      }
+    } finally { await session.close(); }
+    return seen;
+  };
+  for (const success of [true, false]) expect(await run(["lookup"], success)).toEqual(["started", "tool", "reconnecting", "text", "terminal"]);
+  await expect(run([], true)).rejects.toThrow("harness_outcome_unknown");
 });

@@ -292,6 +292,8 @@ export interface ConversationHarness<WorkContext> {
   /** Direct replies cannot acquire work resources, even when a model proposes an action. */
   readonly assistant?: boolean;
   workspaceReady?(): boolean;
+  /** False while no provider slot is free for a helper. Checked before a helper's request exists. */
+  helperSlot?(): boolean;
   /** Isolated interpretation is available on the enrolled assistant with a working screen. */
   readonly computerRouting?: boolean;
   /** Optional, read-only tools for an enrolled direct answer. No work resources or VM lease. */
@@ -317,7 +319,7 @@ export interface ConversationHarness<WorkContext> {
     continuationSection?: string | undefined;
     screenOutcomes?: readonly import("../../s16/computers/needs-you-types").ComputerScreenOutcome[] | undefined;
     tools?: { definitions: readonly ToolDefinition[]; research?: ResearchTools; public?: import("../../s16/assistant/public-tools").PublicTools };
-  }): Promise<{ text: string; pin: string; partial?: boolean; checks?: HarnessCheck[]; publish(write: () => undefined): Promise<void> }>;
+  }): Promise<{ text: string; pin: string; partial?: boolean; /** Host text to show before the result of the tool port. */ note?: string; checks?: HarnessCheck[]; publish(write: () => undefined): Promise<void> }>;
 }
 
 export interface ConversationOptions<OwnerActor, WorkContext> {

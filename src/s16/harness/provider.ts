@@ -14,6 +14,8 @@ export interface ProviderTurn {
   readonly route: ApprovedModelRoute;
   /** Protected host registrations only. No provider offers a tool of its own. */
   readonly tools?: readonly { name: string; description: string; inputSchema: object }[];
+  /** Names of the tools above that only read. A reconnect after them leaves no effect in doubt. */
+  readonly reads?: readonly string[];
   /** The most tool calls that Jit will run for this turn. */
   readonly toolCalls: number;
   readonly promptBytes?: 8192 | 24576;
@@ -88,10 +90,10 @@ export function codexProvider(account: CodexAccount | undefined, host: CodexChat
           env: { HOME: "/empty", CODEX_HOME: bound.home }, cwd: "/empty", isolation: "provider-only" }, screen);
       return {
         instanceId, revision, held, launch,
-        open({ route, tools, shape, promptBytes }, attempt) {
+        open({ route, tools, reads, shape, promptBytes }, attempt) {
           return openCodexSession({ ...attempt, cwd: "/empty", model: route.modelId, userId,
             connection: { ...bound, effort: route.selection.effort },
-            ...(promptBytes ? { promptBytes } : {}), ...(tools ? { tools } : {}), ...(verifyUsage ? { verifyUsage } : {}),
+            ...(promptBytes ? { promptBytes } : {}), ...(tools ? { tools } : {}), ...(reads ? { reads } : {}), ...(verifyUsage ? { verifyUsage } : {}),
             ...(shape === "routine" ? { routineInterpretation: true } : shape === "computer" ? { computerSelection: true } : {}) });
         },
         ...(verifyUsage ? { search(route, attempt, observed) {

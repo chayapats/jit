@@ -3,6 +3,7 @@ import { analysisParameters, freshTopic, namesSnapshot, previousAnalysis, recalc
 import { analysisInput } from "../../s16/assistant/series";
 import { assignmentSubject, assistantDelegation, assistantHelp, joinTools } from "../../s16/assistant/extensions";
 import { previousTable, compactReference, methodObservation, taskReference } from "../../s16/assistant/continuity";
+import { argumentProblem } from "./arguments";
 import { cliOnly, requiresDisplay, workspaceTask } from "../../s16/assistant/workspace";
 import { mixedTask, vmDeliverable } from "../../s16/assistant/mixed";
 import { statusChoice, gameContinuation, computerCandidate, computerPlan, type ComputerPlan } from "../../s16/assistant/computer-plan";
@@ -32,6 +33,17 @@ const safeCodes = new Set(["desktop_unavailable", "desktop_incomplete", "public_
   "images_unsupported", "images_unavailable", "file_validation_failed", "file_extraction_incomplete", "sanitizer_unavailable", "sanitizer_busy", "sanitizer_cleanup_failed", "effort_unsupported", "effort_unproven", "cost_bound_unknown", "route_control_refused", "dispatch_refused", "usage_invalid", "file_unavailable", "file_integrity_failed", "file_read_required", "artifact_required", "file_work_required"]);
 const accessRank = { read: 0, reversible_write: 1, effect: 2 } as const;
 const safeCode = (error: unknown): string => (error instanceof AppError || error instanceof PolicyError) && safeCodes.has(error.code) ? error.code : "conversation_unavailable";
+/** A failure of the read itself, for example a lost connection. Every other error keeps its own handling. */
+const interruptedRead = (error: unknown): boolean => error instanceof AppError ? recoverableReads.has(error.code) :
+  !(error instanceof PolicyError) && error instanceof Error && error.name !== "AbortError";
+const recoverableReads = new Set(["source_unavailable", "source_unreachable", "source_protocol_error", "source_request_refused", "source_tool_error", "source_tool_failed",
+  "source_session_expired", "source_response_too_large", "source_arguments_invalid", "source_arguments_too_large", "public_search_unavailable", "public_query_private", "resource_busy"]);
+/** The start of a long result, with its real size. The last kilobyte stays free, so each later call can still say how much it returned. */
+function shortRecord(text: string, room: number): string {
+  const note = `[Record shortened: ${Buffer.byteLength(text)} bytes were returned.]`;
+  if (note.length > room) return "";
+  return Buffer.from(text).subarray(0, Math.max(0, room - 1024 - note.length)).toString("utf8").replace(/\uFFFD+$/, "") + note;
+}
 const clock: HostClock = { now: Date.now, sleep: (ms, signal) => new Promise((resolve, reject) => {
   if (signal?.aborted) { reject(new AppError("aborted")); return; }
   const abort = () => { clearTimeout(timer); reject(new AppError("aborted")); };
@@ -272,7 +284,7 @@ export class ConversationApplication<OwnerActor, WorkContext> {
     const pool = Math.max(1, Math.min(this.options.maxDelegatedRuns ?? 3, 8));
     // Codex children never acquire another guest lease. The workspace receipt permits
     // two providers including the parent, so run sibling assignments in order.
-    if (this.options.harness?.workspaceReady?.()) return 1;
+    if (this.options.harness?.workspaceReady?.()) return this.options.harness.helperSlot?.() === false ? 0 : 1;
     if (!this.options.delegationSessions) return pool;
     const sessions = this.options.delegationSessions(), ordinary = this.store.db.query<{ n: number }, []>("SELECT count(*) AS n FROM requests WHERE state='running' AND json_type(record_json,'$.delegation') IS NULL").get()!.n;
     return Math.max(0, Math.min(pool, (Number.isSafeInteger(sessions) ? sessions : 0) - ordinary));
@@ -923,6 +935,7 @@ export class ConversationApplication<OwnerActor, WorkContext> {
     let tools: ConversationTools | undefined, cancel: Promise<void> | undefined;
     let startedAt = this.clock.now();
     const timing = this.options.harness?.assistant ? phaseTimer(() => Math.floor(this.clock.monotonicNow?.() ?? this.clock.now())) : undefined;
+    let limited = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let work: WorkContext;
     const guard = (stage: "model" | "tool" | "publication" = "tool", settling = false) => {
@@ -1307,17 +1320,30 @@ export class ConversationApplication<OwnerActor, WorkContext> {
               const readKey = harness?.assistant && tool.access === "read" && definition.effect === "read-only" &&
                 !["delegate", "propose_bot"].includes(definition.name) ? definition.name + "/" + inputHash : undefined;
               const failures = readKey ? readFailures.get(readKey) ?? 0 : 0;
-              const result = failures >= 2 ? {
-                isError: true, content: "Same read failed twice. No dispatch. Change the source or arguments, use another offered read, or report the gap.",
-              } : await definition.execute(input, { workspace: context.workspace, signal: abort.signal });
+              // The model corrects a wrong field itself when the reply names it. An adapter's own refusal would end the request.
+              const problem = harness ? argumentProblem(definition.inputSchema, input) : null;
+              const own = failures >= 2 ? "Same read failed twice. No dispatch. Change the source or arguments, use another offered read, or report the gap." :
+                problem ? problem + " Nothing ran. Correct the arguments and call the tool again." : null;
+              const result = own ? { isError: true, content: own } :
+                await definition.execute(input, { workspace: context.workspace, signal: abort.signal }).catch((error: unknown) => {
+                  // A read that broke off changed nothing. Authority, abort and unknown effects still end the request.
+                  if (!readKey || abort.signal.aborted || !interruptedRead(error)) throw error;
+                  guard();
+                  return { isError: true, content: "The read did not finish. Nothing changed. Try once more, use another offered read, or report the gap." };
+                });
               if (readKey) {
                 if (result.isError) readFailures.set(readKey, failures + 1);
                 else readFailures.delete(readKey);
               }
               content(result.content, request.authority!.limits.outputBytes);
-              const evidenceContent = failures >= 2 ? result.content : tool.evidenceContent?.(result.content) ?? result.content;
+              let evidenceContent = own ?? tool.evidenceContent?.(result.content) ?? result.content;
               content(evidenceContent, request.authority!.limits.outputBytes);
-              if (this.store.evidence(id).reduce((bytes, evidence) => bytes + Buffer.byteLength(evidence.content), 0) + Buffer.byteLength(evidenceContent) > request.authority!.limits.outputBytes) throw new AppError("output_limit");
+              const room = request.authority!.limits.outputBytes - this.store.evidence(id).reduce((bytes, evidence) => bytes + Buffer.byteLength(evidence.content), 0);
+              if (Buffer.byteLength(evidenceContent) > room) {
+                // The record is a copy for the owner. Its hash still binds the complete result that the model received.
+                if (!harness?.assistant || tool.evidenceContent) throw new AppError("output_limit");
+                evidenceContent = shortRecord(evidenceContent, room);
+              }
               const evidence = { id: slot, tool: definition.name, inputHash, outputHash: digest(result.content), content: evidenceContent, isError: result.isError === true, at: this.clock.now() };
               this.store.transaction(() => {
                 this.store.db.query("UPDATE tool_calls SET state='returned',evidence_json=? WHERE id=?").run(canonical(evidence), slot!);
@@ -1364,9 +1390,10 @@ export class ConversationApplication<OwnerActor, WorkContext> {
         ...(previous ? { previousAnalysis: {parameters:previous.parameters, observed:previous.observed} } : {}),
         ...(publicTools ? { tools: { definitions, public: publicTools } } : research ? { tools: { definitions, research } } : (coordinate || borrowed?.length) && definitions.length ? { tools: { definitions } } : {}),
         signal: abort.signal, previousPin, continuationSection, screenOutcomes, resume, guard: () => settle("model") }) : null;
+      limited = !!answer?.note;
       stage("verification");
       const findings = research?.finish(answer!.text);
-      const output = harness ? { text: findings?.text ?? answer!.text, usage: null } : this.options.runWork ? await this.options.runWork({ work: work!, request, definitions, memorySection: memory?.section, continuationSection, screenOutcomes, signal: abort.signal, guard: () => guard("model"), countModelCall, observeInput, steering }) : await runConversation({ directory: this.options.nativeDirectory, request, definitions, memorySection: memory?.section, continuationSection, screenOutcomes, signal: abort.signal, clock: this.clock, scripted: this.options.model, steering, ...(this.options.routeAuth ? { routeAuth: this.options.routeAuth } : {}),
+      const output = harness ? { text: [answer!.note, findings?.text ?? answer!.text].filter(Boolean).join("\n\n"), usage: null } : this.options.runWork ? await this.options.runWork({ work: work!, request, definitions, memorySection: memory?.section, continuationSection, screenOutcomes, signal: abort.signal, guard: () => guard("model"), countModelCall, observeInput, steering }) : await runConversation({ directory: this.options.nativeDirectory, request, definitions, memorySection: memory?.section, continuationSection, screenOutcomes, signal: abort.signal, clock: this.clock, scripted: this.options.model, steering, ...(this.options.routeAuth ? { routeAuth: this.options.routeAuth } : {}),
         guard: () => guard("model"),
         // Usage evidence is kept on a failed run too; publication below still requires completion.
         onUsage: usage => this.store.transaction(() => { const current = this.store.request(id); current.usage = usage; this.store.save(current); }),
@@ -1424,7 +1451,7 @@ export class ConversationApplication<OwnerActor, WorkContext> {
         current.state = "held";
         if (timing) current.harnessTiming = timing.finish();
         current.code = this.options.harness?.assistant && research && !research.effectsKnown()
-          ? "reconciliation_required" : current.code ?? safeCode(error);
+          ? "reconciliation_required" : current.code ?? (limited ? "harness_budget_exhausted" : safeCode(error));
         current.revision++;
         this.store.save(current); this.store.event(current, "needs_me", this.clock.now(), current.code);
       });

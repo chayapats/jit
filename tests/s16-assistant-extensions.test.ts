@@ -19,8 +19,10 @@ async function enrolled() {
 
 test("the report example reaches chat only through a reviewed read and loses access on removal", async () => {
   const reads: unknown[] = [];
+  let broken = 0;
   using server = Bun.serve({ hostname: "127.0.0.1", port: 0, async fetch(request) {
     const rpc = await request.clone().json();
+    if (rpc.method === "tools/call" && broken-- > 0) return new Response(null, { status: 503 });
     if (rpc.method === "tools/call") reads.push(rpc.params);
     return campaignSource(request);
   } });
@@ -57,6 +59,13 @@ test("the report example reaches chat only through a reviewed read and loses acc
     expect(row.result.text).toContain("128");
     expect(row.result.text).toContain("Campaign");
     expect(reads).toEqual([{ name: "campaign_week", arguments: { week: 2 } }]);
+    // The source breaks off once. The model learns that nothing changed, reads again, and the request does not end.
+    broken = 1;
+    f.state.calls = [{ tool, arguments: { week: 2 } }, { tool, arguments: { week: 2 } }];
+    const retried = await f.message(text, "read_retry", choice);
+    expect([retried.state, retried.evidence.map((e: { isError: boolean }) => e.isError), f.state.successes.slice(-2)]).toEqual(["done", [true, false], [false, true]]);
+    f.state.calls = f.state.calls.slice(1);
+    reads.length = 1;
     f.state.calls.push({tool:"file_create", arguments:{findings:[{source:1,quote:"128"}],assessment:"Week 2 had 128 saves."}});
     const report = await f.message("Use MCP Campaign to read week 2 and create a report", "read_report", choice);
     expect(report.state).toBe("done");
@@ -237,6 +246,25 @@ test("explicit command-line work skips screen selection and a missed mixed instr
     expect(offers.at(-1)).toEqual([]);
     expect(f.vmCalls.filter(op => op === "spawn")).toHaveLength(2);
     expect(inputs).toEqual([]);
+  } finally { await f.close(); }
+}, 20000);
+
+test("an input sent beside an open screen look is answered without running, and the next one works", async () => {
+  const { f, script, replies, config, inputs } = await screenFixture();
+  try {
+    config.computer.mode = "control";
+    const click = { tool: "computer_use", arguments: { action: "click", x: 480, y: 300, frame: 1 } };
+    script.calls = [{ tool: "computer_use", arguments: { action: "screenshot" } }, click];
+    script.batch = true;
+    const row = await f.chat("Look at the working screen and click the button", "together");
+    expect(row.state).toBe("completed");
+    expect(inputs).toEqual([]);
+    expect(replies.map(r => r.success)).toEqual([true, false]);
+    expect(replies[1]!.contentItems[0]!.text).toContain("Not run. Another call was still open.");
+    // The same two calls in order do the work.
+    script.batch = false;
+    const next = await f.chat("Look at the working screen and click the button", "ordered");
+    expect([next.state, next.code, inputs.length]).toEqual(["completed", null, 1]);
   } finally { await f.close(); }
 }, 20000);
 
